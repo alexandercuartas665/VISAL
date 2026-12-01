@@ -1,6 +1,6 @@
 # REVISOR CLINICO IA - Prompt propuesto v2 (reemplaza el manual AUDIMED de 39.000 caracteres)
 
-> Propuesta 2026-11-28 (IMP-73). APLICADO en PROD el 2026-11-28 (IMP-74). Va en Servidores de IA > agente "REVISOR CLINICO IA" > instrucciones.
+> Propuesta 2026-11-28 (IMP-73). APLICADO en PROD el 2026-11-28 (IMP-74). REEMPLAZADO el mismo dia por el v4 (revisor-clinico-ia-v4.md). Va en Servidores de IA > agente "REVISOR CLINICO IA" > instrucciones.
 > El sistema agrega DESPUES, por codigo, el formato JSON de salida y las reglas fijas (formato, fechas,
 > historial, copia/pega, plantillas, medicacion, texto sugerido, revision anterior, momento de cierre).
 > Por eso este texto NO repite esas reglas ni pide otro formato de respuesta.

@@ -228,6 +228,14 @@
                     @if (!string.IsNullOrWhiteSpace(d.CodigoHc))
                     {
                         <span class="pac-doc-hc" title="@DocumentoArchivoUi.TituloHc(d)">@d.CodigoHc</span>
+                        @if (!string.IsNullOrWhiteSpace(d.ProfesionalHc))
+                        {
+                            <div style="font-size:11px;font-weight:600;" title="Profesional de la historia">@d.ProfesionalHc</div>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(d.SubcategoriaProfesionalHc))
+                        {
+                            <div class="text-muted" style="font-size:11px;" title="Subcategoria del profesional">@d.SubcategoriaProfesionalHc</div>
+                        }
                         @if (d.FechaAtencionHc is DateTimeOffset fah)
                         {
                             <div class="text-muted" style="font-size:11px;">Atencion @DocumentoArchivoUi.Dia(fah)</div>

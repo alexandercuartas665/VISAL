@@ -400,16 +400,43 @@ public sealed class NotaMedicaService(
         // Datos de la HC de origen (consecutivo, fecha de atencion, formato) en una sola consulta.
         var hcIds = raw.Where(x => x.HcOrigenId.HasValue).Select(x => x.HcOrigenId!.Value).Distinct().ToList();
         var hcs = hcIds.Count == 0
-            ? new Dictionary<Guid, (long Consecutivo, DateTimeOffset? FechaAtencion, string? Formato)>()
+            ? new Dictionary<Guid, (long Consecutivo, DateTimeOffset? FechaAtencion, string? Formato, Guid? ProfesionalId)>()
             : (await db.HistoriasClinicas.AsNoTracking()
                 .Where(h => hcIds.Contains(h.Id))
                 .Select(h => new
                 {
-                    h.Id, h.Consecutivo, h.FechaAtencion,
+                    h.Id, h.Consecutivo, h.FechaAtencion, h.ProfesionalId,
                     Formato = h.FormDefinition != null ? h.FormDefinition.Codigo + " - " + h.FormDefinition.Nombre : null
                 })
                 .ToListAsync(ct))
-              .ToDictionary(h => h.Id, h => (h.Consecutivo, h.FechaAtencion, h.Formato));
+              .ToDictionary(h => h.Id, h => (h.Consecutivo, h.FechaAtencion, h.Formato, h.ProfesionalId));
+
+        // IMP-76: profesional de la HC de origen + sus subcategorias (modulo Profesionales).
+        var profIds = hcs.Values.Where(v => v.ProfesionalId is Guid g && g != Guid.Empty)
+            .Select(v => v.ProfesionalId!.Value).Distinct().ToList();
+        var profNombres = new Dictionary<Guid, string>();
+        var profSubcats = new Dictionary<Guid, string>();
+        if (profIds.Count > 0)
+        {
+            profNombres = (await db.Profesionales.AsNoTracking()
+                    .Where(p => profIds.Contains(p.Id))
+                    .Select(p => new { p.Id, p.NombreCompleto })
+                    .ToListAsync(ct))
+                .ToDictionary(p => p.Id, p => p.NombreCompleto);
+            profSubcats = (await db.ProfesionalSubCategorias.AsNoTracking()
+                    .Where(ps => profIds.Contains(ps.ProfesionalId) && ps.SubCategoria != null)
+                    .Select(ps => new { ps.ProfesionalId, ps.SubCategoria!.Nombre, ps.SubCategoria.Orden })
+                    .ToListAsync(ct))
+                .GroupBy(x => x.ProfesionalId)
+                .ToDictionary(g => g.Key, g => string.Join(", ",
+                    g.OrderBy(x => x.Orden).ThenBy(x => x.Nombre).Select(x => x.Nombre).Distinct()));
+        }
+        string? ProfDe(Guid? hcId) =>
+            hcId is Guid h && hcs.TryGetValue(h, out var i) && i.ProfesionalId is Guid pid
+            && profNombres.TryGetValue(pid, out var n) ? n : null;
+        string? SubcatDe(Guid? hcId) =>
+            hcId is Guid h && hcs.TryGetValue(h, out var i) && i.ProfesionalId is Guid pid
+            && profSubcats.TryGetValue(pid, out var s) ? s : null;
 
         // Paciente de cada documento (solo la consulta global lo necesita).
         var pacs = new Dictionary<Guid, (string Nombre, string Documento)>();
@@ -442,6 +469,8 @@ public sealed class NotaMedicaService(
                 CodigoHc: x.HcOrigenId is Guid h1 && hcs.TryGetValue(h1, out var i1) ? CodigoPublico.Hc(i1.Consecutivo) : null,
                 FechaAtencionHc: x.HcOrigenId is Guid h2 && hcs.TryGetValue(h2, out var i2) ? i2.FechaAtencion : null,
                 FormatoHc: x.HcOrigenId is Guid h3 && hcs.TryGetValue(h3, out var i3) ? i3.Formato : null,
+                ProfesionalHc: ProfDe(x.HcOrigenId),
+                SubcategoriaProfesionalHc: SubcatDe(x.HcOrigenId),
                 PacienteId: x.PacienteId,
                 PacienteNombre: pacs.TryGetValue(x.PacienteId, out var p1) ? p1.Nombre : null,
                 PacienteDocumento: pacs.TryGetValue(x.PacienteId, out var p2) ? p2.Documento : null))

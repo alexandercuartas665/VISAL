@@ -102,6 +102,10 @@ public sealed record DocumentoPacienteDto(
     string? CodigoHc = null,
     DateTimeOffset? FechaAtencionHc = null,
     string? FormatoHc = null,
+    // Profesional de la HC de origen y su(s) subcategoria(s) del modulo Profesionales
+    // (IMP-76): se muestran debajo del codigo HC en la columna Historia.
+    string? ProfesionalHc = null,
+    string? SubcategoriaProfesionalHc = null,
     // Paciente dueno del documento. Lo llena la consulta GLOBAL (modulo Documentos);
     // en la vista por paciente de Admision basta el PacienteId.
     Guid? PacienteId = null,

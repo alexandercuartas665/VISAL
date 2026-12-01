@@ -89,6 +89,32 @@ public sealed class DocumentosGlobalTests
     }
 
     [Fact]
+    public async Task Documento_con_hc_trae_profesional_y_subcategorias_de_la_hc()
+    {
+        // IMP-76: debajo del codigo HC se muestra el profesional de la HC y sus subcategorias.
+        await using var ctx = NewCtx();
+        var s = await SembrarAsync(ctx);
+        var prof = new Profesional { TenantId = Tenant, NumeroDocumento = "9", NombreCompleto = "MARIA LOPEZ" };
+        var sc1 = new SubCategoriaProfesional { TenantId = Tenant, Nombre = "Fisioterapia", Orden = 2 };
+        var sc2 = new SubCategoriaProfesional { TenantId = Tenant, Nombre = "Domiciliaria", Orden = 1 };
+        ctx.Profesionales.Add(prof);
+        ctx.SubCategoriasProfesional.AddRange(sc1, sc2);
+        ctx.ProfesionalSubCategorias.AddRange(
+            new ProfesionalSubCategoria { TenantId = Tenant, ProfesionalId = prof.Id, SubCategoriaId = sc1.Id },
+            new ProfesionalSubCategoria { TenantId = Tenant, ProfesionalId = prof.Id, SubCategoriaId = sc2.Id });
+        (await ctx.HistoriasClinicas.FindAsync(s.Hc1))!.ProfesionalId = prof.Id;
+        await ctx.SaveChangesAsync();
+
+        var r = await Svc(ctx).ListarDocumentosGlobalAsync(new DocumentosGlobalFiltro());
+        var conHc = r.Items.Single(d => d.Id == s.DocConHc);
+        Assert.Equal("MARIA LOPEZ", conHc.ProfesionalHc);
+        Assert.Equal("Domiciliaria, Fisioterapia", conHc.SubcategoriaProfesionalHc);
+        var suelto = r.Items.Single(d => d.Id == s.DocFirmasSuelto);
+        Assert.Null(suelto.ProfesionalHc);
+        Assert.Null(suelto.SubcategoriaProfesionalHc);
+    }
+
+    [Fact]
     public async Task Global_filtra_categoria_sin_distinguir_mayusculas_subcategoria_y_sin_categoria()
     {
         await using var ctx = NewCtx();

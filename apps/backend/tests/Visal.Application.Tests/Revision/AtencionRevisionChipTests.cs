@@ -208,6 +208,30 @@ public sealed class AtencionRevisionChipTests
     }
 
     [Fact]
+    public async Task GetMisServicios_SesionDuplicada_NoRevientaYTomaLaCompletada()
+    {
+        // Incidente 2026-11-30: una carrera creo dos filas "sesion 1" del mismo turno y /atencion
+        // fallaba con "An item with the same key has already been added. Key: 1".
+        var (ctx, atencion, _, _, platformUserId, _, _) = Setup(TenantA);
+        var turno = ctx.AsignacionTurnos.Single();
+        ctx.AsignacionTurnoSesiones.Add(new AsignacionTurnoSesion
+        {
+            TenantId = TenantA, AsignacionTurnoId = turno.Id, SessionNo = 1,
+            FechaAtencion = new DateOnly(2026, 7, 18), Completado = false,
+        });
+        ctx.AsignacionTurnoSesiones.Add(new AsignacionTurnoSesion
+        {
+            TenantId = TenantA, AsignacionTurnoId = turno.Id, SessionNo = 1,
+            FechaAtencion = new DateOnly(2026, 7, 18), Completado = true,
+        });
+        await ctx.SaveChangesAsync();
+
+        var rows = await atencion.GetMisServiciosAsync(platformUserId);
+        var row = Assert.Single(rows);
+        Assert.Equal(1, row.SessionNo);
+    }
+
+    [Fact]
     public async Task GetMisServicios_TenantB_NoVeRevisionDeTenantA()
     {
         var db = Guid.NewGuid().ToString();

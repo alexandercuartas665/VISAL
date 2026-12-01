@@ -1778,6 +1778,12 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
             // sirve tanto a la lista tenant-scope como al chequeo "todas las sesiones
             // 1..N-1 estan Completadas" del validador de orden secuencial.
             b.HasIndex(x => new { x.TenantId, x.AsignacionTurnoId, x.Completado });
+            // Una sola fila por (turno, numero de sesion). Sin esto, dos aperturas de HC casi
+            // simultaneas (doble clic / carrera Blazor) creaban la sesion dos veces y /atencion
+            // reventaba con "same key has already been added" (incidente 2026-11-30).
+            b.HasIndex(x => new { x.AsignacionTurnoId, x.SessionNo })
+                .IsUnique()
+                .HasDatabaseName("ux_asignacion_turno_sesiones_turno_no");
         });
 
         modelBuilder.Entity<AsignacionTurnoSesionHc>(b =>

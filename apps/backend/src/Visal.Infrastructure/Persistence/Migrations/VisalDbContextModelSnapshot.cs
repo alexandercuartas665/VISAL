@@ -1601,8 +1601,9 @@ namespace Visal.Infrastructure.Persistence.Migrations
                     b.HasKey("Id")
                         .HasName("pk_asignacion_turno_sesiones");
 
-                    b.HasIndex("AsignacionTurnoId")
-                        .HasDatabaseName("ix_asignacion_turno_sesiones_asignacion_turno_id");
+                    b.HasIndex("AsignacionTurnoId", "SessionNo")
+                        .IsUnique()
+                        .HasDatabaseName("ux_asignacion_turno_sesiones_turno_no");
 
                     b.HasIndex("TenantId", "AsignacionTurnoId", "Completado")
                         .HasDatabaseName("ix_asignacion_turno_sesiones_tenant_id_asignacion_turno_id_com");

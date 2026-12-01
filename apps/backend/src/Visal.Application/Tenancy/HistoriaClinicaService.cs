@@ -1226,8 +1226,26 @@ public sealed class HistoriaClinicaService(
                 Completado = false
             };
             db.AsignacionTurnoSesiones.Add(nueva);
-            await db.SaveChangesAsync(ct);
-            return nueva.Id;
+            try
+            {
+                await db.SaveChangesAsync(ct);
+                return nueva.Id;
+            }
+            catch (DbUpdateException)
+            {
+                // Carrera: otra apertura casi simultanea creo la misma sesion primero y el indice
+                // unico ux_asignacion_turno_sesiones_turno_no rechazo esta. Se descarta la fila
+                // pendiente y se reusa la que gano (ancla unica para todas las HC de la sesion).
+                db.ChangeTracker.Entries<AsignacionTurnoSesion>()
+                    .Where(e => e.Entity.Id == nueva.Id).ToList()
+                    .ForEach(e => e.State = EntityState.Detached);
+                var ganadora = await db.AsignacionTurnoSesiones.AsNoTracking()
+                    .Where(s => s.AsignacionTurnoId == atId && s.SessionNo == sno)
+                    .Select(s => (Guid?)s.Id)
+                    .FirstOrDefaultAsync(ct);
+                if (ganadora is Guid g) { return g; }
+                throw;
+            }
         }
         return null;
     }

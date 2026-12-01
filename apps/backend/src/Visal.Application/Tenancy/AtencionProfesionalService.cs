@@ -162,7 +162,13 @@ public sealed class AtencionProfesionalService(
             .ToListAsync(ct);
         var sesionesDict = sesiones
             .GroupBy(s => s.AsignacionTurnoId)
-            .ToDictionary(g => g.Key, g => g.ToDictionary(x => x.SessionNo));
+            // Tolerante a una sesion duplicada (mismo turno + mismo numero): antes del indice unico
+            // ux_asignacion_turno_sesiones_turno_no una carrera podia crear dos filas y la pantalla
+            // reventaba con "An item with the same key has already been added". Se queda con la
+            // completada y, a igualdad, con la mas antigua.
+            .ToDictionary(g => g.Key, g => g
+                .GroupBy(x => x.SessionNo)
+                .ToDictionary(k => k.Key, k => k.OrderByDescending(x => x.Completado).ThenBy(x => x.CreatedAt).First()));
 
         // Hora de cierre de la HC vinculada a cada sesion (via el pivote
         // AsignacionTurnoSesionHc). Se muestra en la columna "Hora Cierre" de
@@ -831,7 +837,19 @@ public sealed class AtencionProfesionalService(
         // Si esta es la ultima sesion del turno y ya todas las anteriores estan, dejar el turno listo.
         // (El estado de la Asignacion madre se mantiene Asignado; el cierre total cuando todas las
         // sesiones de todos los turnos completen se gestiona en un evento futuro.)
-        await db.SaveChangesAsync(ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException)
+        {
+            // Carrera con otro registro de la misma sesion: el indice unico la rechazo y la
+            // otra ya quedo guardada. Mismo resultado que el chequeo de idempotencia de arriba.
+            var ganoOtra = await db.AsignacionTurnoSesiones.AsNoTracking()
+                .AnyAsync(s => s.AsignacionTurnoId == asignacionTurnoId && s.SessionNo == sessionNo, ct);
+            if (!ganoOtra) { throw; }
+            return new RegistrarSesionResult(false, "Esta sesion ya fue registrada.", false, false);
+        }
         return new RegistrarSesionResult(true, "Sesion registrada.", false, false);
     }
 }

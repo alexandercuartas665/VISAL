@@ -130,7 +130,7 @@
                         </div>;
                         _rigidFrag["codigo_aceptacion"] = @<div class="ase-f"><label>Codigo de Aceptacion</label><input class="form-control form-control-sm" @bind="_codAcept" /></div>;
                         _rigidFrag["fecha_comentan"] = @<div class="ase-f"><label>Fecha Comentan</label><input type="datetime-local" class="form-control form-control-sm" @bind="_fComenta" /></div>;
-                        _rigidFrag["fecha_atencion"] = @<div class="ase-f"><label>Fecha de Atencion</label><input type="datetime-local" class="form-control form-control-sm" @bind="_fAtencion" /></div>;
+                        _rigidFrag["fecha_atencion"] = @<div class="ase-f"><label>Fecha de Respuesta</label><input type="datetime-local" class="form-control form-control-sm" @bind="_fAtencion" /></div>;
                         _rigidFrag["entidad_aseguradora"] = @<div class="ase-f"><label>Entidad Aseguradora</label>
                             <select class="form-select form-select-sm" @bind="_aseId">
                                 <option value="">Seleccione Elemento</option>
@@ -139,7 +139,7 @@
                         </div>;
                         _rigidFrag["fecha_ingreso_pad"] = @<div class="ase-f"><label>FECHA INGRESO PAD</label><input type="date" class="form-control form-control-sm" @bind="_fIngreso" /></div>;
                         _rigidFrag["fecha_egreso_pad"] = @<div class="ase-f"><label>FECHA EGRESO PAD</label><input type="date" class="form-control form-control-sm" @bind="_fEgreso" /></div>;
-                        _rigidFrag["dias_estancia"] = @<div class="ase-f"><label>Dias Estancia</label><input type="number" class="form-control form-control-sm" @bind="_diasEst" /></div>;
+                        _rigidFrag["dias_estancia"] = @<div class="ase-f"><label>Dias Estancia <small class="text-muted">(auto)</small></label><input type="number" class="form-control form-control-sm" value="@DiasEstanciaAuto" readonly title="Fecha egreso PAD - fecha ingreso PAD + 1; sin egreso cuenta hasta hoy" /></div>;
                         _rigidFrag["op_ingreso"] = @<div class="ase-f"><label>Op. de Ingreso (dias)</label><input type="number" class="form-control form-control-sm" @bind="_opIngreso" /></div>;
                         _rigidFrag["ingreso"] = @<div class="ase-f"><label>Ingreso</label>
                             <select class="form-select form-select-sm" @bind="_ingreso" @bind:after="OnIngresoChanged">
@@ -1425,6 +1425,8 @@
     private string _ipsComenta = "";
     private List<ContratoDto> _contratosAse = new();
     private int? _diasEst, _opIngreso;
+    // IMP-79: Dias Estancia derivado de Ingreso/Egreso PAD; sin ingreso muestra lo guardado.
+    private int? DiasEstanciaAuto => Visal.Application.Tenancy.PacienteService.CalcularDiasEstancia(_fIngreso, _fEgreso) ?? _diasEst;
     // Decision de ingreso (CENSO): "", "SI" o "NO". El motivo solo aplica cuando es "NO".
     private string _ingreso = "";
     private string? _motivoNoIngreso;

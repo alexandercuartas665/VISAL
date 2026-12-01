@@ -144,7 +144,8 @@ public sealed class PacienteService : IPacienteService
         p.AseguradoraId = req.AseguradoraId;
         p.FechaIngresoPad = req.FechaIngresoPad;
         p.FechaEgresoPad = req.FechaEgresoPad;
-        p.DiasEstancia = req.DiasEstancia ?? CalcularDiasEstancia(req.FechaIngresoPad, req.FechaEgresoPad);
+        // IMP-79: Dias Estancia es DERIVADO de Ingreso/Egreso PAD (sin ingreso se respeta lo que venga, ej. importacion).
+        p.DiasEstancia = CalcularDiasEstancia(req.FechaIngresoPad, req.FechaEgresoPad) ?? req.DiasEstancia;
         p.OpIngresoDias = req.OpIngresoDias;
 
         // Clasificaciones
@@ -455,12 +456,15 @@ public sealed class PacienteService : IPacienteService
         return edad < 0 || edad > 130 ? null : edad;
     }
 
-    private static int? CalcularDiasEstancia(DateOnly? ingreso, DateOnly? egreso)
+    /// <summary>IMP-79: Dias Estancia = Egreso PAD - Ingreso PAD + 1 (cuenta ambos dias; mismo dia = 1).
+    /// Sin egreso cuenta hasta HOY en hora Colombia (UTC-5). Egreso anterior al ingreso o sin ingreso = null.
+    /// La usa tambien la pantalla de Admision para mostrar el valor al vuelo.</summary>
+    public static int? CalcularDiasEstancia(DateOnly? ingreso, DateOnly? egreso, DateTime? utcAhora = null)
     {
         if (ingreso is not DateOnly i) { return null; }
-        var fin = egreso ?? DateOnly.FromDateTime(DateTime.UtcNow);
+        var fin = egreso ?? DateOnly.FromDateTime((utcAhora ?? DateTime.UtcNow).AddHours(-5));
         var dias = fin.DayNumber - i.DayNumber;
-        return dias >= 0 ? dias : null;
+        return dias >= 0 ? dias + 1 : null;
     }
 
     // =========================================================================

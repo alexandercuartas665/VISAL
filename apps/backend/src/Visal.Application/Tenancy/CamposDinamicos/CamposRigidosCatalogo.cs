@@ -36,7 +36,7 @@ public static class CamposRigidosCatalogo
         new("ips_comenta", "IPS Que Comenta", TabGenerales, "Datos administrativos PAD", 1, false, true),
         new("codigo_aceptacion", "Codigo de Aceptacion", TabGenerales, "Datos administrativos PAD", 1, false, true),
         new("fecha_comentan", "Fecha Comentan", TabGenerales, "Datos administrativos PAD", 1, false, true),
-        new("fecha_atencion", "Fecha de Atencion", TabGenerales, "Datos administrativos PAD", 1, false, true),
+        new("fecha_atencion", "Fecha de Respuesta", TabGenerales, "Datos administrativos PAD", 1, false, true),
         new("entidad_aseguradora", "Entidad Aseguradora", TabGenerales, "Datos administrativos PAD", 1, false, true),
         new("fecha_ingreso_pad", "FECHA INGRESO PAD", TabGenerales, "Datos administrativos PAD", 1, false, true),
         new("fecha_egreso_pad", "FECHA EGRESO PAD", TabGenerales, "Datos administrativos PAD", 1, false, true),

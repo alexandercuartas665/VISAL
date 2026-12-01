@@ -136,6 +136,7 @@ else
                                          AsignacionConsecutivo="@AsignacionConsecutivoTxt()"
                                          OrdenNum="@($"{ConsecutivoHc()}-MED{(_ordenesMed.Count > 1 ? "-" + om.NumeroOrden : "")}")"
                                          TipoCortoHeader="ORD"
+                                         NitIps="@_nitIps"
                                          Subtitulo="@(_ordenesMed.Count > 1 ? $"Orden {om.NumeroOrden} de {_ordenesMed.Count}" : null)"
                                          TituloFallback="@($"Orden de Medicamentos{_suf}")" />
                 }

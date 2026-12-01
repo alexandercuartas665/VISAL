@@ -159,6 +159,14 @@ public interface IHistoriaClinicaService
     Task<HistoriaClinicaDetailDto?> GetAsync(Guid id, CancellationToken ct = default);
 
     /// <summary>
+    /// IMP-78: NIT de la IPS que se imprime debajo del logo de la historia y sus documentos.
+    /// Sale de la SEDE (Configuracion de Empresa > Sucursales > NIT): la sede de la asignacion
+    /// de la HC (pivote sesion -> turno -> asignacion.Sucursal) y, si la HC no tiene asignacion,
+    /// la sede de atencion del paciente. Null si la sede no tiene NIT (no se imprime la linea).
+    /// </summary>
+    Task<string?> GetNitIpsAsync(Guid historiaClinicaId, CancellationToken ct = default);
+
+    /// <summary>
     /// Dada la HC de la PRIMERA sesion de una terapia (modo terapia: su formato de
     /// HC tiene FormatoEvolucionCodigo), devuelve las HC de EVOLUCION de las sesiones
     /// consecuentes (2..N) de la misma Asignacion, en estado Cerrada, ordenadas por

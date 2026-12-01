@@ -147,6 +147,7 @@ else
                                      AsignacionConsecutivo="@(item.Detail.AsignacionConsecutivo is long asc ? CodigoPublico.Asignacion(asc) : null)"
                                      FechaLinea="@fechaLinea"
                                      TipoCortoHeader="HC"
+                                     NitIps="@item.NitIps"
                                      TituloFallback="@item.Detail.FormatoNombre" />
             }
         </div>
@@ -164,7 +165,7 @@ else
     private DateOnly? _desdeFiltro;
     private DateOnly? _hastaFiltro;
 
-    private record HcRender(HistoriaClinicaDetailDto Detail, FormSchema? Schema, Dictionary<string, string?> Values);
+    private record HcRender(HistoriaClinicaDetailDto Detail, FormSchema? Schema, Dictionary<string, string?> Values, string? NitIps = null);
 
     protected override async Task OnInitializedAsync()
     {
@@ -217,7 +218,9 @@ else
                     try { values = JsonSerializer.Deserialize<Dictionary<string, string?>>(detail.ValoresJson) ?? new(); }
                     catch { values = new(); }
                 }
-                _hcs.Add(new HcRender(detail, schema, values));
+                // IMP-78: NIT de la IPS de la sede de la asignacion de ESTA HC (puede variar entre HCs).
+                var nitIps = await HcSvc.GetNitIpsAsync(detail.Id);
+                _hcs.Add(new HcRender(detail, schema, values, nitIps));
             }
         }
         finally { _loading = false; }

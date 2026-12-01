@@ -693,6 +693,7 @@ else
     // Forms para encabezado de cada orden (institucion, logo, etc.)
     private FormDefinitionDetailDto? _fdHc, _fdMed, _fdSrv, _fdInc, _fdCert, _fdRem;
     private FormSchema _schHc = new(), _schMed = new(), _schSrv = new(), _schInc = new(), _schCert = new(), _schRem = new();
+    private string? _nitIps;
     private FormHeader HdrHc => _schHc.Header ?? FormHeader.Default();
     private FormHeader HdrMed => _schMed.Header ?? FormHeader.Default();
     private FormHeader HdrSrv => _schSrv.Header ?? FormHeader.Default();
@@ -839,6 +840,8 @@ else
         // EPS que imprimen las ordenes: la congelada en la asignacion de esta HC; si
         // no hay ese enlace (ej. orden suelta) cae a la EPS en vivo del paciente.
         _epsOrden = await AsigSvc.ResolverEpsAsignacionPorHcAsync(HcId) ?? _paciente?.Eps;
+        // IMP-78: NIT de la IPS (sede de la asignacion) bajo el lema de cada encabezado del paquete.
+        _nitIps = await HcSvc.GetNitIpsAsync(HcId);
 
         // Si va a salir HC, cargar su schema + valores.
         if (_incluirHc)
@@ -1593,6 +1596,10 @@ else
                     <div>
                         <div class="pack-hdr-inst">@hd.Institucion</div>
                         <div class="pack-hdr-tag">@hd.Tagline</div>
+                        @if (!string.IsNullOrWhiteSpace(_nitIps))
+                        {
+                            <div class="pack-hdr-tag" style="font-style:normal;">NIT: @_nitIps</div>
+                        }
                     </div>
                 </div>
                 @* Ver DocumentoImprimible.razor — HC N° / Apertura. WYSIWYG:

@@ -64,6 +64,10 @@ else
                         <div class="fv-logo-fallback">@(!string.IsNullOrWhiteSpace(hd.Institucion) ? hd.Institucion : "IPS")</div>
                     }
                     <div class="fv-head-tag">@hd.Tagline</div>
+                    @if (!string.IsNullOrWhiteSpace(NitIps))
+                    {
+                        <div class="fv-head-tag" style="font-style:normal;">NIT: @NitIps</div>
+                    }
                 </div>
                 <div class="fv-head-title">
                     <h3>@(string.IsNullOrWhiteSpace(hd.Titulo) ? Titulo : hd.Titulo)</h3>
@@ -348,6 +352,8 @@ else
     [Parameter] public Dictionary<string, string?> Valores { get; set; } = new();
     [Parameter] public string? Titulo { get; set; }
     [Parameter] public string? Subtitulo { get; set; }
+    /// <summary>IMP-78: NIT de la IPS (sede de la asignacion de la HC) que va debajo del lema.</summary>
+    [Parameter] public string? NitIps { get; set; }
     [Parameter] public bool ReadOnly { get; set; }
     /// <summary>
     /// Conjunto de Names de campos cuyo valor viene de una fuente derivada

@@ -449,6 +449,7 @@
                             }
                             <FormViewer Schema="@_schemaActual" Valores="@_valores"
                                         Titulo="@_formatoActualNombre" Subtitulo="@_subtituloFormato"
+                                        NitIps="@_nitIps"
                                         ReadOnlyKeys="@_hcReadOnlyKeys"
                                         ReadOnly="@_hcSoloLectura"
                                         TipoDocumentoPaciente="@PacienteActivo?.TipoDocumento"
@@ -2578,6 +2579,10 @@
         // tab primero desmonta el hijo y evita la carrera.
         _tabSel = "Historial";
         _historiaSel = h;
+        // IMP-78: NIT de la IPS (sede de la asignacion) bajo el lema del encabezado.
+        _nitIps = null;
+        try { _nitIps = await HcSvc.GetNitIpsAsync(h.Id); }
+        catch (Exception exNit) { Log.LogWarning(exNit, "No se pudo resolver el NIT de la IPS"); }
         // Decidir si el FormViewer debe ir en lectura: la HC pertenece a otro
         // profesional Y el usuario logueado SI es un profesional (admin sin
         // profesional_id sigue pudiendo editar todo).
@@ -3045,6 +3050,7 @@
     // cola mientras el primero cargaba el formato y llegaban juntos a CrearAsync (incidente
     // 2026-11-30: 3 HC + 2 sesiones del mismo turno en 10 ms).
     private bool _ripsCreando;
+    private string? _nitIps;
 
     private async Task ConfirmarRipsYCrearAsync()
     {
@@ -3172,6 +3178,9 @@
             _historias.Insert(0, nueva);
             if (AsignacionTurnoId is not null) { _hcIdsSesionActual.Add(nueva.Id); }
             _historiaSel = nueva;
+            _nitIps = null;
+            try { _nitIps = await HcSvc.GetNitIpsAsync(nueva.Id); }
+            catch (Exception exNit) { Log.LogWarning(exNit, "No se pudo resolver el NIT de la IPS"); }
             _hcEsDeOtroDoctor = false;
             _imprimirMsg = null;
             _medCount = 0;

@@ -107,6 +107,10 @@ else
                     <div>
                         <div class="doc-hdr-inst">@Hdr.Institucion</div>
                         <div class="doc-hdr-tag">@Hdr.Tagline</div>
+                        @if (!string.IsNullOrWhiteSpace(_nitIps))
+                        {
+                            <div class="doc-hdr-tag" style="font-style:normal;">NIT: @_nitIps</div>
+                        }
                     </div>
                 </div>
                 <div class="doc-hdr-nohist">
@@ -172,6 +176,7 @@ else
     private bool _loading = true;
     private string _titulo = "Historia Clinica";
 
+    private string? _nitIps;
     private FormHeader Hdr => _schema.Header ?? FormHeader.Default();
 
     protected override async Task OnParametersSetAsync()
@@ -187,6 +192,7 @@ else
         _schema = FormSchema.FromJson(_hc.SchemaJson);
         _valores = DeserializeValores(_hc.ValoresJson);
         _paciente = await AsigSvc.GetPacienteAsync(_hc.PacienteId);
+        _nitIps = await HcSvc.GetNitIpsAsync(_hc.Id);
         _titulo = $"{_hc.FormatoNombre} - {_paciente?.NombreCompleto ?? "Paciente"}";
         _loading = false;
     }

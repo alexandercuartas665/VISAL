@@ -151,7 +151,8 @@ else
                 FechaLinea="@FechaFormulaOrd()"
                 HcConsecutivo="@(_hc is null ? null : CodigoPublico.Hc(_hc.Consecutivo))"
                 AsignacionConsecutivo="@(_hc?.AsignacionConsecutivo is long asc ? CodigoPublico.Asignacion(asc) : null)"
-                OrdenNum="@_ordenNumero" TipoCortoHeader="ORD" TituloFallback="@_tipoLabel" />
+                OrdenNum="@_ordenNumero" TipoCortoHeader="ORD" TituloFallback="@_tipoLabel"
+                NitIps="@_nitIps" />
         </div>
     }
     else
@@ -172,6 +173,10 @@ else
                     <div>
                         <div class="doc-hdr-inst">@Hdr.Institucion</div>
                         <div class="doc-hdr-tag">@Hdr.Tagline</div>
+                        @if (!string.IsNullOrWhiteSpace(_nitIps))
+                        {
+                            <div class="doc-hdr-tag" style="font-style:normal;">NIT: @_nitIps</div>
+                        }
                     </div>
                 </div>
                 <div class="doc-hdr-nohist">
@@ -452,6 +457,7 @@ else
     private bool _emitBusy;
     private string? _emitError;
 
+    private string? _nitIps;
     private FormHeader Hdr => _schema.Header ?? FormHeader.Default();
 
     protected override async Task OnParametersSetAsync()
@@ -466,6 +472,7 @@ else
         _hc = await HcSvc.GetAsync(HcId);
         if (_hc is null) { _loading = false; return; }
         _paciente = await AsigSvc.GetPacienteAsync(_hc.PacienteId);
+        _nitIps = await HcSvc.GetNitIpsAsync(_hc.Id);
         // El mapeo real Tipo->formato vive en codigo_secundario (ORD-MEDI tiene
         // codigo_secundario="ORDEN_MEDICAMENTOS", tipo="FORMATO"). Resolvemos por
         // codigo_secundario y caemos a tipo por compatibilidad.

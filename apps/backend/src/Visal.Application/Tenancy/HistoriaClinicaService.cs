@@ -1017,6 +1017,35 @@ public sealed class HistoriaClinicaService(
             .ToListAsync(ct);
     }
 
+    public async Task<string?> GetNitIpsAsync(Guid historiaClinicaId, CancellationToken ct = default)
+    {
+        using var db = dbFactory.Create();
+        var sedeAsignacion = await (
+            from p in db.AsignacionTurnoSesionHcs.AsNoTracking()
+            where p.HistoriaClinicaId == historiaClinicaId
+            join s in db.AsignacionTurnoSesiones.AsNoTracking() on p.SesionId equals s.Id
+            join t in db.AsignacionTurnos.AsNoTracking() on s.AsignacionTurnoId equals t.Id
+            join a in db.Asignaciones.AsNoTracking() on t.AsignacionId equals a.Id
+            select a.Sucursal).FirstOrDefaultAsync(ct);
+        if (!string.IsNullOrWhiteSpace(sedeAsignacion))
+        {
+            var nombre = sedeAsignacion.Trim().ToUpper();
+            var nit = await db.Sucursales.AsNoTracking()
+                .Where(x => x.Nombre.Trim().ToUpper() == nombre)
+                .Select(x => x.Nit).FirstOrDefaultAsync(ct);
+            if (!string.IsNullOrWhiteSpace(nit)) { return nit.Trim(); }
+            return null;
+        }
+        // Sin asignacion (HC libre): sede de atencion del paciente.
+        var nitPaciente = await (
+            from h in db.HistoriasClinicas.AsNoTracking()
+            where h.Id == historiaClinicaId
+            join pa in db.Pacientes.AsNoTracking() on h.PacienteId equals pa.Id
+            join su in db.Sucursales.AsNoTracking() on pa.SedeAtencionId equals su.Id
+            select su.Nit).FirstOrDefaultAsync(ct);
+        return string.IsNullOrWhiteSpace(nitPaciente) ? null : nitPaciente.Trim();
+    }
+
     public Task<HistoriaClinicaDetailDto?> CopiarAsync(CopiarHistoriaRequest req, Guid actor, CancellationToken ct = default) =>
         ConCandadoSesionAsync(ClaveCandadoSesion(req.SesionId, req.AsignacionTurnoId, req.SessionNo),
             () => CopiarCoreAsync(req, actor, ct), ct);

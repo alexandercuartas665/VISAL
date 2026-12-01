@@ -4,6 +4,7 @@
 @using Visal.SuperAdmin.Components.Forms
 @inject IDocumentoHcService DocSvc
 @inject IFormDefinitionService FormsSvc
+@inject IHistoriaClinicaService HcNitSvc
 @inject IFirmaResolverService FirmaResolverSvc
 @inject IPacienteService PacientesSvc
 @inject IJSRuntime JS
@@ -59,7 +60,7 @@ else
                 </div>
             </div>
             <FormViewer Schema="@_visorSchema" Valores="@_visorValores"
-                        Titulo="@visor.FormatoNombre" Subtitulo="@visor.FormatoCodigo"
+                        Titulo="@visor.FormatoNombre" Subtitulo="@visor.FormatoCodigo" NitIps="@_visorNit"
                         ReadOnly="@(visor.Estado != "Abierta")" />
         </div>
     }
@@ -476,6 +477,12 @@ else
         _visor = d;
         try { _visorSchema = JsonSerializer.Deserialize<FormSchema>(d.SchemaJson) ?? new(); }
         catch { _visorSchema = new(); }
+        // IMP-78: NIT de la IPS de la HC madre bajo el lema del encabezado.
+        _visorNit = null;
+        if (HistoriaClinicaId is Guid hcNit)
+        {
+            try { _visorNit = await HcNitSvc.GetNitIpsAsync(hcNit); } catch { _visorNit = null; }
+        }
         try { _visorValores = JsonSerializer.Deserialize<Dictionary<string, string?>>(d.ValoresJson) ?? new(); }
         catch { _visorValores = new(); }
 
@@ -584,7 +591,8 @@ else
         return (false, elegido);
     }
 
-    private void CerrarVisor() { _visor = null; _visorSchema = null; _visorValores = new(); }
+    private string? _visorNit;
+    private void CerrarVisor() { _visor = null; _visorSchema = null; _visorValores = new(); _visorNit = null; }
 
     private async Task GuardarValoresAsync()
     {

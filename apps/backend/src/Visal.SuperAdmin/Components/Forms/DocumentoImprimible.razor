@@ -51,6 +51,10 @@
                 <div>
                     <div class="pack-hdr-inst">@hd.Institucion</div>
                     <div class="pack-hdr-tag">@hd.Tagline</div>
+                    @if (!string.IsNullOrWhiteSpace(NitIps))
+                    {
+                        <div class="pack-hdr-tag" style="font-style:normal;">NIT: @NitIps</div>
+                    }
                 </div>
             </div>
             @* Bloque HC N° / Apertura. El flag por-formato ImprimirCodigoFecha
@@ -180,6 +184,8 @@
     [Parameter] public string? PacienteTipoDoc { get; set; }
     [Parameter] public string? PacienteDoc { get; set; }
     [Parameter] public string? PacienteEps { get; set; }
+    /// <summary>IMP-78: NIT de la IPS (sede de la asignacion de la HC) que va debajo del lema.</summary>
+    [Parameter] public string? NitIps { get; set; }
     [Parameter] public string? EspecialistaNombre { get; set; }
     [Parameter] public string? OrdenNum { get; set; }
     /// <summary>Subtitulo opcional bajo el titulo del formato (p.ej. "Orden 1 de 2"

@@ -418,7 +418,31 @@ public sealed class HistoriaClinicaService(
             .ToList();
     }
 
-    public async Task<HistoriaClinicaDetailDto> CrearAsync(CrearHistoriaRequest req, Guid actor, CancellationToken ct = default)
+    // IMP-77: candado por sesion de /atencion. La regla "1 HC activa por sesion" es
+    // chequear-y-crear; dos aperturas simultaneas de la misma sesion la pasaban ambas
+    // (incidente 2026-11-30: 3 HC en 10 ms). Se serializan dentro del proceso (prod corre
+    // un solo contenedor); la segunda ve la HC de la primera y recibe el aviso de siempre.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> _candadosSesion = new();
+
+    public static string? ClaveCandadoSesion(Guid? sesionId, Guid? asignacionTurnoId, int? sessionNo) =>
+        sesionId is Guid s ? "s:" + s.ToString("N")
+        : asignacionTurnoId is Guid t && sessionNo is int n ? "t:" + t.ToString("N") + ":" + n
+        : null;
+
+    public static async Task<T> ConCandadoSesionAsync<T>(string? clave, Func<Task<T>> accion, CancellationToken ct)
+    {
+        if (clave is null) { return await accion(); }
+        var sem = _candadosSesion.GetOrAdd(clave, _ => new SemaphoreSlim(1, 1));
+        await sem.WaitAsync(ct);
+        try { return await accion(); }
+        finally { sem.Release(); }
+    }
+
+    public Task<HistoriaClinicaDetailDto> CrearAsync(CrearHistoriaRequest req, Guid actor, CancellationToken ct = default) =>
+        ConCandadoSesionAsync(ClaveCandadoSesion(req.SesionId, req.AsignacionTurnoId, req.SessionNo),
+            () => CrearCoreAsync(req, actor, ct), ct);
+
+    private async Task<HistoriaClinicaDetailDto> CrearCoreAsync(CrearHistoriaRequest req, Guid actor, CancellationToken ct)
     {
         if (tenant.TenantId is not Guid tid) { throw new InvalidOperationException("Sin tenant activo."); }
         using var db = dbFactory.Create();
@@ -993,7 +1017,11 @@ public sealed class HistoriaClinicaService(
             .ToListAsync(ct);
     }
 
-    public async Task<HistoriaClinicaDetailDto?> CopiarAsync(CopiarHistoriaRequest req, Guid actor, CancellationToken ct = default)
+    public Task<HistoriaClinicaDetailDto?> CopiarAsync(CopiarHistoriaRequest req, Guid actor, CancellationToken ct = default) =>
+        ConCandadoSesionAsync(ClaveCandadoSesion(req.SesionId, req.AsignacionTurnoId, req.SessionNo),
+            () => CopiarCoreAsync(req, actor, ct), ct);
+
+    private async Task<HistoriaClinicaDetailDto?> CopiarCoreAsync(CopiarHistoriaRequest req, Guid actor, CancellationToken ct)
     {
         if (tenant.TenantId is not Guid tid) { throw new InvalidOperationException("Sin tenant activo."); }
         using var db = dbFactory.Create();

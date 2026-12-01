@@ -888,8 +888,8 @@
         </div>
         <div class="rips-modal-f">
             <button class="btn btn-outline-secondary" @onclick="CerrarModalRips">Cancelar</button>
-            <button class="btn btn-primary" @onclick="ConfirmarRipsYCrearAsync">
-                &#128221; Iniciar historia
+            <button class="btn btn-primary" @onclick="ConfirmarRipsYCrearAsync" disabled="@_ripsCreando">
+                @if (_ripsCreando) { <text>Iniciando...</text> } else { <text>&#128221; Iniciar historia</text> }
             </button>
         </div>
     </div>
@@ -3041,7 +3041,20 @@
 
     private void CerrarModalRips() => _showRipsModal = false;
 
+    // IMP-77: guarda contra reentrada. Los clics extra sobre "Iniciar historia" quedaban en
+    // cola mientras el primero cargaba el formato y llegaban juntos a CrearAsync (incidente
+    // 2026-11-30: 3 HC + 2 sesiones del mismo turno en 10 ms).
+    private bool _ripsCreando;
+
     private async Task ConfirmarRipsYCrearAsync()
+    {
+        if (_ripsCreando) { return; }
+        _ripsCreando = true;
+        try { await ConfirmarRipsYCrearCoreAsync(); }
+        finally { _ripsCreando = false; }
+    }
+
+    private async Task ConfirmarRipsYCrearCoreAsync()
     {
         _ripsError = null;
         // Via de ingreso: se movio al modulo /asignacion — se hereda del servicio.

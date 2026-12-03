@@ -44,10 +44,11 @@ public sealed class ReportePackIsolationPgTests : IAsyncLifetime
             await a.SaveChangesAsync();
 
             var pacA = await a.Pacientes.FirstAsync();
-            a.PacienteIngresos.Add(new PacienteIngreso
+            // IMP-81: la Bitacora de Ingresos se retiro; el historico de referencias la reemplaza.
+            a.PacienteReferencias.Add(new PacienteReferencia
             {
-                PacienteId = pacA.Id, IpsComenta = "IPS ALPHA", ResponsableIngreso = "RESP ALPHA",
-                Ingreso = true, SlaMinutos = 30, FechaComentan = DateTimeOffset.UtcNow,
+                PacienteId = pacA.Id, CodigoAceptacion = "REF ALPHA",
+                SlaMinutos = 30, FechaComentan = DateTimeOffset.UtcNow,
             });
             await a.SaveChangesAsync();
         }
@@ -59,10 +60,11 @@ public sealed class ReportePackIsolationPgTests : IAsyncLifetime
             await b.SaveChangesAsync();
 
             var pacB = await b.Pacientes.FirstAsync();
-            b.PacienteIngresos.Add(new PacienteIngreso
+            // IMP-81: la Bitacora de Ingresos se retiro; el historico de referencias la reemplaza.
+            b.PacienteReferencias.Add(new PacienteReferencia
             {
-                PacienteId = pacB.Id, IpsComenta = "IPS BETA", ResponsableIngreso = "RESP BETA",
-                Ingreso = true, SlaMinutos = 45, FechaComentan = DateTimeOffset.UtcNow,
+                PacienteId = pacB.Id, CodigoAceptacion = "REF BETA",
+                SlaMinutos = 45, FechaComentan = DateTimeOffset.UtcNow,
             });
             await b.SaveChangesAsync();
         }
@@ -119,13 +121,13 @@ public sealed class ReportePackIsolationPgTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Ingreso_bitacora_aislada_por_tenant_incluso_en_el_cruce_a_paciente()
+    public async Task Referencias_aisladas_por_tenant_incluso_en_el_cruce_a_paciente()
     {
         var pack = new ReportePackDef("Censo", [
-            ReporteHojaDef.Detalle("Ingreso de Pacientes", "ingreso_paciente",
+            ReporteHojaDef.Detalle("Referencias", "referencia_paciente",
             [
                 new ReporteColumnaDef("paciente.nombre_completo", "Paciente"),
-                new ReporteColumnaDef("ips_comenta", "IPS"),
+                new ReporteColumnaDef("codigo_aceptacion", "Codigo"),
                 new ReporteColumnaDef("sla_minutos", "SLA"),
             ])
         ]);

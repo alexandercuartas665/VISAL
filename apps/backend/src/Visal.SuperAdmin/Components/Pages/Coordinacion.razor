@@ -414,6 +414,10 @@ else if (_tabSel == "Coordinaciones")
                     <input class="form-control form-control-sm mono" @bind="_coDoc" placeholder="BUSQUEDA DE PACIENTE" />
                 </div>
                 <div class="ase-f">
+                    <label>Profesional</label>
+                    <input class="form-control form-control-sm" @bind="_coProfesional" placeholder="Nombre o identificacion del profesional" />
+                </div>
+                <div class="ase-f">
                     <label>Con sesiones/atencion</label>
                     <div class="form-check" style="padding-top:4px;">
                         <input class="form-check-input" type="checkbox" id="coIncAtencion"
@@ -1734,6 +1738,7 @@ else if (_tabSel == "Cierre de periodos")
     private string _coNoOrden = "";
     private string _coIdAsignacion = "";
     private string _coDoc = "";
+    private string _coProfesional = "";
     private string _coSedeSel = "";
     private string _coEpsSel = "";
     private DateOnly? _coFecha;
@@ -2548,7 +2553,8 @@ else if (_tabSel == "Cierre de periodos")
                 string.IsNullOrWhiteSpace(_coEpsSel) ? null : _coEpsSel,
                 _coFecha,
                 _coIncluirConAtencion,
-                string.IsNullOrWhiteSpace(_coIdAsignacion) ? null : _coIdAsignacion);
+                string.IsNullOrWhiteSpace(_coIdAsignacion) ? null : _coIdAsignacion,
+                string.IsNullOrWhiteSpace(_coProfesional) ? null : _coProfesional);
             _coordList = raw.ToList();
         }
         catch (Exception ex) { _error = ex.Message; }
@@ -2558,7 +2564,7 @@ else if (_tabSel == "Cierre de periodos")
     private void LimpiarFiltrosCoord()
     {
         _coTipoSel = ""; _coNoOrden = ""; _coDoc = ""; _coSedeSel = ""; _coEpsSel = "";
-        _coIdAsignacion = "";
+        _coIdAsignacion = ""; _coProfesional = "";
         _coAnio = DateTime.Now.Year; _coMes = 0; _coFecha = null; _coIncluirConAtencion = false;
     }
 

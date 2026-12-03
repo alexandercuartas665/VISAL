@@ -163,7 +163,7 @@ public sealed class ReportSemanticModel : IReportSemanticModel
                 new("estado", "Estado Paciente", nameof(Paciente.Estado), ReportFieldKind.Text),
                 new("regimen", "Regimen de Afiliacion", nameof(Paciente.Regimen), ReportFieldKind.Text),
                 new("fecha_comentan", "Fecha Comentan", nameof(Paciente.FechaComentan), ReportFieldKind.DateTime),
-                new("fecha_atencion", "Fecha de Atencion", nameof(Paciente.FechaAtencion), ReportFieldKind.DateTime),
+                new("fecha_atencion", "Fecha de Respuesta", nameof(Paciente.FechaAtencion), ReportFieldKind.DateTime),
                 // Partes derivadas de las dos fechas (hora local Colombia). No son columnas nuevas:
                 // el generador las calcula desde fecha_comentan / fecha_atencion (hoja Ingreso CENSO).
                 new("mes_comentan", "Mes", nameof(Paciente.FechaComentan), ReportFieldKind.Text, Derivacion: ReportDerivacion.AnioMes),
@@ -275,25 +275,50 @@ public sealed class ReportSemanticModel : IReportSemanticModel
             ],
         };
 
-        var ingreso = new ReportableEntityDef
+        // IMP-81: la entidad 'ingreso_paciente' (Bitacora de Ingresos, tabla paciente_ingresos sin uso) se retiro;
+        // la reemplazan 'referencia_paciente' e 'ingreso_pad_paciente'.
+
+        // IMP-81: historico de referencias e ingresos PAD (el paciente guarda copia del vigente).
+        var referencia = new ReportableEntityDef
         {
-            Key = "ingreso_paciente",
-            Label = "Ingreso de Pacientes (bitacora SLA)",
-            ClrType = typeof(PacienteIngreso),
+            Key = "referencia_paciente",
+            Label = "Referencias del paciente (historico)",
+            ClrType = typeof(PacienteReferencia),
             Fields =
             [
-                new("fecha_comentan", "Fecha Comentan", nameof(PacienteIngreso.FechaComentan), ReportFieldKind.DateTime),
-                new("fecha_respuesta", "Fecha Respuesta", nameof(PacienteIngreso.FechaRespuesta), ReportFieldKind.DateTime),
-                new("sla_minutos", "Mins (SLA)", nameof(PacienteIngreso.SlaMinutos), ReportFieldKind.Integer),
-                new("ips_comenta", "IPS que comenta", nameof(PacienteIngreso.IpsComenta), ReportFieldKind.Text),
-                new("responsable", "Responsable del Ingreso", nameof(PacienteIngreso.ResponsableIngreso), ReportFieldKind.Text),
-                new("ingreso", "Ingreso", nameof(PacienteIngreso.Ingreso), ReportFieldKind.Bool),
-                new("motivo_no_ingreso", "Motivo de no ingreso", nameof(PacienteIngreso.MotivoNoIngreso), ReportFieldKind.Text),
-                new("observaciones", "Observaciones", nameof(PacienteIngreso.Observaciones), ReportFieldKind.Text),
+                new("fecha_comentan", "Fecha Comentan", nameof(PacienteReferencia.FechaComentan), ReportFieldKind.DateTime),
+                new("fecha_respuesta", "Fecha de Respuesta", nameof(PacienteReferencia.FechaRespuesta), ReportFieldKind.DateTime),
+                new("mes_comentan", "Mes", nameof(PacienteReferencia.FechaComentan), ReportFieldKind.Text, Derivacion: ReportDerivacion.AnioMes),
+                new("sla_minutos", "Mins (SLA)", nameof(PacienteReferencia.SlaMinutos), ReportFieldKind.Integer),
+                new("codigo_aceptacion", "Codigo de Aceptacion", nameof(PacienteReferencia.CodigoAceptacion), ReportFieldKind.Text),
             ],
             Relations =
             [
-                new("paciente", "Paciente", "paciente", nameof(PacienteIngreso.PacienteId)),
+                new("paciente", "Paciente", "paciente", nameof(PacienteReferencia.PacienteId)),
+                new("ips_comenta", "EPS/IPS que comenta", "aseguradora", nameof(PacienteReferencia.IpsComentaId)),
+            ],
+        };
+        var ingresoPad = new ReportableEntityDef
+        {
+            Key = "ingreso_pad_paciente",
+            Label = "Ingresos PAD del paciente (historico)",
+            ClrType = typeof(PacienteIngresoPad),
+            Fields =
+            [
+                new("ingreso", "Ingreso", nameof(PacienteIngresoPad.Ingreso), ReportFieldKind.Bool),
+                new("motivo_no_ingreso", "Motivo de no ingreso", nameof(PacienteIngresoPad.MotivoNoIngreso), ReportFieldKind.Text),
+                new("fecha_ingreso", "Fecha Ingreso", nameof(PacienteIngresoPad.FechaIngreso), ReportFieldKind.Date),
+                new("mes_ingreso", "Mes Ingreso", nameof(PacienteIngresoPad.FechaIngreso), ReportFieldKind.Text, Derivacion: ReportDerivacion.AnioMes),
+                new("fecha_egreso", "Fecha De Egreso", nameof(PacienteIngresoPad.FechaEgreso), ReportFieldKind.Date),
+                new("dias_estancia", "Dias Estancia", nameof(PacienteIngresoPad.DiasEstancia), ReportFieldKind.Integer),
+                new("op_ingreso_dias", "Op. de Ingreso (dias)", nameof(PacienteIngresoPad.OpIngresoDias), ReportFieldKind.Integer),
+                new("usuario_ingreso", "Usuario del ingreso", nameof(PacienteIngresoPad.UsuarioIngresoNombre), ReportFieldKind.Text),
+                new("condicion", "Condicion", nameof(PacienteIngresoPad.Condicion), ReportFieldKind.Text),
+            ],
+            Relations =
+            [
+                new("paciente", "Paciente", "paciente", nameof(PacienteIngresoPad.PacienteId)),
+                new("motivo_ingreso", "Motivo de ingreso", "catalogo_paciente", nameof(PacienteIngresoPad.MotivoIngresoId)),
             ],
         };
 
@@ -366,7 +391,7 @@ public sealed class ReportSemanticModel : IReportSemanticModel
             ],
         };
 
-        Entities = [paciente, encuesta, diagnostico, ingreso, sede, aseguradora, catalogoPaciente, departamento, historia];
+        Entities = [paciente, encuesta, diagnostico, referencia, ingresoPad, sede, aseguradora, catalogoPaciente, departamento, historia];
     }
 
     public ReportableEntityDef? Find(string key) =>

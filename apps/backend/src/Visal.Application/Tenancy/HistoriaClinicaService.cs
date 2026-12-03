@@ -914,12 +914,54 @@ public sealed class HistoriaClinicaService(
 
     public async Task<bool> ActivarAsync(Guid id, string? motivo, Guid actor, CancellationToken ct = default)
     {
+        // IMP-84: mismo candado por sesion que Crear/Copiar (IMP-77), para que una reactivacion y
+        // una creacion simultaneas en la misma sesion no dejen dos historias vivas.
+        Guid? sesionId;
+        using (var rdb = dbFactory.Create())
+        {
+            sesionId = await rdb.AsignacionTurnoSesionHcs.AsNoTracking()
+                .Where(p => p.HistoriaClinicaId == id)
+                .Select(p => (Guid?)p.SesionId)
+                .FirstOrDefaultAsync(ct);
+        }
+        return await ConCandadoSesionAsync(ClaveCandadoSesion(sesionId, null, null),
+            () => ActivarCoreAsync(id, motivo, actor, ct), ct);
+    }
+
+    /// <summary>
+    /// IMP-84: consecutivo de OTRA historia no inactiva ligada a alguna de las sesiones de esta
+    /// historia (null si no hay). Reactivar una historia descartada cuando el profesional ya
+    /// rehizo la sesion dejaba dos (o tres) historias vivas en el mismo cupo: Ordenes Clinicas
+    /// las mostraba como sesiones repetidas.
+    /// </summary>
+    public static async Task<long?> OtraHistoriaVivaEnSesionAsync(IApplicationDbContext db, Guid historiaId, CancellationToken ct)
+    {
+        var sesiones = db.AsignacionTurnoSesionHcs
+            .Where(p => p.HistoriaClinicaId == historiaId)
+            .Select(p => p.SesionId);
+        return await db.AsignacionTurnoSesionHcs
+            .Where(p => sesiones.Contains(p.SesionId) && p.HistoriaClinicaId != historiaId)
+            .Join(db.HistoriasClinicas, p => p.HistoriaClinicaId, h => h.Id, (p, h) => h)
+            .Where(h => h.Estado != HistoriaClinicaEstado.Inactiva)
+            .OrderBy(h => h.Consecutivo)
+            .Select(h => (long?)h.Consecutivo)
+            .FirstOrDefaultAsync(ct);
+    }
+
+    private async Task<bool> ActivarCoreAsync(Guid id, string? motivo, Guid actor, CancellationToken ct)
+    {
         using var db = dbFactory.Create();
         var e = await db.HistoriasClinicas.FirstOrDefaultAsync(h => h.Id == id, ct);
         if (e is null) { return false; }
         if (e.Estado != HistoriaClinicaEstado.Inactiva)
         {
             throw new InvalidOperationException("Solo se puede activar una historia que este Inactiva.");
+        }
+        if (await OtraHistoriaVivaEnSesionAsync(db, e.Id, ct) is long otra)
+        {
+            throw new InvalidOperationException(
+                $"No se puede reactivar: esta sesion ya tiene la historia HC-{otra:D6} activa. " +
+                "Si la correcta es esta, primero inactiva la HC-" + otra.ToString("D6") + ".");
         }
         var motivoPrev = e.MotivoInactivacion;
         var fechaCierrePrev = e.FechaCierre;

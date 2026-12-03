@@ -188,11 +188,19 @@ public sealed class ReportePackService(
         return ms.ToArray();
     }
 
-    private static XLCellValue ToCell(object? v) => v switch
+    // IMP-82: las columnas timestamptz llegan del lector como DateTime UTC (o DateTimeOffset).
+    // Se escriben en hora de pared de Colombia (-05 fija, sin DST), igual que las partes derivadas
+    // (hora 24H, minutos, mes) que ya calcula el SQL con America/Bogota. Antes salian en UTC
+    // (+5 h) y las de despues de las 7 p.m. caian al dia siguiente. Las fechas sin zona
+    // (timestamp/date) se respetan tal cual.
+    private static readonly TimeSpan OffsetColombia = TimeSpan.FromHours(-5);
+
+    public static XLCellValue ToCell(object? v) => v switch
     {
         null => XLCellValue.FromObject(null),
+        DateTime dt when dt.Kind == DateTimeKind.Utc => FechaCell(HoraColombia(new DateTimeOffset(dt))),
         DateTime dt => FechaCell(dt),
-        DateTimeOffset dto => FechaCell(dto.LocalDateTime),
+        DateTimeOffset dto => FechaCell(HoraColombia(dto)),
         DateOnly d => FechaCell(d.ToDateTime(TimeOnly.MinValue)),
         // Los booleanos del pack son conceptos Si/No para lectura humana (Ingreso, Activo,
         // Habilitado): se escriben como texto "Si"/"No", no como VERDADERO/FALSO nativo de Excel.
@@ -210,6 +218,10 @@ public sealed class ReportePackService(
     // rango (p.ej. una fila con 0001-01-01 en vez de NULL, o un DateTimeOffset por defecto)
     // hace que ClosedXML lance "Not a legal OleAut date." al guardar y rompe TODO el archivo.
     // Para esos casos degradamos a celda vacia en vez de reventar la descarga.
+    // Valores por defecto (MinValue) no se pueden desplazar -5 h: se dejan para que FechaCell los vacie.
+    private static DateTime HoraColombia(DateTimeOffset dto)
+        => dto.UtcDateTime.Year < 1900 ? dto.UtcDateTime : dto.ToOffset(OffsetColombia).DateTime;
+
     private static XLCellValue FechaCell(DateTime dt)
         => dt.Year is >= 1900 and <= 9999 ? XLCellValue.FromObject(dt) : XLCellValue.FromObject(null);
 

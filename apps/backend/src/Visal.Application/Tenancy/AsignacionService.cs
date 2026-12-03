@@ -2133,6 +2133,7 @@ public sealed class AsignacionService(ITenantContext tenant, IAuditWriter audit,
         DateOnly? fechaAsignacion = null,
         bool incluirConAtencion = false,
         string? idAsignacion = null,
+        string? profesional = null,
         CancellationToken ct = default)
     {
         using var db = dbFactory.Create();
@@ -2204,6 +2205,15 @@ public sealed class AsignacionService(ITenantContext tenant, IAuditWriter audit,
             var digs = new string(idAsignacion.Where(char.IsDigit).ToArray());
             if (!long.TryParse(digs, out var consFiltro)) { return Array.Empty<CoordinacionEliminableDto>(); }
             q = q.Where(a => a.Consecutivo == consFiltro);
+        }
+        // IMP-83: profesional de cualquiera de los turnos, por nombre o por identificacion.
+        if (!string.IsNullOrWhiteSpace(profesional))
+        {
+            var pf = profesional.Trim().ToUpper();
+            var profIdsFiltro = db.Profesionales.AsNoTracking()
+                .Where(p => p.NombreCompleto.ToUpper().Contains(pf) || p.NumeroDocumento.Contains(pf))
+                .Select(p => p.Id);
+            q = q.Where(a => db.AsignacionTurnos.Any(t => t.AsignacionId == a.Id && profIdsFiltro.Contains(t.ProfesionalId)));
         }
 
         var asigs = await q

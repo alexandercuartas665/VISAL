@@ -93,7 +93,7 @@ public sealed class PacienteService : IPacienteService
 
     /// <summary>Nombre legible de un usuario de plataforma: DisplayName, o la concatenacion de sus
     /// nombres/apellidos, o el correo como ultimo recurso.</summary>
-    private static string NombreUsuario(PlatformUser u)
+    internal static string NombreUsuario(PlatformUser u)
     {
         if (!string.IsNullOrWhiteSpace(u.DisplayName)) { return u.DisplayName.Trim(); }
         var concat = string.Join(' ', new[] { u.PrimerNombre, u.SegundoNombre, u.PrimerApellido, u.SegundoApellido }
@@ -137,16 +137,29 @@ public sealed class PacienteService : IPacienteService
         p.FechaNacimiento = req.FechaNacimiento;
         p.Edad = req.Edad ?? CalcularEdad(req.FechaNacimiento);
 
+        // IMP-81: referencia e ingreso PAD viven en su HISTORICO (PacienteReferencia / PacienteIngresoPad)
+        // y el paciente guarda copia del vigente. Si el paciente ya tiene historico, la ficha NO pisa esos
+        // campos (los maneja el modal "Referencias e ingresos"). Sin historico (paciente nuevo, importacion
+        // o legado) se toman de la request y, tras guardar, se siembra el primer registro del historico.
+        var tieneRefs = req.Id is Guid && await db.PacienteReferencias.AnyAsync(x => x.PacienteId == p.Id, ct);
+        var tieneIngs = req.Id is Guid && await db.PacienteIngresosPad.AnyAsync(x => x.PacienteId == p.Id, ct);
+
         // Admin PAD
-        p.IpsComentaId = req.IpsComentaId;
-        p.CodigoAceptacion = req.CodigoAceptacion?.Trim();
-        p.FechaComentan = req.FechaComentan;
         p.AseguradoraId = req.AseguradoraId;
-        p.FechaIngresoPad = req.FechaIngresoPad;
-        p.FechaEgresoPad = req.FechaEgresoPad;
-        // IMP-79: Dias Estancia es DERIVADO de Ingreso/Egreso PAD (sin ingreso se respeta lo que venga, ej. importacion).
-        p.DiasEstancia = CalcularDiasEstancia(req.FechaIngresoPad, req.FechaEgresoPad) ?? req.DiasEstancia;
-        p.OpIngresoDias = req.OpIngresoDias;
+        if (!tieneRefs)
+        {
+            p.IpsComentaId = req.IpsComentaId;
+            p.CodigoAceptacion = req.CodigoAceptacion?.Trim();
+            p.FechaComentan = req.FechaComentan;
+        }
+        if (!tieneIngs)
+        {
+            p.FechaIngresoPad = req.FechaIngresoPad;
+            p.FechaEgresoPad = req.FechaEgresoPad;
+            // IMP-79: Dias Estancia es DERIVADO de Ingreso/Egreso PAD (sin ingreso se respeta lo que venga, ej. importacion).
+            p.DiasEstancia = req.Ingreso == false ? null : CalcularDiasEstancia(req.FechaIngresoPad, req.FechaEgresoPad) ?? req.DiasEstancia;
+            p.OpIngresoDias = req.OpIngresoDias;
+        }
 
         // Clasificaciones
         p.Incapacidad = req.Incapacidad?.Trim();
@@ -198,34 +211,39 @@ public sealed class PacienteService : IPacienteService
 
         // Decision de ingreso (CENSO). El motivo solo tiene sentido cuando NO ingresa: si ingresa
         // (true) o esta sin definir (null) se limpia para no dejar un motivo colgando.
-        p.Ingreso = req.Ingreso;
-        p.MotivoNoIngreso = req.Ingreso == false
-            ? (string.IsNullOrWhiteSpace(req.MotivoNoIngreso) ? null : req.MotivoNoIngreso.Trim())
-            : null;
-        p.FechaAtencion = req.FechaAtencion;
-        // Condicion del paciente (CENSO): valor de una lista fija (se guarda el texto elegido).
-        p.Condicion = string.IsNullOrWhiteSpace(req.Condicion) ? null : req.Condicion.Trim();
-        // Motivo de ingreso (CENSO): FK a catalogos_paciente (tipo=MotivoIngreso).
-        p.MotivoIngresoId = req.MotivoIngresoId;
-        // SLA del ingreso: minutos entre que la IPS comenta y la fecha de atencion/respuesta. Derivado
-        // (no editable). Null si falta alguna fecha; se descartan negativos (datos invertidos) a 0.
-        p.SlaIngresoMinutos = p.FechaComentan is DateTimeOffset fcSla && p.FechaAtencion is DateTimeOffset faSla
-            ? Math.Max(0, (int)Math.Round((faSla - fcSla).TotalMinutes))
-            : null;
-
-        // Usuario del ingreso (CENSO): se guarda el Id del usuario elegido y se desnormaliza su
-        // nombre al momento de guardar (como ResponsableLlamadaNombre en la encuesta), para que el
-        // reporte lo muestre directo y quede estable aunque el usuario cambie de nombre o se desactive.
-        p.UsuarioIngresoId = req.UsuarioIngresoId;
-        if (req.UsuarioIngresoId is Guid uid)
+        if (!tieneIngs)
         {
-            var u = await db.PlatformUsers.AsNoTracking().IgnoreQueryFilters()
-                .FirstOrDefaultAsync(x => x.Id == uid, ct);
-            p.UsuarioIngresoNombre = u is null ? null : NombreUsuario(u);
+            p.Ingreso = req.Ingreso;
+            p.MotivoNoIngreso = req.Ingreso == false
+                ? (string.IsNullOrWhiteSpace(req.MotivoNoIngreso) ? null : req.MotivoNoIngreso.Trim())
+                : null;
         }
-        else
+        if (!tieneRefs)
         {
-            p.UsuarioIngresoNombre = null;
+            p.FechaAtencion = req.FechaAtencion;
+            // SLA del ingreso: minutos entre que la IPS comenta y la fecha de respuesta. Derivado
+            // (no editable). Null si falta alguna fecha; se descartan negativos (datos invertidos) a 0.
+            p.SlaIngresoMinutos = PacienteHistorialService.Sla(p.FechaComentan, p.FechaAtencion);
+        }
+        if (!tieneIngs)
+        {
+            // Condicion del paciente (CENSO): valor de una lista fija (se guarda el texto elegido).
+            p.Condicion = string.IsNullOrWhiteSpace(req.Condicion) ? null : req.Condicion.Trim();
+            // Motivo de ingreso (CENSO): FK a catalogos_paciente (tipo=MotivoIngreso).
+            p.MotivoIngresoId = req.MotivoIngresoId;
+            // Usuario del ingreso (CENSO): se guarda el Id del usuario elegido y se desnormaliza su
+            // nombre al momento de guardar, para que el reporte lo muestre directo y quede estable.
+            p.UsuarioIngresoId = req.UsuarioIngresoId;
+            if (req.UsuarioIngresoId is Guid uid)
+            {
+                var u = await db.PlatformUsers.AsNoTracking().IgnoreQueryFilters()
+                    .FirstOrDefaultAsync(x => x.Id == uid, ct);
+                p.UsuarioIngresoNombre = u is null ? null : NombreUsuario(u);
+            }
+            else
+            {
+                p.UsuarioIngresoNombre = null;
+            }
         }
 
         // Emergencia (campos legacy: el primer contacto de la lista pisa estos)
@@ -245,6 +263,33 @@ public sealed class PacienteService : IPacienteService
 
         p.Activo = req.Activo;
         await db.SaveChangesAsync(ct);
+
+        // IMP-81: sin historico y con datos -> se siembra el primer registro (paciente nuevo / importacion).
+        if (!tieneRefs && (p.IpsComentaId is not null || !string.IsNullOrWhiteSpace(p.CodigoAceptacion) || p.FechaComentan is not null
+                || p.FechaAtencion is not null))
+        {
+            db.PacienteReferencias.Add(new PacienteReferencia
+            {
+                TenantId = p.TenantId, PacienteId = p.Id, IpsComentaId = p.IpsComentaId,
+                CodigoAceptacion = string.IsNullOrWhiteSpace(p.CodigoAceptacion) ? null : p.CodigoAceptacion,
+                FechaComentan = p.FechaComentan, FechaRespuesta = p.FechaAtencion, SlaMinutos = p.SlaIngresoMinutos,
+            });
+            await db.SaveChangesAsync(ct);
+        }
+        if (!tieneIngs && (p.Ingreso is not null || !string.IsNullOrWhiteSpace(p.MotivoNoIngreso)
+                || p.FechaIngresoPad is not null || p.FechaEgresoPad is not null || p.OpIngresoDias is not null
+                || p.MotivoIngresoId is not null || p.UsuarioIngresoId is not null || !string.IsNullOrWhiteSpace(p.Condicion)))
+        {
+            db.PacienteIngresosPad.Add(new PacienteIngresoPad
+            {
+                TenantId = p.TenantId, PacienteId = p.Id, Ingreso = p.Ingreso, MotivoNoIngreso = p.MotivoNoIngreso,
+                FechaIngreso = p.FechaIngresoPad, FechaEgreso = p.FechaEgresoPad,
+                DiasEstancia = p.Ingreso == false ? null : CalcularDiasEstancia(p.FechaIngresoPad, p.FechaEgresoPad), OpIngresoDias = p.OpIngresoDias,
+                MotivoIngresoId = p.MotivoIngresoId, UsuarioIngresoId = p.UsuarioIngresoId,
+                UsuarioIngresoNombre = p.UsuarioIngresoNombre, Condicion = p.Condicion,
+            });
+            await db.SaveChangesAsync(ct);
+        }
 
         // Sincronizar lista de contactos. Estrategia simple: borrar todos los
         // existentes y reescribir desde la request. Es seguro porque la entidad

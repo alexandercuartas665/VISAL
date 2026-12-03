@@ -7949,6 +7949,160 @@ namespace Visal.Infrastructure.Persistence.Migrations
                     b.ToTable("paciente_ingresos", (string)null);
                 });
 
+            modelBuilder.Entity("Visal.Domain.Entities.PacienteIngresoPad", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Condicion")
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)")
+                        .HasColumnName("condicion");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by");
+
+                    b.Property<int?>("DiasEstancia")
+                        .HasColumnType("integer")
+                        .HasColumnName("dias_estancia");
+
+                    b.Property<DateOnly?>("FechaEgreso")
+                        .HasColumnType("date")
+                        .HasColumnName("fecha_egreso");
+
+                    b.Property<DateOnly?>("FechaIngreso")
+                        .HasColumnType("date")
+                        .HasColumnName("fecha_ingreso");
+
+                    b.Property<bool?>("Ingreso")
+                        .HasColumnType("boolean")
+                        .HasColumnName("ingreso");
+
+                    b.Property<Guid?>("MotivoIngresoId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("motivo_ingreso_id");
+
+                    b.Property<string>("MotivoNoIngreso")
+                        .HasColumnType("text")
+                        .HasColumnName("motivo_no_ingreso");
+
+                    b.Property<int?>("OpIngresoDias")
+                        .HasColumnType("integer")
+                        .HasColumnName("op_ingreso_dias");
+
+                    b.Property<Guid>("PacienteId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("paciente_id");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<Guid?>("UpdatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("updated_by");
+
+                    b.Property<Guid?>("UsuarioIngresoId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("usuario_ingreso_id");
+
+                    b.Property<string>("UsuarioIngresoNombre")
+                        .HasColumnType("text")
+                        .HasColumnName("usuario_ingreso_nombre");
+
+                    b.HasKey("Id")
+                        .HasName("pk_paciente_ingresos_pad");
+
+                    b.HasIndex("PacienteId")
+                        .HasDatabaseName("ix_paciente_ingresos_pad_paciente_id");
+
+                    b.HasIndex("TenantId", "FechaIngreso")
+                        .HasDatabaseName("ix_paciente_ingresos_pad_tenant_id_fecha_ingreso");
+
+                    b.HasIndex("TenantId", "PacienteId")
+                        .HasDatabaseName("ix_paciente_ingresos_pad_tenant_id_paciente_id");
+
+                    b.ToTable("paciente_ingresos_pad", (string)null);
+                });
+
+            modelBuilder.Entity("Visal.Domain.Entities.PacienteReferencia", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("CodigoAceptacion")
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)")
+                        .HasColumnName("codigo_aceptacion");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by");
+
+                    b.Property<DateTimeOffset?>("FechaComentan")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("fecha_comentan");
+
+                    b.Property<DateTimeOffset?>("FechaRespuesta")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("fecha_respuesta");
+
+                    b.Property<Guid?>("IpsComentaId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("ips_comenta_id");
+
+                    b.Property<Guid>("PacienteId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("paciente_id");
+
+                    b.Property<int?>("SlaMinutos")
+                        .HasColumnType("integer")
+                        .HasColumnName("sla_minutos");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<Guid?>("UpdatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("updated_by");
+
+                    b.HasKey("Id")
+                        .HasName("pk_paciente_referencias");
+
+                    b.HasIndex("PacienteId")
+                        .HasDatabaseName("ix_paciente_referencias_paciente_id");
+
+                    b.HasIndex("TenantId", "FechaComentan")
+                        .HasDatabaseName("ix_paciente_referencias_tenant_id_fecha_comentan");
+
+                    b.HasIndex("TenantId", "PacienteId")
+                        .HasDatabaseName("ix_paciente_referencias_tenant_id_paciente_id");
+
+                    b.ToTable("paciente_referencias", (string)null);
+                });
+
             modelBuilder.Entity("Visal.Domain.Entities.Pais", b =>
                 {
                     b.Property<Guid>("Id")
@@ -14305,6 +14459,30 @@ namespace Visal.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("fk_paciente_ingresos_pacientes_paciente_id");
+
+                    b.Navigation("Paciente");
+                });
+
+            modelBuilder.Entity("Visal.Domain.Entities.PacienteIngresoPad", b =>
+                {
+                    b.HasOne("Visal.Domain.Entities.Paciente", "Paciente")
+                        .WithMany()
+                        .HasForeignKey("PacienteId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_paciente_ingresos_pad_pacientes_paciente_id");
+
+                    b.Navigation("Paciente");
+                });
+
+            modelBuilder.Entity("Visal.Domain.Entities.PacienteReferencia", b =>
+                {
+                    b.HasOne("Visal.Domain.Entities.Paciente", "Paciente")
+                        .WithMany()
+                        .HasForeignKey("PacienteId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_paciente_referencias_pacientes_paciente_id");
 
                     b.Navigation("Paciente");
                 });

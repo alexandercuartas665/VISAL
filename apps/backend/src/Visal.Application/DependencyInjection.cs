@@ -103,6 +103,7 @@ public static class DependencyInjection
         services.AddScoped<Tenancy.IMiFormacionService, Tenancy.MiFormacionService>();
         services.AddScoped<Tenancy.ISucursalService, Tenancy.SucursalService>();
         services.AddScoped<Tenancy.IPacienteService, Tenancy.PacienteService>();
+        services.AddScoped<Tenancy.IPacienteHistorialService, Tenancy.PacienteHistorialService>();
         services.AddScoped<Tenancy.IPacientePruebaService, Tenancy.PacientePruebaService>();
         services.AddScoped<Tenancy.IUsuarioAdminService, Tenancy.UsuarioAdminService>();
         services.AddScoped<Tenancy.IEmpresaSelectorService, Tenancy.EmpresaSelectorService>();

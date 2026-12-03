@@ -147,6 +147,8 @@ public interface IApplicationDbContext : System.IDisposable, System.IAsyncDispos
     DbSet<PacienteCampoRigidoDef> PacienteCampoRigidoDefs { get; }
     DbSet<ReporteHoja> ReporteHojas { get; }
     DbSet<PacienteIngreso> PacienteIngresos { get; }
+    DbSet<PacienteReferencia> PacienteReferencias { get; }
+    DbSet<PacienteIngresoPad> PacienteIngresosPad { get; }
 
     // Modulo Tableros (Kanban colaborativo)
     DbSet<TaskBoard> TaskBoards { get; }

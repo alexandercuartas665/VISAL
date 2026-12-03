@@ -148,6 +148,52 @@ public sealed partial class RevisionMcpToolsService : IRevisionMcpToolsService
             .FirstOrDefaultAsync(ct);
         if (hc is null) { return null; }
 
+        // IMP-80: servicio ASIGNADO a ESTA historia (pivote -> sesion -> turno -> asignacion). Antes el
+        // agente solo veia la lista de asignaciones del paciente (varias) y no sabia cual era la suya,
+        // ni recibia el CUPS. CUPS = Asignacion.CodigoRips (sin sufijo d/f); legacy -> en vivo del
+        // ServicioContrato.CodigoServicio (mismo criterio que Atencion).
+        var asig = await (
+            from pv in db.AsignacionTurnoSesionHcs.AsNoTracking()
+            where pv.HistoriaClinicaId == hcId
+            join s in db.AsignacionTurnoSesiones.AsNoTracking() on pv.SesionId equals s.Id
+            join t in db.AsignacionTurnos.AsNoTracking() on s.AsignacionTurnoId equals t.Id
+            join a in db.Asignaciones.AsNoTracking() on t.AsignacionId equals a.Id
+            select new
+            {
+                a.ServicioId, a.CodigoRips, a.NombreServicio, a.TipoServicio, a.ContratoCodigo,
+                a.AseguradoraNombre, a.CodigoAutorizacion, a.FormatoHistoria, a.PaqueteCodigo, s.SessionNo,
+            }).FirstOrDefaultAsync(ct);
+        object servicioAsignado;
+        if (asig is null)
+        {
+            servicioAsignado = new { nota = "Historia sin asignacion vinculada (historia libre): no hay servicio asignado que verificar." };
+        }
+        else
+        {
+            var cups = asig.CodigoRips;
+            if (string.IsNullOrWhiteSpace(cups) && Guid.TryParse(asig.ServicioId, out var scId))
+            {
+                cups = await db.ServiciosContrato.AsNoTracking()
+                    .Where(sc => sc.Id == scId).Select(sc => sc.CodigoServicio).FirstOrDefaultAsync(ct);
+            }
+            servicioAsignado = new
+            {
+                cups = ServicioCodigo.Base(cups),
+                servicio = asig.NombreServicio,
+                tipo_servicio = asig.TipoServicio,
+                contrato = asig.ContratoCodigo,
+                aseguradora = asig.AseguradoraNombre,
+                autorizacion = asig.CodigoAutorizacion,
+                formato_esperado = asig.FormatoHistoria,
+                paquete = asig.PaqueteCodigo,
+                numero_sesion = asig.SessionNo,
+                nota = "Servicio que se asigno y por el que se presta ESTA historia (el de la lista de asignaciones del paciente que le corresponde).",
+            };
+        }
+        var formato = await db.FormDefinitions.AsNoTracking()
+            .Where(f => f.Id == hc.FormDefinitionId)
+            .Select(f => new { f.Codigo, f.Nombre }).FirstOrDefaultAsync(ct);
+
         // Fechas con nombres AUTO-EXPLICATIVOS para que el agente NO confunda la fecha del servicio
         // con las administrativas: la fecha de la atencion es SIEMPRE fecha_atencion_servicio;
         // apertura/cierre son solo marcas del registro y NO son la fecha del servicio.
@@ -156,6 +202,8 @@ public sealed partial class RevisionMcpToolsService : IRevisionMcpToolsService
             hc.Id,
             hc.PacienteId,
             hc.FormDefinitionId,
+            formulario = formato is null ? null : new { codigo = formato.Codigo, nombre = formato.Nombre },
+            servicio_asignado = servicioAsignado,
             hc.Estado,
             fechas = new
             {

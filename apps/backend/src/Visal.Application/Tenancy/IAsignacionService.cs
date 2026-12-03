@@ -693,6 +693,9 @@ public interface IAsignacionService
         // Filtro por el codigo de asignacion (consecutivo del lote, AS-xxxxxx). Se
         // leen solo sus digitos: "AS-000045", "000045" o "45" matchean el lote 45.
         string? idAsignacion = null,
+        // IMP-83: filtro por profesional de cualquiera de los turnos: nombre (contiene,
+        // sin distinguir mayusculas) o numero de identificacion.
+        string? profesional = null,
         CancellationToken ct = default);
 
     /// <summary>

@@ -5,6 +5,7 @@
 @using Visal.Application.Tenancy
 @using Visal.Application.Tenancy.CamposDinamicos
 @inject IPacienteService Svc
+@inject IPacienteHistorialService HistSvc
 @inject IPacienteFichaService FichaDinSvc
 @inject IPacienteCampoService CampoDinSvc
 @inject IPacienteCampoRigidoService CampoRigSvc
@@ -123,26 +124,26 @@
                         _rigidFrag["edad"] = @<div class="ase-f"><label>Edad <small class="text-muted">(auto)</small></label><input type="number" class="form-control form-control-sm" @bind="_edad" readonly /></div>;
 
                         _rigidFrag["ips_comenta"] = @<div class="ase-f"><label>EPS Que Comenta</label>
-                            <select class="form-select form-select-sm" value="@_ipsComenta" @onchange="OnIpsComentaChanged">
+                            <select class="form-select form-select-sm" value="@_ipsComenta" @onchange="OnIpsComentaChanged" disabled="@RefBloq" title="@(RefBloq ? HistTip : null)">
                                 <option value="">Seleccione Elemento</option>
                                 @foreach (var a in _aseguradorasTodas) { <option value="@a.Id">@a.Nombre (@a.Codigo)</option> }
                             </select>
                         </div>;
-                        _rigidFrag["codigo_aceptacion"] = @<div class="ase-f"><label>Codigo de Aceptacion</label><input class="form-control form-control-sm" @bind="_codAcept" /></div>;
-                        _rigidFrag["fecha_comentan"] = @<div class="ase-f"><label>Fecha Comentan</label><input type="datetime-local" class="form-control form-control-sm" @bind="_fComenta" /></div>;
-                        _rigidFrag["fecha_atencion"] = @<div class="ase-f"><label>Fecha de Respuesta</label><input type="datetime-local" class="form-control form-control-sm" @bind="_fAtencion" /></div>;
+                        _rigidFrag["codigo_aceptacion"] = @<div class="ase-f"><label>Codigo de Aceptacion</label><input class="form-control form-control-sm" @bind="_codAcept" disabled="@RefBloq" title="@(RefBloq ? HistTip : null)" /></div>;
+                        _rigidFrag["fecha_comentan"] = @<div class="ase-f"><label>Fecha Comentan</label><input type="datetime-local" class="form-control form-control-sm" @bind="_fComenta" disabled="@RefBloq" title="@(RefBloq ? HistTip : null)" /></div>;
+                        _rigidFrag["fecha_atencion"] = @<div class="ase-f"><label>Fecha de Respuesta</label><input type="datetime-local" class="form-control form-control-sm" @bind="_fAtencion" disabled="@RefBloq" title="@(RefBloq ? HistTip : null)" /></div>;
                         _rigidFrag["entidad_aseguradora"] = @<div class="ase-f"><label>Entidad Aseguradora</label>
                             <select class="form-select form-select-sm" @bind="_aseId">
                                 <option value="">Seleccione Elemento</option>
                                 @foreach (var a in _aseguradorasTodas) { <option value="@a.Id">@a.Nombre (@a.Codigo)</option> }
                             </select>
                         </div>;
-                        _rigidFrag["fecha_ingreso_pad"] = @<div class="ase-f"><label>FECHA INGRESO PAD</label><input type="date" class="form-control form-control-sm" @bind="_fIngreso" /></div>;
-                        _rigidFrag["fecha_egreso_pad"] = @<div class="ase-f"><label>FECHA EGRESO PAD</label><input type="date" class="form-control form-control-sm" @bind="_fEgreso" /></div>;
+                        _rigidFrag["fecha_ingreso_pad"] = @<div class="ase-f"><label>FECHA INGRESO PAD</label><input type="date" class="form-control form-control-sm" @bind="_fIngreso" disabled="@IngBloq" title="@(IngBloq ? HistTip : null)" /></div>;
+                        _rigidFrag["fecha_egreso_pad"] = @<div class="ase-f"><label>FECHA EGRESO PAD</label><input type="date" class="form-control form-control-sm" @bind="_fEgreso" disabled="@IngBloq" title="@(IngBloq ? HistTip : null)" /></div>;
                         _rigidFrag["dias_estancia"] = @<div class="ase-f"><label>Dias Estancia <small class="text-muted">(auto)</small></label><input type="number" class="form-control form-control-sm" value="@DiasEstanciaAuto" readonly title="Fecha egreso PAD - fecha ingreso PAD + 1; sin egreso cuenta hasta hoy" /></div>;
-                        _rigidFrag["op_ingreso"] = @<div class="ase-f"><label>Op. de Ingreso (dias)</label><input type="number" class="form-control form-control-sm" @bind="_opIngreso" /></div>;
+                        _rigidFrag["op_ingreso"] = @<div class="ase-f"><label>Op. de Ingreso (dias)</label><input type="number" class="form-control form-control-sm" @bind="_opIngreso" disabled="@IngBloq" title="@(IngBloq ? HistTip : null)" /></div>;
                         _rigidFrag["ingreso"] = @<div class="ase-f"><label>Ingreso</label>
-                            <select class="form-select form-select-sm" @bind="_ingreso" @bind:after="OnIngresoChanged">
+                            <select class="form-select form-select-sm" @bind="_ingreso" @bind:after="OnIngresoChanged" disabled="@IngBloq" title="@(IngBloq ? HistTip : null)">
                                 <option value="">Seleccione</option>
                                 <option value="SI">SI</option>
                                 <option value="NO">NO</option>
@@ -150,23 +151,23 @@
                         </div>;
                         _rigidFrag["motivo_no_ingreso"] = @<div class="ase-f"><label>Motivo de no ingreso @(_ingreso == "NO" ? "*" : "")</label>
                             <textarea class="form-control form-control-sm" rows="2" @bind="_motivoNoIngreso"
-                                      disabled="@(_ingreso != "NO")"
+                                      disabled="@(_ingreso != "NO" || IngBloq)"
                                       placeholder="@(_ingreso == "NO" ? "Escriba el motivo por el cual no ingresa" : "Se activa cuando el ingreso es NO")"></textarea>
                         </div>;
                         _rigidFrag["motivo_ingreso"] = @<div class="ase-f"><label>Motivo de ingreso</label>
-                            <select class="form-select form-select-sm" @bind="_motivoIngreso">
+                            <select class="form-select form-select-sm" @bind="_motivoIngreso" disabled="@IngBloq" title="@(IngBloq ? HistTip : null)">
                                 <option value="">--</option>
                                 @foreach (var c in CatItems(CatalogoPacienteTipo.MotivoIngreso)) { <option value="@c.Id">@c.Nombre</option> }
                             </select>
                         </div>;
                         _rigidFrag["usuario_ingreso"] = @<div class="ase-f"><label>Usuario del ingreso</label>
-                            <select class="form-select form-select-sm" @bind="_usuarioIngresoId">
+                            <select class="form-select form-select-sm" @bind="_usuarioIngresoId" disabled="@IngBloq" title="@(IngBloq ? HistTip : null)">
                                 <option value="">Seleccione usuario</option>
                                 @foreach (var u in _usuariosTenant) { <option value="@u.PlatformUserId">@NombreUsr(u)</option> }
                             </select>
                         </div>;
                         _rigidFrag["condicion"] = @<div class="ase-f"><label>Condicion</label>
-                            <select class="form-select form-select-sm" @bind="_condicion">
+                            <select class="form-select form-select-sm" @bind="_condicion" disabled="@IngBloq" title="@(IngBloq ? HistTip : null)">
                                 <option value="">Seleccione</option>
                                 @foreach (var c in _condicionesOpciones) { <option value="@c">@c</option> }
                             </select>
@@ -499,6 +500,14 @@
                 @* ===== Cuerpo del tab (no-documentos / no-mortalidad): campos fijos + dinamicos ===== *@
                 @if (_tab != "documentos" && _tab != "mortalidad")
                 {
+                    @if (_tab == "generales" && _id is not null)
+                    {
+                        <div class="hist-bar">
+                            <span>&#128203; <b>Referencias:</b> @_histRefs.Count &middot; <b>Ingresos PAD:</b> @_histIngs.Count
+                                <small class="text-muted">&nbsp;(la ficha muestra el registro vigente)</small></span>
+                            <button class="btn btn-outline-primary btn-sm" @onclick="AbrirHistorial">Referencias e ingresos</button>
+                        </div>
+                    }
                     @foreach (var ch in _chunks)
                     {
                         @if (!string.IsNullOrEmpty(ch.Titulo))
@@ -997,7 +1006,160 @@
     .mort-val { color:#334155; font-size:13px; font-weight:600; }
     .mort-val.mort-dead { color:#b91c1c; }
     .mort-upl-l { display:block; font-size:12px; font-weight:600; color:#475569; margin-bottom:4px; }
+    .hist-bar { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;
+                background:#f1f5f9; border:1px solid #e2e8f0; border-radius:8px; padding:8px 12px; margin:10px 0 4px; font-size:12.5px; }
+    .hist-tbl { font-size:12px; }
+    .hist-tbl th { font-size:11px; text-transform:uppercase; color:#64748b; white-space:nowrap; }
+    .hist-vig td { background:#ecfdf5; }
 </style>
+
+@* ===== IMP-81: Modal Referencias e ingresos (historico) ===== *@
+@if (_histModal)
+{
+    <div class="cie-backdrop" @onclick="CerrarHistorial"></div>
+    <div class="cie-modal" style="width:min(980px,96vw);">
+        <div class="cie-modal-h">
+            <h3>Referencias e ingresos</h3>
+            <button class="cie-modal-close" @onclick="CerrarHistorial">&times;</button>
+        </div>
+        <div class="cie-modal-body">
+            <div class="pac-tabs" style="margin-bottom:10px;">
+                <button class="pac-tab @(_histTab == "ref" ? "active" : "")" @onclick='@(() => { _histTab = "ref"; _histEdit = false; })'>Referencias (@_histRefs.Count)</button>
+                <button class="pac-tab @(_histTab == "ing" ? "active" : "")" @onclick='@(() => { _histTab = "ing"; _histEdit = false; })'>Ingresos (@_histIngs.Count)</button>
+            </div>
+            <div class="text-muted" style="font-size:12px;margin-bottom:10px;">
+                El registro <b>vigente</b> (la referencia con la Fecha Comentan mas reciente y el ingreso con la Fecha Ingreso mas reciente) se copia a la ficha del paciente y es el que usan el Censo y los reportes.
+            </div>
+            @if (_histError is not null) { <div class="alert alert-danger" style="padding:8px 12px;font-size:12.5px;">@_histError</div> }
+
+            @if (_histTab == "ref")
+            {
+                @if (!_histEdit)
+                {
+                    <table class="table table-sm hist-tbl">
+                        <thead><tr><th></th><th>EPS/IPS que comenta</th><th>Cod. aceptacion</th><th>Fecha Comentan</th><th>Fecha de Respuesta</th><th>Mins</th><th></th></tr></thead>
+                        <tbody>
+                        @foreach (var x in _histRefs)
+                        {
+                            <tr class="@(x.Vigente ? "hist-vig" : "")">
+                                <td>@(x.Vigente ? "Vigente" : "")</td>
+                                <td>@(x.IpsComentaNombre ?? "-")</td>
+                                <td>@(x.CodigoAceptacion ?? "-")</td>
+                                <td>@FmtFh(x.FechaComentan)</td>
+                                <td>@FmtFh(x.FechaRespuesta)</td>
+                                <td>@(x.SlaMinutos?.ToString() ?? "-")</td>
+                                <td style="white-space:nowrap;">
+                                    @if (!EsCerrado)
+                                    {
+                                        <button class="btn btn-link btn-sm p-0" @onclick="() => EditarRef(x)">Editar</button>
+                                        <button class="btn btn-link btn-sm p-0 text-danger ms-2" @onclick="() => EliminarRef(x)" disabled="@_busy">Eliminar</button>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                        @if (_histRefs.Count == 0) { <tr><td colspan="7" class="text-muted">Sin referencias registradas.</td></tr> }
+                        </tbody>
+                    </table>
+                    @if (!EsCerrado) { <button class="btn btn-primary btn-sm" @onclick="NuevaRef">+ Agregar referencia</button> }
+                }
+                else
+                {
+                    <div class="ase-form">
+                        <div class="ase-f"><label>EPS/IPS que comenta</label>
+                            <select class="form-select form-select-sm" @bind="_rIps">
+                                <option value="">Seleccione Elemento</option>
+                                @foreach (var a in _aseguradorasTodas) { <option value="@a.Id">@a.Nombre (@a.Codigo)</option> }
+                            </select>
+                        </div>
+                        <div class="ase-f"><label>Codigo de Aceptacion</label><input class="form-control form-control-sm" @bind="_rCod" /></div>
+                        <div class="ase-f"><label>Fecha Comentan</label><input type="datetime-local" class="form-control form-control-sm" @bind="_rComenta" /></div>
+                        <div class="ase-f"><label>Fecha de Respuesta</label><input type="datetime-local" class="form-control form-control-sm" @bind="_rRespuesta" /></div>
+                    </div>
+                    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;">
+                        <button class="btn btn-outline-secondary btn-sm" @onclick="() => _histEdit = false" disabled="@_busy">Cancelar</button>
+                        <button class="btn btn-primary btn-sm" @onclick="GuardarRef" disabled="@_busy">Guardar referencia</button>
+                    </div>
+                }
+            }
+            else
+            {
+                @if (!_histEdit)
+                {
+                    <table class="table table-sm hist-tbl">
+                        <thead><tr><th></th><th>Ingreso</th><th>Motivo de no ingreso</th><th>Fecha ingreso PAD</th><th>Fecha egreso PAD</th><th>Dias estancia</th><th>Op. ingreso</th><th>Motivo de ingreso</th><th>Usuario del ingreso</th><th>Condicion</th><th></th></tr></thead>
+                        <tbody>
+                        @foreach (var x in _histIngs)
+                        {
+                            <tr class="@(x.Vigente ? "hist-vig" : "")">
+                                <td>@(x.Vigente ? "Vigente" : "")</td>
+                                <td>@(x.Ingreso is bool b ? (b ? "SI" : "NO") : "-")</td>
+                                <td>@(x.MotivoNoIngreso ?? "")</td>
+                                <td>@(x.FechaIngreso?.ToString("dd/MM/yyyy") ?? "-")</td>
+                                <td>@(x.FechaEgreso?.ToString("dd/MM/yyyy") ?? "-")</td>
+                                <td>@(x.DiasEstancia?.ToString() ?? "-")</td>
+                                <td>@(x.OpIngresoDias?.ToString() ?? "-")</td>
+                                <td>@(x.MotivoIngresoNombre ?? "-")</td>
+                                <td>@(x.UsuarioIngresoNombre ?? "-")</td>
+                                <td>@(x.Condicion ?? "-")</td>
+                                <td style="white-space:nowrap;">
+                                    @if (!EsCerrado)
+                                    {
+                                        <button class="btn btn-link btn-sm p-0" @onclick="() => EditarIng(x)">Editar</button>
+                                        <button class="btn btn-link btn-sm p-0 text-danger ms-2" @onclick="() => EliminarIng(x)" disabled="@_busy">Eliminar</button>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                        @if (_histIngs.Count == 0) { <tr><td colspan="11" class="text-muted">Sin ingresos registrados.</td></tr> }
+                        </tbody>
+                    </table>
+                    @if (!EsCerrado) { <button class="btn btn-primary btn-sm" @onclick="NuevoIng">+ Agregar ingreso</button> }
+                }
+                else
+                {
+                    <div class="ase-form">
+                        <div class="ase-f"><label>Ingreso</label>
+                            <select class="form-select form-select-sm" @bind="_iIngresoSn">
+                                <option value="">Seleccione</option><option value="SI">SI</option><option value="NO">NO</option>
+                            </select>
+                        </div>
+                        <div class="ase-f" style="grid-column: span 3;"><label>Motivo de no ingreso @(_iIngresoSn == "NO" ? "*" : "")</label>
+                            <textarea class="form-control form-control-sm" rows="2" @bind="_iMotivoNo" disabled="@(_iIngresoSn != "NO")"
+                                      placeholder="@(_iIngresoSn == "NO" ? "Escriba el motivo por el cual no ingresa" : "Se activa cuando el ingreso es NO")"></textarea>
+                        </div>
+                        <div class="ase-f"><label>Fecha ingreso PAD</label><input type="date" class="form-control form-control-sm" @bind="_iIngreso" /></div>
+                        <div class="ase-f"><label>Fecha egreso PAD</label><input type="date" class="form-control form-control-sm" @bind="_iEgreso" /></div>
+                        <div class="ase-f"><label>Dias Estancia <small class="text-muted">(auto)</small></label>
+                            <input type="number" class="form-control form-control-sm" readonly value="@(_iIngresoSn == "NO" ? null : Visal.Application.Tenancy.PacienteService.CalcularDiasEstancia(_iIngreso, _iEgreso))" /></div>
+                        <div class="ase-f"><label>Op. de Ingreso (dias)</label><input type="number" class="form-control form-control-sm" @bind="_iOp" /></div>
+                        <div class="ase-f"><label>Motivo de ingreso</label>
+                            <select class="form-select form-select-sm" @bind="_iMotivo">
+                                <option value="">--</option>
+                                @foreach (var c in CatItems(CatalogoPacienteTipo.MotivoIngreso)) { <option value="@c.Id">@c.Nombre</option> }
+                            </select>
+                        </div>
+                        <div class="ase-f"><label>Usuario del ingreso</label>
+                            <select class="form-select form-select-sm" @bind="_iUsuario">
+                                <option value="">Seleccione usuario</option>
+                                @foreach (var u in _usuariosTenant) { <option value="@u.PlatformUserId">@NombreUsr(u)</option> }
+                            </select>
+                        </div>
+                        <div class="ase-f"><label>Condicion</label>
+                            <select class="form-select form-select-sm" @bind="_iCondicion">
+                                <option value="">Seleccione</option>
+                                @foreach (var c in _condicionesOpciones) { <option value="@c">@c</option> }
+                            </select>
+                        </div>
+                    </div>
+                    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;">
+                        <button class="btn btn-outline-secondary btn-sm" @onclick="() => _histEdit = false" disabled="@_busy">Cancelar</button>
+                        <button class="btn btn-primary btn-sm" @onclick="GuardarIng" disabled="@_busy">Guardar ingreso</button>
+                    </div>
+                }
+            }
+        </div>
+    </div>
+}
 
 @* ===== Modal Registro de deceso ===== *@
 @if (_mortModal)
@@ -1426,7 +1588,7 @@
     private List<ContratoDto> _contratosAse = new();
     private int? _diasEst, _opIngreso;
     // IMP-79: Dias Estancia derivado de Ingreso/Egreso PAD; sin ingreso muestra lo guardado.
-    private int? DiasEstanciaAuto => Visal.Application.Tenancy.PacienteService.CalcularDiasEstancia(_fIngreso, _fEgreso) ?? _diasEst;
+    private int? DiasEstanciaAuto => _ingreso == "NO" ? null : Visal.Application.Tenancy.PacienteService.CalcularDiasEstancia(_fIngreso, _fEgreso) ?? _diasEst;
     // Decision de ingreso (CENSO): "", "SI" o "NO". El motivo solo aplica cuando es "NO".
     private string _ingreso = "";
     private string? _motivoNoIngreso;
@@ -1762,6 +1924,121 @@
     }
 
     private bool _busy; private string? _error, _ok;
+
+    // ===== IMP-81: historico de referencias e ingresos PAD =====
+    private List<PacienteReferenciaDto> _histRefs = new();
+    private List<PacienteIngresoPadDto> _histIngs = new();
+    private bool RefBloq => _histRefs.Count > 0;
+    private bool IngBloq => _histIngs.Count > 0;
+    private const string HistTip = "Se edita en el boton 'Referencias e ingresos' (historico)";
+    private bool _histModal, _histEdit; private string _histTab = "ref"; private string? _histError;
+    private Guid? _rId; private string _rIps = ""; private string? _rCod; private DateTime? _rComenta, _rRespuesta;
+    private Guid? _iId; private string _iIngresoSn = ""; private string? _iMotivoNo; private DateOnly? _iIngreso, _iEgreso; private int? _iOp; private string _iMotivo = "", _iUsuario = ""; private string? _iCondicion;
+
+    private static string FmtFh(DateTimeOffset? f) => f is DateTimeOffset v ? v.ToOffset(Bog).ToString("dd/MM/yyyy HH:mm") : "-";
+
+    private async Task CargarHistorialAsync()
+    {
+        if (_id is not Guid pid) { _histRefs = new(); _histIngs = new(); return; }
+        _histRefs = (await HistSvc.ListarReferenciasAsync(pid)).ToList();
+        _histIngs = (await HistSvc.ListarIngresosAsync(pid)).ToList();
+    }
+
+    private async Task AbrirHistorial()
+    {
+        await CargarHistorialAsync();
+        _histModal = true; _histEdit = false; _histError = null; _histTab = "ref";
+    }
+
+    private void CerrarHistorial() { if (!_busy) { _histModal = false; } }
+
+    private void NuevaRef()
+    {
+        _rId = null; _rIps = ""; _rCod = _codAceptSedeLogin; _rComenta = _rRespuesta = null;
+        _histError = null; _histEdit = true;
+    }
+
+    private void EditarRef(PacienteReferenciaDto x)
+    {
+        _rId = x.Id; _rIps = x.IpsComentaId?.ToString() ?? ""; _rCod = x.CodigoAceptacion;
+        _rComenta = x.FechaComentan?.ToOffset(Bog).DateTime; _rRespuesta = x.FechaRespuesta?.ToOffset(Bog).DateTime;
+        _histError = null; _histEdit = true;
+    }
+
+    private async Task GuardarRef()
+    {
+        if (_id is not Guid pid) { return; }
+        _busy = true; _histError = null;
+        try
+        {
+            await HistSvc.GuardarReferenciaAsync(new GuardarReferenciaRequest(_rId, pid,
+                Guid.TryParse(_rIps, out var ips) ? ips : null, _rCod, AOffset(_rComenta), AOffset(_rRespuesta)));
+            _histEdit = false;
+            await RefrescarEspejoAsync();
+        }
+        catch (InvalidOperationException ex) { _histError = ex.Message; }
+        finally { _busy = false; }
+    }
+
+    private async Task EliminarRef(PacienteReferenciaDto x)
+    {
+        if (!await JS.InvokeAsync<bool>("confirm", "Eliminar esta referencia del historico?")) { return; }
+        _busy = true;
+        try { await HistSvc.EliminarReferenciaAsync(x.Id); await RefrescarEspejoAsync(); }
+        finally { _busy = false; }
+    }
+
+    private void NuevoIng()
+    {
+        _iId = null; _iIngresoSn = ""; _iMotivoNo = null; _iIngreso = _iEgreso = null; _iOp = null; _iMotivo = ""; _iUsuario = ""; _iCondicion = null;
+        _histError = null; _histEdit = true;
+    }
+
+    private void EditarIng(PacienteIngresoPadDto x)
+    {
+        _iId = x.Id; _iIngresoSn = x.Ingreso is bool b ? (b ? "SI" : "NO") : ""; _iMotivoNo = x.MotivoNoIngreso; _iIngreso = x.FechaIngreso; _iEgreso = x.FechaEgreso; _iOp = x.OpIngresoDias;
+        _iMotivo = x.MotivoIngresoId?.ToString() ?? ""; _iUsuario = x.UsuarioIngresoId?.ToString() ?? ""; _iCondicion = x.Condicion;
+        _histError = null; _histEdit = true;
+    }
+
+    private async Task GuardarIng()
+    {
+        if (_id is not Guid pid) { return; }
+        _busy = true; _histError = null;
+        try
+        {
+            await HistSvc.GuardarIngresoAsync(new GuardarIngresoPadRequest(_iId, pid,
+                _iIngresoSn == "SI" ? true : _iIngresoSn == "NO" ? false : null, _iMotivoNo, _iIngreso, _iEgreso, _iOp,
+                Guid.TryParse(_iMotivo, out var m) ? m : null, Guid.TryParse(_iUsuario, out var u) ? u : null, _iCondicion));
+            _histEdit = false;
+            await RefrescarEspejoAsync();
+        }
+        catch (InvalidOperationException ex) { _histError = ex.Message; }
+        finally { _busy = false; }
+    }
+
+    private async Task EliminarIng(PacienteIngresoPadDto x)
+    {
+        if (!await JS.InvokeAsync<bool>("confirm", "Eliminar este ingreso del historico?")) { return; }
+        _busy = true;
+        try { await HistSvc.EliminarIngresoAsync(x.Id); await RefrescarEspejoAsync(); }
+        finally { _busy = false; }
+    }
+
+    /// <summary>Recarga el historico y SOLO los campos espejo de la ficha (no pisa lo demas que se este editando).</summary>
+    private async Task RefrescarEspejoAsync()
+    {
+        await CargarHistorialAsync();
+        if (_id is not Guid pid) { return; }
+        var d = await Svc.GetAsync(pid);
+        if (d is null) { return; }
+        _ipsComenta = d.IpsComentaId?.ToString() ?? "";
+        if (d.IpsComentaId is Guid iid) { _contratosAse = (await AseSvc.ListContratosAsync(iid)).ToList(); }
+        _codAcept = d.CodigoAceptacion; _fComenta = d.FechaComentan?.ToOffset(Bog).DateTime; _fAtencion = d.FechaAtencion?.ToOffset(Bog).DateTime;
+        _ingreso = d.Ingreso is bool bi ? (bi ? "SI" : "NO") : ""; _motivoNoIngreso = d.MotivoNoIngreso;
+        _fIngreso = d.FechaIngresoPad; _fEgreso = d.FechaEgresoPad; _diasEst = d.DiasEstancia; _opIngreso = d.OpIngresoDias;
+        _motivoIngreso = d.MotivoIngresoId?.ToString() ?? ""; _usuarioIngresoId = d.UsuarioIngresoId?.ToString() ?? ""; _condicion = d.Condicion;
+    }
 
     protected override async Task OnInitializedAsync()
     {
@@ -2208,6 +2485,7 @@
         _contactos = new();
         _camposDinValores = new();
         _showForm = true; _tab = "generales"; _error = _ok = null;
+        _histRefs = new(); _histIngs = new();
     }
 
     private async Task Select(Guid id)
@@ -2215,6 +2493,7 @@
         var d = await Svc.GetAsync(id);
         if (d is null) { return; }
         _id = d.Id;
+        await CargarHistorialAsync();
         _doc = d.NumeroDocumento; _tipoDoc = d.TipoDocumento;
         _pNombre = d.PrimerNombre; _sNombre = d.SegundoNombre; _pApellido = d.PrimerApellido; _sApellido = d.SegundoApellido;
         _fnac = d.FechaNacimiento;

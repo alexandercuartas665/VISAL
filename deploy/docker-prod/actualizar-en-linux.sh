@@ -26,6 +26,7 @@
 #    --tag <sha-XXX>   pinear a un tag especifico de GHCR (default: latest)
 #    --ghcr-user X     login GHCR si la imagen es privada
 #    --ghcr-token X
+#    --keep N          copias de BD e imagenes viejas a conservar (default 5)
 # =========================================================================
 
 set -euo pipefail
@@ -34,6 +35,7 @@ SKIP_BACKUP=0
 IMAGE_TAG=""
 GHCR_USER=""
 GHCR_TOKEN=""
+KEEP=5
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -41,6 +43,7 @@ while [[ $# -gt 0 ]]; do
         --tag)          IMAGE_TAG="$2"; shift 2 ;;
         --ghcr-user)    GHCR_USER="$2"; shift 2 ;;
         --ghcr-token)   GHCR_TOKEN="$2"; shift 2 ;;
+        --keep)         KEEP="$2"; shift 2 ;;
         -h|--help)
             grep '^#' "$0" | sed 's/^# \{0,1\}//'
             exit 0
@@ -177,13 +180,37 @@ fi
 # ---------- Probe HTTP --------------------------------------------------
 step "Probe HTTP a localhost"
 VISAL_PORT="$(grep -E '^VISAL_PORT=' .env | head -n1 | cut -d= -f2- | xargs || echo 5380)"
+APP_OK=0
 for i in $(seq 1 20); do
     if curl -fsS -o /dev/null -m 5 "http://localhost:$VISAL_PORT/login"; then
         ok "App responde en http://localhost:$VISAL_PORT/login"
+        APP_OK=1
         break
     fi
     sleep 3
 done
+
+# ---------- Retencion: solo las ultimas $KEEP copias e imagenes -------
+# Solo si la app quedo respondiendo (si el deploy salio mal, no se borra nada).
+# Copias de BD de deploy: pre_deploy_* (manuales) y pre_update_* (este script).
+# Las copias puntuales (pre_repair_*, pre_fix_*, fresh_local_*, etc.) NO se tocan.
+# Imagenes: la actual + las ($KEEP - 1) anteriores sin tag (para rollback). Solo imagenes
+# de VISAL (label title=VISAL): 10.0.0.3 es multi-proyecto y no se tocan las de otros.
+step "Retencion: conservar las ultimas $KEEP copias de BD e imagenes"
+if [[ "$APP_OK" -eq 1 ]]; then
+    if [[ -d ./backups ]]; then
+        BORRAR_BK="$( (cd ./backups && ls -t pre_deploy_* pre_update_* 2>/dev/null || true) | tail -n +$((KEEP + 1)) || true)"
+        N_BK=0
+        for f in $BORRAR_BK; do rm -f -- "./backups/$f" && N_BK=$((N_BK + 1)); done
+        ok "Copias de BD borradas: $N_BK (quedan $( (cd ./backups && ls pre_deploy_* pre_update_* 2>/dev/null || true) | wc -l))"
+    fi
+    BORRAR_IMG="$(docker images -f dangling=true -f label=org.opencontainers.image.title=VISAL --format '{{.ID}}' | tail -n +$KEEP || true)"
+    N_IMG=0
+    for id in $BORRAR_IMG; do docker rmi "$id" >/dev/null 2>&1 && N_IMG=$((N_IMG + 1)); done
+    ok "Imagenes viejas borradas: $N_IMG (quedan $(docker images -f dangling=true -f label=org.opencontainers.image.title=VISAL -q | wc -l) + la actual)"
+else
+    warn "La app no respondio: NO se borran copias ni imagenes viejas."
+fi
 
 # ---------- Resumen -----------------------------------------------------
 echo

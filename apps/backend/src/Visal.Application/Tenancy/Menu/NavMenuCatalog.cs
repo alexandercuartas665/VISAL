@@ -71,7 +71,6 @@ public static class NavMenuCatalog
         new("seguimiento", "Seguimiento", "seguimiento", "telefono", null, "Operacion Clinica"),
         new("reportes", "Reportes", "reportes", "tabla", null, "Operacion Clinica", ExactMatch: true),
         new("reportes-constructor", "Constructor de Reportes", "reportes/constructor", "tabla", "reportes-constructor", "Operacion Clinica"),
-        new("reportes-ingresos", "Bitacora de Ingresos", "reportes/ingresos", "portapapeles", null, "Operacion Clinica", Gate: NavGate.AdminAgency),
         new("tableros", "Tableros", "tableros", "kanban", null, "Operacion Clinica"),
         new("formularios", "Formularios", "formularios", "documento", "formularios", "Operacion Clinica"),
 

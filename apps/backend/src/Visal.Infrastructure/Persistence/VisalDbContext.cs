@@ -85,6 +85,8 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
     public DbSet<ReportePlantilla> ReportePlantillas => Set<ReportePlantilla>();
     public DbSet<ReporteHoja> ReporteHojas => Set<ReporteHoja>();
     public DbSet<PacienteIngreso> PacienteIngresos => Set<PacienteIngreso>();
+    public DbSet<PacienteReferencia> PacienteReferencias => Set<PacienteReferencia>();
+    public DbSet<PacienteIngresoPad> PacienteIngresosPad => Set<PacienteIngresoPad>();
     public DbSet<SqlConsoleLog> SqlConsoleLogs => Set<SqlConsoleLog>();
     public DbSet<TenantEmailIngestConfig> TenantEmailIngestConfigs => Set<TenantEmailIngestConfig>();
     public DbSet<EmailIngestLog> EmailIngestLogs => Set<EmailIngestLog>();
@@ -2271,6 +2273,26 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
                 .HasForeignKey(x => x.PacienteId).OnDelete(DeleteBehavior.Cascade);
             b.HasIndex(x => new { x.TenantId, x.PacienteId });
             b.HasIndex(x => new { x.TenantId, x.FechaComentan });
+        });
+
+        // IMP-81: historico de referencias e ingresos PAD del paciente.
+        modelBuilder.Entity<PacienteReferencia>(b =>
+        {
+            b.ToTable("paciente_referencias");
+            b.HasOne(x => x.Paciente).WithMany()
+                .HasForeignKey(x => x.PacienteId).OnDelete(DeleteBehavior.Cascade);
+            b.Property(x => x.CodigoAceptacion).HasMaxLength(120);
+            b.HasIndex(x => new { x.TenantId, x.PacienteId });
+            b.HasIndex(x => new { x.TenantId, x.FechaComentan });
+        });
+        modelBuilder.Entity<PacienteIngresoPad>(b =>
+        {
+            b.ToTable("paciente_ingresos_pad");
+            b.HasOne(x => x.Paciente).WithMany()
+                .HasForeignKey(x => x.PacienteId).OnDelete(DeleteBehavior.Cascade);
+            b.Property(x => x.Condicion).HasMaxLength(120);
+            b.HasIndex(x => new { x.TenantId, x.PacienteId });
+            b.HasIndex(x => new { x.TenantId, x.FechaIngreso });
         });
     }
 

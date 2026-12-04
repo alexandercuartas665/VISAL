@@ -40,8 +40,8 @@ public sealed class AuditableTenantInterceptor : SaveChangesInterceptor
 
     /// <summary>
     /// Estampa <see cref="AsignacionTurno.NumeroSesion"/> (persistido) a los turnos recien
-    /// agregados que aun no lo tengan: MAX(NumeroSesion de la asignacion) + 1, en orden de
-    /// Id (mismo desempate historico cuando el CreatedAt del lote colisiona). Asi el numero
+    /// agregados que aun no lo tengan: MAX(NumeroSesion de la asignacion) + 1, en el orden
+    /// en que el codigo creo los turnos (IMP-86, <see cref="AsignacionTurno.OrdenCreacion"/>). Asi el numero
     /// de sesion deja de recomputarse en cada carga y no se cruza.
     /// </summary>
     private static async Task AsignarNumeroSesionAsync(DbContext? context, CancellationToken ct)
@@ -63,7 +63,9 @@ public sealed class AuditableTenantInterceptor : SaveChangesInterceptor
                 .OrderByDescending(v => v)
                 .FirstOrDefaultAsync(ct);
             var siguiente = maxActual;
-            foreach (var turno in grupo.OrderBy(t => t.Id))
+            // IMP-86: en el orden en que se crearon (no por Id: dentro del mismo
+            // milisegundo el UUID v7 es aleatorio y entremezclaba profesionales).
+            foreach (var turno in grupo.OrderBy(t => t.OrdenCreacion))
             {
                 turno.NumeroSesion = ++siguiente;
             }

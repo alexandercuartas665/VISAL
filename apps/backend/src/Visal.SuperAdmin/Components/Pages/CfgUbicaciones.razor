@@ -1,0 +1,750 @@
+@page "/config/ubicaciones"
+@attribute [Authorize]
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@using Visal.Application.Episodios
+@using Visal.Application.Tenancy
+@using Visal.Domain.Entities
+@using Visal.Domain.Episodios
+@inject ILocationService Svc
+@inject ISucursalService Sucursales
+
+@*
+    Fase 8.1 Ola 4 (doc 4 seccion 4.1, wireframe 1 + M1 + M2): arbol fisico sede -> unidad -> habitacion ->
+    cama/box. Gate de la pagina: cfg-ubicaciones. Cambios de estado: la pagina arma
+    LocationOperacionContexto(PuedeBloquear, PuedeSaltarLimpieza, OrigenSistema: null) con los permisos del
+    usuario y solo pinta las transiciones que LocationTransicionValidator permite. Los recursos con paciente o
+    reserva no tienen acciones aqui: los mueve el flujo clinico (episodio).
+*@
+
+<PageTitle>Ubicaciones fisicas - Visal</PageTitle>
+
+<div class="ase-head">
+    <div>
+        <div class="ase-eyebrow">Configuracion de la Entidad</div>
+        <h1 class="ase-title">Ubicaciones fisicas</h1>
+        <small class="text-muted">
+            Arbol fisico de cada sede: unidades, habitaciones, camas, boxes, quirofanos y consultorios. Los
+            episodios ocupan los recursos de este arbol.
+        </small>
+    </div>
+    @if (_puedeVer)
+    {
+        <div class="ubi-head-actions">
+            <select class="form-select form-select-sm" style="width:220px;" value="@(_sucId?.ToString() ?? "")" @onchange="OnSedeChanged" disabled="@_busy">
+                <option value="">Selecciona sede...</option>
+                @foreach (var s in _sedes)
+                {
+                    <option value="@s.Id">@s.Nombre (@s.Codigo)</option>
+                }
+            </select>
+            <label class="ase-chk" style="margin:0;">
+                <input type="checkbox" checked="@_incluirInactivos" @onchange="OnIncluirInactivosChanged" /> <span>Incluir inactivos</span>
+            </label>
+            <button class="btn btn-primary btn-sm" @onclick="NuevaUnidad" disabled="@(_busy || _raiz is null)">+ Nueva unidad</button>
+        </div>
+    }
+</div>
+
+@if (_error is not null) { <div class="ase-alert">@_error</div> }
+@if (_ok is not null) { <div class="ase-ok">@_ok</div> }
+
+@if (_cargando)
+{
+    <div class="ase-card"><div class="ase-empty">Cargando...</div></div>
+}
+else if (!_puedeVer)
+{
+    <div class="ase-card"><div class="ase-empty">No tienes el permiso "Ubicaciones fisicas" (cfg-ubicaciones). Pidelo al administrador de la entidad.</div></div>
+}
+else if (_sucId is null)
+{
+    <div class="ase-card"><div class="ase-empty" style="padding:30px;">Elige una sede para ver su arbol de ubicaciones.</div></div>
+}
+else if (_raiz is not null)
+{
+    <div class="ubi-grid">
+        <div class="ase-card ubi-arbol">
+            <div class="ase-card-h">Arbol</div>
+            <div class="ubi-arbol-body">
+                @Nodo(_raiz, 0)
+            </div>
+        </div>
+
+        <div class="ase-card ubi-detalle">
+            @if (_sel is null)
+            {
+                <div class="ase-empty">Selecciona un nodo del arbol.</div>
+            }
+            else
+            {
+                var n = _sel.Nodo;
+                var ocupable = LocationTransicionValidator.EsOcupable(n.Nivel);
+                <div class="ase-card-h ubi-det-h">
+                    <span>@NivelNombre(n.Nivel): @n.Nombre @(n.Activo ? "" : "(inactivo)")</span>
+                    <span class="ubi-estado ubi-est-@((int)n.Estado)">@LocationTransicionValidator.Nombre(n.Estado)</span>
+                </div>
+                <div class="ase-form ubi-form">
+                    <div class="ubi-row">
+                        <div class="ase-f" style="flex:2;">
+                            <label>Nombre *</label>
+                            <input class="form-control form-control-sm" @bind="_fNombre" disabled="@(!n.Activo)" />
+                        </div>
+                        <div class="ase-f" style="flex:1;">
+                            <label>Codigo <small class="text-muted">(unico)</small></label>
+                            <input class="form-control form-control-sm" @bind="_fCodigo" disabled="@(!n.Activo)" />
+                        </div>
+                    </div>
+                    <div class="ubi-row">
+                        @if (n.Nivel == LocationNivel.Unidad)
+                        {
+                            <div class="ase-f" style="flex:1;">
+                                <label>Servicio</label>
+                                <select class="form-select form-select-sm" @bind="_fServicio" disabled="@(!n.Activo)">
+                                    <option value="">-</option>
+                                    @foreach (var s in Enum.GetValues<LocationServicio>())
+                                    {
+                                        <option value="@s">@s</option>
+                                    }
+                                </select>
+                            </div>
+                            <div class="ase-f" style="flex:1;">
+                                <label>Capacidad declarada</label>
+                                <input class="form-control form-control-sm" type="number" min="0" @bind="_fCapacidad" disabled="@(!n.Activo)" />
+                            </div>
+                        }
+                        @if (n.Nivel == LocationNivel.Habitacion)
+                        {
+                            <div class="ase-f" style="flex:1;">
+                                <label>Cohorte sexo</label>
+                                <select class="form-select form-select-sm" @bind="_fCohorte" disabled="@(!n.Activo)">
+                                    <option value="">-</option>
+                                    @foreach (var c in Enum.GetValues<LocationSexoCohorte>())
+                                    {
+                                        <option value="@c">@c</option>
+                                    }
+                                </select>
+                            </div>
+                        }
+                        @if (ocupable)
+                        {
+                            <div class="ase-f" style="flex:1;">
+                                <label>Aislamiento</label>
+                                <select class="form-select form-select-sm" @bind="_fAislamiento" disabled="@(!n.Activo)">
+                                    <option value="">-</option>
+                                    @foreach (var a in Enum.GetValues<LocationAislamiento>())
+                                    {
+                                        <option value="@a">@a</option>
+                                    }
+                                </select>
+                            </div>
+                        }
+                        <div class="ase-f" style="width:90px;">
+                            <label>Orden</label>
+                            <input class="form-control form-control-sm" type="number" @bind="_fOrden" disabled="@(!n.Activo)" />
+                        </div>
+                    </div>
+                    @if (ocupable)
+                    {
+                        <label class="ase-chk"><input type="checkbox" @bind="_fContingencia" disabled="@(!n.Activo)" /> <span>Recurso de contingencia (camilla de pasillo, box de expansion)</span></label>
+                        <div class="ase-f">
+                            <label>Atributos fisicos <small class="text-muted">(JSON, ej. {"tieneMonitor": true, "tieneOxigeno": true})</small></label>
+                            <textarea class="form-control form-control-sm" rows="2" @bind="_fAtributos" disabled="@(!n.Activo)"></textarea>
+                        </div>
+                    }
+                    <div class="text-muted small">
+                        Estado operativo: <b>@LocationTransicionValidator.Nombre(n.Estado)</b>
+                        @if (n.EstadoDesde is not null) { <span> desde @n.EstadoDesde.Value.ToOffset(Bogota).ToString("dd/MM/yyyy HH:mm")</span> }
+                        @if (!string.IsNullOrWhiteSpace(n.EstadoMotivo)) { <span> - @n.EstadoMotivo</span> }
+                    </div>
+                    @if (n.Activo)
+                    {
+                        <div class="ubi-acciones">
+                            <button class="btn btn-primary btn-sm" @onclick="GuardarDetalleAsync" disabled="@_busy">Guardar</button>
+                            @if (n.Nivel != LocationNivel.Sede)
+                            {
+                                <button class="btn btn-outline-danger btn-sm" @onclick="() => AbrirDesactivar(n)" disabled="@_busy">Desactivar</button>
+                            }
+                            @foreach (var (hacia, etiqueta) in Acciones(n))
+                            {
+                                <button class="btn btn-outline-secondary btn-sm" @onclick="() => AbrirEstado(n, hacia)" disabled="@_busy">@etiqueta</button>
+                            }
+                        </div>
+                    }
+                </div>
+
+                @if (n.Activo && HijosPermitidos(n.Nivel).Count > 0)
+                {
+                    <div class="ubi-sub-h">
+                        <span>Hijos</span>
+                        <span>
+                            @foreach (var nivelHijo in HijosPermitidos(n.Nivel))
+                            {
+                                <button class="btn btn-outline-primary btn-sm ms-1" @onclick="() => AbrirNuevo(n, nivelHijo)" disabled="@_busy">+ @NivelNombre(nivelHijo)</button>
+                            }
+                        </span>
+                    </div>
+                }
+                @if (_sel.Hijos.Count > 0)
+                {
+                    <div class="med-tbl-wrap">
+                        <table class="table table-sm med-tbl ubi-tbl">
+                            <thead>
+                                <tr>
+                                    <th>Codigo</th><th>Nombre</th><th>Nivel</th><th>Estado</th><th>Desde</th><th>Motivo</th><th></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var h in _sel.Hijos)
+                                {
+                                    var hn = h.Nodo;
+                                    <tr class="@(hn.Activo ? "" : "rf-row-inactiva")">
+                                        <td class="mono">@(hn.Codigo ?? "-")</td>
+                                        <td><a href="javascript:void(0)" @onclick="() => Seleccionar(h)">@hn.Nombre</a></td>
+                                        <td>@NivelNombre(hn.Nivel)</td>
+                                        <td><span class="ubi-estado ubi-est-@((int)hn.Estado)">@LocationTransicionValidator.Nombre(hn.Estado)</span></td>
+                                        <td class="mono"><small>@(hn.EstadoDesde?.ToOffset(Bogota).ToString("dd/MM HH:mm") ?? "-")</small></td>
+                                        <td><small>@(hn.EstadoMotivo ?? "-")</small></td>
+                                        <td class="text-end" style="white-space:nowrap;">
+                                            @if (hn.Activo)
+                                            {
+                                                var acciones = Acciones(hn);
+                                                @if (acciones.Count == 0 && LocationTransicionValidator.TienePaciente(hn.Estado))
+                                                {
+                                                    <small class="text-muted">(sin acciones mientras hay paciente)</small>
+                                                }
+                                                @foreach (var (hacia, etiqueta) in acciones)
+                                                {
+                                                    <button class="btn btn-outline-secondary btn-sm ms-1" @onclick="() => AbrirEstado(hn, hacia)" disabled="@_busy">@etiqueta</button>
+                                                }
+                                            }
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            }
+        </div>
+    </div>
+}
+
+@* ============= M1: crear nodo ============= *@
+@if (_m1Abierto && _m1Padre is not null)
+{
+    var ocupableM1 = LocationTransicionValidator.EsOcupable(_m1Nivel);
+    <div class="cie-backdrop" @onclick="() => _m1Abierto = false"></div>
+    <div class="cie-modal" style="width:560px;">
+        <div class="cie-modal-h">
+            <h3>Nuevo @NivelNombre(_m1Nivel) en @_m1Padre.Nombre</h3>
+            <button class="cie-modal-close" @onclick="() => _m1Abierto = false">&times;</button>
+        </div>
+        <div class="cie-modal-body">
+            <div class="ase-form">
+                <div class="ubi-row">
+                    <div class="ase-f" style="flex:2;">
+                        <label>Nombre *</label>
+                        <input class="form-control form-control-sm" @bind="_m1Nombre" placeholder="@(ocupableM1 ? "Ej: Box" : "Ej: Urgencias")" />
+                    </div>
+                    <div class="ase-f" style="flex:1;">
+                        <label>Codigo</label>
+                        <input class="form-control form-control-sm" @bind="_m1Codigo" placeholder="@(ocupableM1 ? "Ej: BOX" : "Ej: URG-CALI")" />
+                    </div>
+                </div>
+                <div class="ubi-row">
+                    @if (_m1Nivel == LocationNivel.Unidad)
+                    {
+                        <div class="ase-f" style="flex:1;">
+                            <label>Servicio</label>
+                            <select class="form-select form-select-sm" @bind="_m1Servicio">
+                                <option value="">-</option>
+                                @foreach (var s in Enum.GetValues<LocationServicio>())
+                                {
+                                    <option value="@s">@s</option>
+                                }
+                            </select>
+                        </div>
+                        <div class="ase-f" style="flex:1;">
+                            <label>Capacidad declarada</label>
+                            <input class="form-control form-control-sm" type="number" min="0" @bind="_m1Capacidad" />
+                        </div>
+                    }
+                    @if (_m1Nivel == LocationNivel.Habitacion)
+                    {
+                        <div class="ase-f" style="flex:1;">
+                            <label>Cohorte sexo</label>
+                            <select class="form-select form-select-sm" @bind="_m1Cohorte">
+                                <option value="">-</option>
+                                @foreach (var c in Enum.GetValues<LocationSexoCohorte>())
+                                {
+                                    <option value="@c">@c</option>
+                                }
+                            </select>
+                        </div>
+                    }
+                    <div class="ase-f" style="width:90px;">
+                        <label>Orden</label>
+                        <input class="form-control form-control-sm" type="number" @bind="_m1Orden" />
+                    </div>
+                    @if (ocupableM1)
+                    {
+                        <div class="ase-f" style="width:120px;">
+                            <label>Cantidad</label>
+                            <input class="form-control form-control-sm" type="number" min="1" max="50" @bind="_m1Cantidad" />
+                        </div>
+                    }
+                </div>
+                @if (ocupableM1)
+                {
+                    <label class="ase-chk"><input type="checkbox" @bind="_m1Contingencia" /> <span>Recurso de contingencia</span></label>
+                    <div class="ase-f">
+                        <label>Atributos fisicos <small class="text-muted">(JSON, opcional)</small></label>
+                        <textarea class="form-control form-control-sm" rows="2" @bind="_m1Atributos"></textarea>
+                    </div>
+                    <div class="text-muted small">
+                        Con Cantidad mayor que 1 se crean N recursos numerados en una sola operacion: el codigo y el nombre
+                        son la base (ej. BOX -> BOX-01, BOX-02...; Box -> Box 1, Box 2...). Todos nacen Disponibles.
+                    </div>
+                }
+            </div>
+            @if (_m1Error is not null) { <div class="text-danger small mt-2">@_m1Error</div> }
+        </div>
+        <div class="cie-modal-foot" style="justify-content:flex-end;gap:8px;">
+            <button class="btn btn-outline-secondary btn-sm" @onclick="() => _m1Abierto = false">Cancelar</button>
+            <button class="btn btn-primary btn-sm" @onclick="CrearAsync" disabled="@_busy">@(ocupableM1 && _m1Cantidad > 1 ? $"Crear {_m1Cantidad}" : "Crear")</button>
+        </div>
+    </div>
+}
+
+@* ============= M2: cambiar estado operativo ============= *@
+@if (_m2Abierto && _m2Loc is not null)
+{
+    <div class="cie-backdrop" @onclick="() => _m2Abierto = false"></div>
+    <div class="cie-modal" style="width:480px;">
+        <div class="cie-modal-h">
+            <h3>@(_m2Loc.Codigo ?? _m2Loc.Nombre): @LocationTransicionValidator.Nombre(_m2Loc.Estado) &rarr; @LocationTransicionValidator.Nombre(_m2Hacia)</h3>
+            <button class="cie-modal-close" @onclick="() => _m2Abierto = false">&times;</button>
+        </div>
+        <div class="cie-modal-body">
+            <div class="ase-form">
+                <div class="ase-f">
+                    <label>Motivo @(MotivoObligatorio(_m2Hacia) ? "*" : "(opcional)")</label>
+                    <textarea class="form-control form-control-sm" rows="3" @bind="_m2Motivo" placeholder="@(MotivoObligatorio(_m2Hacia) ? "Obligatorio" : "")"></textarea>
+                </div>
+                @if (!LocationTransicionValidator.EsOcupable(_m2Loc.Nivel) && _m2Hacia is LocationEstado.Bloqueada or LocationEstado.Mantenimiento)
+                {
+                    <div class="text-muted small">Bloquear un nodo bloquea en cascada sus recursos libres (no los ocupados); al liberarlo se liberan juntos.</div>
+                }
+            </div>
+            @if (_m2Error is not null) { <div class="text-danger small mt-2">@_m2Error</div> }
+        </div>
+        <div class="cie-modal-foot" style="justify-content:flex-end;gap:8px;">
+            <button class="btn btn-outline-secondary btn-sm" @onclick="() => _m2Abierto = false">Cancelar</button>
+            <button class="btn btn-primary btn-sm" @onclick="AplicarEstadoAsync" disabled="@_busy">Aplicar</button>
+        </div>
+    </div>
+}
+
+@* ============= Desactivar ============= *@
+@if (_mdAbierto && _mdLoc is not null)
+{
+    <div class="cie-backdrop" @onclick="() => _mdAbierto = false"></div>
+    <div class="cie-modal" style="width:460px;">
+        <div class="cie-modal-h">
+            <h3>Desactivar @(_mdLoc.Codigo ?? _mdLoc.Nombre)</h3>
+            <button class="cie-modal-close" @onclick="() => _mdAbierto = false">&times;</button>
+        </div>
+        <div class="cie-modal-body">
+            <div class="text-muted small mb-2">La ubicacion deja de estar disponible pero no se borra. No se puede desactivar si tiene paciente o hijos activos.</div>
+            <div class="ase-f">
+                <label>Motivo *</label>
+                <textarea class="form-control form-control-sm" rows="2" @bind="_mdMotivo"></textarea>
+            </div>
+            @if (_mdError is not null) { <div class="text-danger small mt-2">@_mdError</div> }
+        </div>
+        <div class="cie-modal-foot" style="justify-content:flex-end;gap:8px;">
+            <button class="btn btn-outline-secondary btn-sm" @onclick="() => _mdAbierto = false">Cancelar</button>
+            <button class="btn btn-danger btn-sm" @onclick="DesactivarAsync" disabled="@_busy">Desactivar</button>
+        </div>
+    </div>
+}
+
+<style>
+    .ubi-head-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .ubi-grid { display: grid; grid-template-columns: minmax(280px, 2fr) 3fr; gap: 16px; align-items: start; }
+    @@media (max-width: 1200px) { .ubi-grid { grid-template-columns: 1fr; } }
+    .ubi-arbol-body { padding: 8px 6px; max-height: 70vh; overflow: auto; font-size: 13.5px; }
+    .ubi-nodo { display: flex; align-items: center; gap: 6px; padding: 3px 6px; border-radius: 6px; cursor: pointer; }
+    .ubi-nodo:hover { background: #f1f5f9; }
+    .ubi-nodo.sel { background: #e0ecff; }
+    .ubi-nodo.inactivo { opacity: .5; }
+    .ubi-chev { width: 16px; text-align: center; color: #64748b; user-select: none; }
+    .ubi-cont { margin-left: auto; font-size: 11.5px; color: #475569; background: #f1f5f9; border-radius: 10px; padding: 0 7px; }
+    .ubi-serv { font-size: 11px; color: #64748b; }
+    .ubi-estado { font-size: 11px; border-radius: 10px; padding: 1px 8px; background: #e2e8f0; color: #334155; white-space: nowrap; }
+    .ubi-est-0 { background: #dcfce7; color: #166534; }
+    .ubi-est-1 { background: #e0e7ff; color: #3730a3; }
+    .ubi-est-2 { background: #fee2e2; color: #991b1b; }
+    .ubi-est-3 { background: #fef9c3; color: #854d0e; }
+    .ubi-est-4 { background: #fae8ff; color: #86198f; }
+    .ubi-est-5, .ubi-est-6 { background: #e5e7eb; color: #374151; }
+    .ubi-det-h { display: flex; justify-content: space-between; align-items: center; }
+    .ubi-form { padding: 12px 16px; }
+    .ubi-row { display: flex; gap: 12px; flex-wrap: wrap; }
+    .ubi-acciones { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+    .ubi-sub-h { display: flex; justify-content: space-between; align-items: center; padding: 10px 16px; border-top: 1px solid #e2e8f0; font-weight: 600; }
+    .ubi-tbl td, .ubi-tbl th { vertical-align: middle; }
+    .rf-row-inactiva { opacity: 0.55; background: #f8fafc; }
+    .cie-backdrop { position: fixed; inset: 0; background: rgba(15,23,42,.45); z-index: 1050; }
+    .cie-modal {
+        position: fixed; top: 50%; left: 50%; transform: translate(-50%,-50%);
+        max-width: 95vw; max-height: 90vh; background: #fff;
+        border-radius: 12px; box-shadow: 0 20px 60px rgba(15,23,42,.25);
+        z-index: 1051; display: flex; flex-direction: column;
+    }
+    .cie-modal-h { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; border-bottom: 1px solid #e2e8f0; }
+    .cie-modal-h h3 { margin: 0; font-size: 16px; font-weight: 700; color: #0f172a; }
+    .cie-modal-close { background: none; border: none; font-size: 22px; line-height: 1; cursor: pointer; color: #64748b; }
+    .cie-modal-body { padding: 18px; overflow: auto; }
+    .cie-modal-foot { padding: 12px 18px; border-top: 1px solid #e2e8f0; display: flex; }
+</style>
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState>? AuthState { get; set; }
+
+    private bool _cargando = true, _busy;
+    private string? _error, _ok;
+    private bool _puedeVer, _puedeOperar, _puedeBloquear, _puedeSaltarLimpieza;
+
+    private List<SucursalDto> _sedes = new();
+    private Guid? _sucId;
+    private bool _incluirInactivos;
+    private LocationArbolDto? _raiz;
+    private LocationArbolDto? _sel;
+    private readonly HashSet<Guid> _expandidos = new();
+
+    // Detalle editable
+    private string _fNombre = "", _fCodigo = "", _fServicio = "", _fCohorte = "", _fAislamiento = "", _fAtributos = "";
+    private int? _fCapacidad;
+    private int _fOrden;
+    private bool _fContingencia;
+
+    // M1
+    private bool _m1Abierto;
+    private LocationDto? _m1Padre;
+    private LocationNivel _m1Nivel;
+    private string _m1Nombre = "", _m1Codigo = "", _m1Servicio = "", _m1Cohorte = "", _m1Atributos = "";
+    private int? _m1Capacidad;
+    private int _m1Orden, _m1Cantidad = 1;
+    private bool _m1Contingencia;
+    private string? _m1Error;
+
+    // M2
+    private bool _m2Abierto;
+    private LocationDto? _m2Loc;
+    private LocationEstado _m2Hacia;
+    private string _m2Motivo = "";
+    private string? _m2Error;
+
+    // Desactivar
+    private bool _mdAbierto;
+    private LocationDto? _mdLoc;
+    private string _mdMotivo = "";
+    private string? _mdError;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            await ResolverPermisosAsync();
+            if (!_puedeVer) return;
+            _sedes = (await Sucursales.ListAsync(soloActivas: true)).OrderBy(s => s.Nombre).ToList();
+            // Default: la sede del usuario (claim sucursal_id); en modo GLOBAL hay que elegirla.
+            if (AuthState is not null)
+            {
+                var st = await AuthState;
+                if (Guid.TryParse(st.User.FindFirst("sucursal_id")?.Value, out var suc) && _sedes.Any(s => s.Id == suc))
+                    await CargarSedeAsync(suc);
+            }
+        }
+        catch (Exception ex) { _error = ex.Message; }
+        finally { _cargando = false; }
+    }
+
+    private async Task ResolverPermisosAsync()
+    {
+        if (AuthState is null) return;
+        var st = await AuthState;
+        var esAdmin = st.User.FindFirst("platform_role") is not null
+            || string.Equals(st.User.FindFirst("tenant_role")?.Value, "Owner", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(st.User.FindFirst("tenant_role")?.Value, "Admin", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(st.User.FindFirst("rol_nombre")?.Value, "Administrador", StringComparison.OrdinalIgnoreCase);
+        var claim = st.User.FindFirst("perms")?.Value;
+        var perms = new HashSet<string>((claim ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+            StringComparer.OrdinalIgnoreCase);
+        // Misma compatibilidad que el menu lateral: usuario sin claim de permisos = sin restriccion de lectura.
+        _puedeVer = esAdmin || claim is null || perms.Contains("cfg-ubicaciones");
+        _puedeOperar = esAdmin || perms.Contains("ubicaciones.operar");
+        _puedeBloquear = esAdmin || perms.Contains("ubicaciones.bloquear");
+        _puedeSaltarLimpieza = esAdmin || perms.Contains("ubicaciones.saltar_limpieza");
+    }
+
+    private async Task OnSedeChanged(ChangeEventArgs e)
+    {
+        _error = _ok = null;
+        if (Guid.TryParse(e.Value?.ToString(), out var id)) await CargarSedeAsync(id);
+        else { _sucId = null; _raiz = null; _sel = null; }
+    }
+
+    private async Task OnIncluirInactivosChanged(ChangeEventArgs e)
+    {
+        _incluirInactivos = e.Value is true || string.Equals(e.Value?.ToString(), "true", StringComparison.OrdinalIgnoreCase);
+        if (_sucId is Guid id) await RecargarAsync(id, _sel?.Nodo.Id);
+    }
+
+    private async Task CargarSedeAsync(Guid sucursalId)
+    {
+        _busy = true;
+        try
+        {
+            // Crea el Location Sede si la sucursal aun no lo tiene (idempotente).
+            var sedeId = await Svc.AsegurarSedeAsync(sucursalId);
+            _expandidos.Add(sedeId);
+            await RecargarAsync(sucursalId, sedeId);
+        }
+        catch (Exception ex) { _error = ex.Message; }
+        finally { _busy = false; }
+    }
+
+    private async Task RecargarAsync(Guid sucursalId, Guid? seleccionarId)
+    {
+        _sucId = sucursalId;
+        var arbol = await Svc.GetArbolAsync(sucursalId, _incluirInactivos);
+        _raiz = arbol.FirstOrDefault();
+        var sel = seleccionarId is Guid sid && _raiz is not null ? Buscar(_raiz, sid) : null;
+        Seleccionar(sel ?? _raiz);
+    }
+
+    private static LocationArbolDto? Buscar(LocationArbolDto n, Guid id)
+    {
+        if (n.Nodo.Id == id) return n;
+        foreach (var h in n.Hijos)
+            if (Buscar(h, id) is { } r) return r;
+        return null;
+    }
+
+    private void Seleccionar(LocationArbolDto? n)
+    {
+        _sel = n;
+        if (n is null) return;
+        var d = n.Nodo;
+        _fNombre = d.Nombre;
+        _fCodigo = d.Codigo ?? "";
+        _fServicio = d.Servicio?.ToString() ?? "";
+        _fCohorte = d.SexoCohorte?.ToString() ?? "";
+        _fAislamiento = d.AislamientoTipo?.ToString() ?? "";
+        _fCapacidad = d.Capacidad;
+        _fOrden = d.Orden;
+        _fContingencia = d.EsContingencia;
+        _fAtributos = d.AtributosJson ?? "";
+        if (d.ParentId is Guid p) _expandidos.Add(p);
+        _expandidos.Add(d.Id);
+    }
+
+    private void Alternar(Guid id)
+    {
+        if (!_expandidos.Remove(id)) _expandidos.Add(id);
+    }
+
+    private RenderFragment Nodo(LocationArbolDto n, int nivel) => __builder =>
+    {
+        var d = n.Nodo;
+        var abierto = _expandidos.Contains(d.Id);
+        <div class="ubi-nodo @(_sel?.Nodo.Id == d.Id ? "sel" : "") @(d.Activo ? "" : "inactivo")" style="padding-left:@(6 + nivel * 16)px;" @onclick="() => Seleccionar(n)">
+            <span class="ubi-chev" @onclick="() => Alternar(d.Id)" @onclick:stopPropagation="true">@(n.Hijos.Count == 0 ? "" : abierto ? "v" : ">")</span>
+            <span>@(LocationTransicionValidator.EsOcupable(d.Nivel) && d.Codigo is not null ? d.Codigo : d.Nombre)</span>
+            @if (d.Nivel == LocationNivel.Unidad && d.Servicio is not null) { <span class="ubi-serv">[@d.Servicio]</span> }
+            @if (LocationTransicionValidator.EsOcupable(d.Nivel))
+            {
+                <span class="ubi-estado ubi-est-@((int)d.Estado)" style="margin-left:auto;">@LocationTransicionValidator.Nombre(d.Estado)</span>
+            }
+            else if (d.Nivel != LocationNivel.Sede && n.OcupablesTotal > 0)
+            {
+                <span class="ubi-cont" title="Disponibles / total de recursos ocupables">@n.OcupablesDisponibles/@n.OcupablesTotal</span>
+            }
+        </div>
+        @if (abierto)
+        {
+            foreach (var h in n.Hijos)
+            {
+                @Nodo(h, nivel + 1)
+            }
+        }
+    };
+
+    private static List<LocationNivel> HijosPermitidos(LocationNivel padre) =>
+        Enum.GetValues<LocationNivel>().Where(h => LocationTransicionValidator.ValidarJerarquia(padre, h) is null).ToList();
+
+    private static string NivelNombre(LocationNivel n) => n switch
+    {
+        LocationNivel.SalonProcedimiento => "Salon de procedimientos",
+        LocationNivel.Quirofano => "Quirofano",
+        LocationNivel.Habitacion => "Habitacion",
+        _ => n.ToString(),
+    };
+
+    private static bool MotivoObligatorio(LocationEstado hacia) => hacia is LocationEstado.Bloqueada or LocationEstado.Mantenimiento;
+
+    /// <summary>
+    /// Acciones de estado que se pintan para un nodo: solo las que el validador permite con los permisos del usuario.
+    /// Recursos con paciente o reserva: ninguna (las gestiona el episodio). Limpieza -> Disponible exige ubicaciones.operar.
+    /// </summary>
+    private List<(LocationEstado Hacia, string Etiqueta)> Acciones(LocationDto d)
+    {
+        var r = new List<(LocationEstado, string)>();
+        if (!d.Activo || LocationTransicionValidator.TienePaciente(d.Estado)) return r;
+        foreach (var hacia in new[] { LocationEstado.Disponible, LocationEstado.Bloqueada, LocationEstado.Mantenimiento })
+        {
+            if (hacia == d.Estado) continue;
+            if (LocationTransicionValidator.Validar(d.Nivel, d.Estado, hacia, _puedeBloquear, _puedeSaltarLimpieza) is not null) continue;
+            if (d.Estado == LocationEstado.Limpieza && !_puedeOperar) continue;
+            var etiqueta = (d.Estado, hacia) switch
+            {
+                (LocationEstado.Limpieza, LocationEstado.Disponible) => "Limpieza terminada",
+                (_, LocationEstado.Disponible) => "Liberar",
+                (_, LocationEstado.Bloqueada) => "Bloquear",
+                _ => "Mantenimiento",
+            };
+            r.Add((hacia, etiqueta));
+        }
+        return r;
+    }
+
+    private async Task GuardarDetalleAsync()
+    {
+        if (_sel is null || _sucId is not Guid suc) return;
+        _error = _ok = null;
+        var d = _sel.Nodo;
+        _busy = true;
+        try
+        {
+            var cmd = new GuardarLocationCmd(d.Id, d.ParentId, d.Nivel, _fNombre, NullSi(_fCodigo),
+                d.Nivel == LocationNivel.Sede ? d.SucursalId : null,
+                d.Nivel == LocationNivel.Unidad ? EnumONull<LocationServicio>(_fServicio) : null,
+                LocationTransicionValidator.EsOcupable(d.Nivel) ? EnumONull<LocationAislamiento>(_fAislamiento) : d.AislamientoTipo,
+                d.Nivel == LocationNivel.Habitacion ? EnumONull<LocationSexoCohorte>(_fCohorte) : d.SexoCohorte,
+                d.Nivel == LocationNivel.Unidad ? _fCapacidad : d.Capacidad,
+                LocationTransicionValidator.EsOcupable(d.Nivel) ? _fContingencia : d.EsContingencia,
+                _fOrden,
+                LocationTransicionValidator.EsOcupable(d.Nivel) ? NullSi(_fAtributos) : d.AtributosJson);
+            await Svc.GuardarAsync(cmd);
+            _ok = "Ubicacion guardada.";
+            await RecargarAsync(suc, d.Id);
+        }
+        catch (Exception ex) { _error = ex.Message; }
+        finally { _busy = false; }
+    }
+
+    private void NuevaUnidad()
+    {
+        if (_raiz is not null) AbrirNuevo(_raiz.Nodo, LocationNivel.Unidad);
+    }
+
+    private void AbrirNuevo(LocationDto padre, LocationNivel nivel)
+    {
+        _m1Padre = padre; _m1Nivel = nivel;
+        _m1Nombre = nivel switch { LocationNivel.Box => "Box", LocationNivel.Cama => "Cama", _ => "" };
+        _m1Codigo = ""; _m1Servicio = ""; _m1Cohorte = ""; _m1Atributos = "";
+        _m1Capacidad = null; _m1Orden = 0; _m1Cantidad = 1; _m1Contingencia = false; _m1Error = null;
+        _m1Abierto = true;
+    }
+
+    private async Task CrearAsync()
+    {
+        if (_m1Padre is null || _sucId is not Guid suc) return;
+        _m1Error = null;
+        if (_m1Cantidad < 1 || _m1Cantidad > 50) { _m1Error = "La cantidad debe estar entre 1 y 50."; return; }
+        var ocupable = LocationTransicionValidator.EsOcupable(_m1Nivel);
+        _busy = true;
+        try
+        {
+            var cmd = new GuardarLocationCmd(null, _m1Padre.Id, _m1Nivel, _m1Nombre, NullSi(_m1Codigo), null,
+                _m1Nivel == LocationNivel.Unidad ? EnumONull<LocationServicio>(_m1Servicio) : null,
+                null,
+                _m1Nivel == LocationNivel.Habitacion ? EnumONull<LocationSexoCohorte>(_m1Cohorte) : null,
+                _m1Nivel == LocationNivel.Unidad ? _m1Capacidad : null,
+                ocupable && _m1Contingencia, _m1Orden,
+                ocupable ? NullSi(_m1Atributos) : null,
+                ocupable ? _m1Cantidad : 1);
+            Guid seleccionar;
+            if (cmd.Cantidad > 1)
+            {
+                var creados = await Svc.GuardarVariosAsync(cmd);
+                _ok = $"Se crearon {creados.Count} recursos.";
+                seleccionar = _m1Padre.Id;
+            }
+            else
+            {
+                var creado = await Svc.GuardarAsync(cmd);
+                _ok = $"{NivelNombre(_m1Nivel)} creado.";
+                seleccionar = ocupable ? _m1Padre.Id : creado.Id;
+            }
+            _m1Abierto = false;
+            _expandidos.Add(_m1Padre.Id);
+            await RecargarAsync(suc, seleccionar);
+        }
+        catch (Exception ex) { _m1Error = ex.Message; }
+        finally { _busy = false; }
+    }
+
+    private void AbrirEstado(LocationDto loc, LocationEstado hacia)
+    {
+        _m2Loc = loc; _m2Hacia = hacia; _m2Motivo = ""; _m2Error = null; _m2Abierto = true;
+    }
+
+    private async Task AplicarEstadoAsync()
+    {
+        if (_m2Loc is null || _sucId is not Guid suc) return;
+        _m2Error = null;
+        _busy = true;
+        try
+        {
+            var ctx = new LocationOperacionContexto(_puedeBloquear, _puedeSaltarLimpieza, OrigenSistema: null);
+            await Svc.CambiarEstadoAsync(new CambiarEstadoLocationCmd(_m2Loc.Id, _m2Hacia, NullSi(_m2Motivo)), ctx);
+            _ok = $"{_m2Loc.Codigo ?? _m2Loc.Nombre}: {LocationTransicionValidator.Nombre(_m2Hacia)}.";
+            _m2Abierto = false;
+            await RecargarAsync(suc, _sel?.Nodo.Id);
+        }
+        catch (Exception ex) { _m2Error = ex.Message; }
+        finally { _busy = false; }
+    }
+
+    private void AbrirDesactivar(LocationDto loc)
+    {
+        _mdLoc = loc; _mdMotivo = ""; _mdError = null; _mdAbierto = true;
+    }
+
+    private async Task DesactivarAsync()
+    {
+        if (_mdLoc is null || _sucId is not Guid suc) return;
+        _mdError = null;
+        _busy = true;
+        try
+        {
+            await Svc.DesactivarAsync(_mdLoc.Id, _mdMotivo);
+            _ok = $"{_mdLoc.Codigo ?? _mdLoc.Nombre} desactivado.";
+            _mdAbierto = false;
+            await RecargarAsync(suc, _mdLoc.ParentId);
+        }
+        catch (Exception ex) { _mdError = ex.Message; }
+        finally { _busy = false; }
+    }
+
+    /// <summary>Colombia no tiene horario de verano: las horas se muestran en UTC-5 fijo.</summary>
+    private static readonly TimeSpan Bogota = TimeSpan.FromHours(-5);
+
+    private static string? NullSi(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+
+    private static T? EnumONull<T>(string? s) where T : struct, Enum =>
+        Enum.TryParse<T>(s, out var v) ? v : null;
+}

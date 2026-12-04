@@ -495,10 +495,15 @@
                             <button class="pac-tab @(_tab == ft.TabKey ? "active" : "")" @onclick="@(() => _tab = ft.TabKey)">@ft.Titulo</button>
                         }
                     }
+                    @* Fase 8.1 (D11, IMP-01): tab fijo de solo lectura, fuera de los tabs configurables; permiso "episodios". *@
+                    @if (_puedeVerEpisodios)
+                    {
+                        <button class="pac-tab @(_tab == "episodios" ? "active" : "")" @onclick='@(() => _tab = "episodios")' disabled="@(_id is null)" title="Episodios de atencion del paciente (solo lectura)">Episodios</button>
+                    }
                 </div>
 
                 @* ===== Cuerpo del tab (no-documentos / no-mortalidad): campos fijos + dinamicos ===== *@
-                @if (_tab != "documentos" && _tab != "mortalidad")
+                @if (_tab != "documentos" && _tab != "mortalidad" && _tab != "episodios")
                 {
                     @if (_tab == "generales" && _id is not null)
                     {
@@ -545,6 +550,12 @@
                     {
                         <div class="ase-empty">Este tab no tiene campos. Usa "Configurar campos" para agregarlos o mover otros aqui.</div>
                     }
+                }
+
+                @* ===== TAB EPISODIOS (Fase 8.1, D11 / IMP-01): solo lectura ===== *@
+                @if (_tab == "episodios" && _puedeVerEpisodios && _id is Guid pacIdEpisodios)
+                {
+                    <PacienteEpisodios PacienteId="pacIdEpisodios" />
                 }
 
                 @* ===== TAB MORTALIDAD (registro de deceso) ===== *@
@@ -1300,6 +1311,8 @@
     // Estado del paciente cargado y flags derivadas del rol/permisos
     private string _estadoAdmision = "Abierto";
     private bool _puedeReabrir;
+    /// <summary>Fase 8.1 (IMP-01): ve el tab Episodios (permiso "episodios"; Owner/Admin y SuperAdmin implicito).</summary>
+    private bool _puedeVerEpisodios;
     private bool EsCerrado => string.Equals(_estadoAdmision, "Cerrado", StringComparison.OrdinalIgnoreCase);
 
     // Modal de campos faltantes (mostrado al intentar cerrar cuando validacion falla)
@@ -2091,7 +2104,7 @@
         // Al volver, recarga tabs/campos por si el admin agrego, movio, redimensiono u oculto algo.
         await CargarCamposDinamicosAsync();
         // Si el tab activo ya no existe (oculto/eliminado), vuelve a Generales.
-        if (_tabs.All(f => f.TabKey != _tab)) { _tab = "generales"; }
+        if (_tab != "episodios" && _tabs.All(f => f.TabKey != _tab)) { _tab = "generales"; }
     }
 
     /// <summary>Carga tabs visibles, campos dinamicos activos y la colocacion de los campos fijos.</summary>
@@ -2194,6 +2207,10 @@
                 && perms.Split(',', StringSplitOptions.RemoveEmptyEntries)
                         .Any(p => string.Equals(p.Trim(), "historias.reabrir", StringComparison.OrdinalIgnoreCase));
             _puedeReabrir = esAdminTenant || esSuperAdmin || tienePermiso;
+            _puedeVerEpisodios = esAdminTenant || esSuperAdmin
+                || (!string.IsNullOrEmpty(perms)
+                    && perms.Split(',', StringSplitOptions.RemoveEmptyEntries)
+                            .Any(p => string.Equals(p.Trim(), "episodios", StringComparison.OrdinalIgnoreCase)));
             // Solo el admin del tenant (o super admin) puede editar las definiciones de
             // campos dinamicos desde Admision.
             _esAdminTenant = esAdminTenant || esSuperAdmin;

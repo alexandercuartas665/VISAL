@@ -1,0 +1,139 @@
+@using Visal.Application.Episodios
+@using Visal.Application.Tenancy
+@using Visal.Domain.Entities
+@using Visal.Domain.Episodios
+@inject IEpisodioService Episodios
+@inject ISucursalService Sucursales
+
+@*
+    Fase 8.1 Ola 4, D11 / IMP-01 (wireframe 2): tab "Episodios" del modal de paciente de /admision. Solo
+    lectura: lista ListarPorPacienteAsync(pacienteId) descendente por inicio y abre la linea de tiempo del
+    episodio (EpisodioTimeline) en un modal. Un paciente puede tener varios Domiciliario abiertos a la vez,
+    uno por asignacion (D14). No se crean, cierran ni anulan episodios desde aqui (D19).
+*@
+
+<div class="ase-card-h" style="display:flex;justify-content:space-between;align-items:center;">
+    <span>Episodios del paciente</span>
+    <button class="btn btn-outline-secondary btn-sm" @onclick="CargarAsync" disabled="@_cargando" title="Refrescar lista">&#128260; Refrescar</button>
+</div>
+<div class="text-muted" style="font-size:11.5px;margin-bottom:10px;">
+    Cada atencion del paciente es un episodio (domiciliario, urgencias, hospitalizacion...). Los domiciliarios se
+    crean uno por asignacion y se cierran al vencer su fecha final. Solo lectura.
+</div>
+
+@if (_error is not null) { <div class="ase-alert">@_error</div> }
+@if (_cargando)
+{
+    <div class="ase-empty">Cargando episodios...</div>
+}
+else if (_rows.Count == 0)
+{
+    <div class="ase-empty">El paciente no tiene episodios.</div>
+}
+else
+{
+    <div class="text-muted small mb-2">@_rows.Count episodio(s), @_rows.Count(r => Abierto(r.Estado)) abierto(s).</div>
+    <div class="med-tbl-wrap">
+        <table class="table table-sm med-tbl">
+            <thead>
+                <tr>
+                    <th>Numero</th><th>Tipo</th><th>Estado</th><th>Inicio</th><th>Fin</th><th>Sede</th><th>Egreso</th><th></th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var e in _rows)
+                {
+                    <tr>
+                        <td class="mono" style="white-space:nowrap;">@e.Numero</td>
+                        <td>@Capitalizar(EpisodioTransicionValidator.NombreTipo(e.Tipo))</td>
+                        <td><span class="pep-est @(Abierto(e.Estado) ? "pep-abierto" : "")">@EpisodioTransicionValidator.Nombre(e.Estado)</span></td>
+                        <td class="mono"><small>@Fecha(e.FechaInicio)</small></td>
+                        <td class="mono"><small>@(e.FechaFin is { } f ? Fecha(f) : "-")</small></td>
+                        <td>@(_sedes.TryGetValue(e.SucursalId, out var s) ? s : "-")</td>
+                        <td>@(e.TipoEgreso is { } eg ? EgresoNombre(eg) : "-")</td>
+                        <td class="text-end"><button class="btn btn-link btn-sm" @onclick="() => _timelineId = e.Id">Linea de tiempo</button></td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@if (_timelineId is Guid tid)
+{
+    <div class="pep-backdrop" @onclick="() => _timelineId = null"></div>
+    <div class="pep-modal">
+        <div class="pep-modal-h">
+            <h3>Linea de tiempo del episodio</h3>
+            <button class="pep-modal-close" @onclick="() => _timelineId = null">&times;</button>
+        </div>
+        <div class="pep-modal-body">
+            <EpisodioTimeline EpisodioId="tid" />
+        </div>
+    </div>
+}
+
+<style>
+    .pep-est { font-size: 11.5px; border-radius: 10px; padding: 1px 8px; background: #e2e8f0; color: #334155; white-space: nowrap; }
+    .pep-abierto { background: #dcfce7; color: #166534; }
+    .pep-backdrop { position: fixed; inset: 0; background: rgba(15,23,42,.45); z-index: 1060; }
+    .pep-modal {
+        position: fixed; top: 50%; left: 50%; transform: translate(-50%,-50%); width: 640px;
+        max-width: 95vw; max-height: 85vh; background: #fff; border-radius: 12px;
+        box-shadow: 0 20px 60px rgba(15,23,42,.25); z-index: 1061; display: flex; flex-direction: column;
+    }
+    .pep-modal-h { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; border-bottom: 1px solid #e2e8f0; }
+    .pep-modal-h h3 { margin: 0; font-size: 16px; font-weight: 700; color: #0f172a; }
+    .pep-modal-close { background: none; border: none; font-size: 22px; line-height: 1; cursor: pointer; color: #64748b; }
+    .pep-modal-body { padding: 18px; overflow: auto; }
+</style>
+
+@code {
+    [Parameter, EditorRequired] public Guid PacienteId { get; set; }
+
+    /// <summary>Colombia no tiene horario de verano: las fechas se muestran en UTC-5 fijo.</summary>
+    private static readonly TimeSpan Bogota = TimeSpan.FromHours(-5);
+
+    private bool _cargando = true;
+    private string? _error;
+    private List<EpisodioDto> _rows = new();
+    private Dictionary<Guid, string> _sedes = new();
+    private Guid? _timelineId;
+    private Guid _cargado;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_cargado == PacienteId) return;
+        _cargado = PacienteId;
+        _timelineId = null;
+        await CargarAsync();
+    }
+
+    private async Task CargarAsync()
+    {
+        _cargando = true; _error = null;
+        try
+        {
+            if (_sedes.Count == 0)
+                _sedes = (await Sucursales.ListAsync()).ToDictionary(s => s.Id, s => s.Nombre);
+            _rows = (await Episodios.ListarPorPacienteAsync(PacienteId))
+                .OrderByDescending(e => e.FechaInicio).ThenByDescending(e => e.Numero).ToList();
+        }
+        catch (Exception ex) { _error = ex.Message; }
+        finally { _cargando = false; }
+    }
+
+    private static bool Abierto(EpisodioEstado e) => !EpisodioTransicionValidator.EsTerminal(e);
+
+    private static string Fecha(DateTimeOffset d) => d.ToOffset(Bogota).ToString("dd/MM/yyyy");
+
+    private static string Capitalizar(string s) => s.Length == 0 ? s : char.ToUpperInvariant(s[0]) + s[1..];
+
+    private static string EgresoNombre(EpisodioTipoEgreso e) => e switch
+    {
+        EpisodioTipoEgreso.AltaMedica => "Alta medica",
+        EpisodioTipoEgreso.AltaVoluntaria => "Alta voluntaria",
+        EpisodioTipoEgreso.CierreContractual => "Cierre contractual",
+        _ => e.ToString(),
+    };
+}

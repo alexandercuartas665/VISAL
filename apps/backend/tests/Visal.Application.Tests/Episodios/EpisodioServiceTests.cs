@@ -288,6 +288,33 @@ public class EpisodioServiceTests
         using (var c = k.Nuevo())
             Assert.Equal(2, await c.SuperAdminAuditLogs.CountAsync(x => x.EntityId == e.Id && x.ActionName == "episodio.estado"));
         Assert.Equal(t.OrderBy(x => x.En).Select(x => x.En), t.Select(x => x.En));
+        Assert.Single(t, x => x.Titulo == "Episodio cerrado"); // el cierre auditado no se duplica con el deducido
+    }
+
+    [Fact]
+    public async Task Timeline_de_episodio_cerrado_sin_auditoria_muestra_el_cierre()
+    {
+        // Ola 4: los domiciliarios que el ETL creo ya cerrados no tienen auditoria de cierre.
+        var k = Kit();
+        var suc = k.Sucursal();
+        var pac = k.Paciente();
+        var inicio = new DateTimeOffset(2026, 11, 1, 5, 0, 0, TimeSpan.Zero);
+        var fin = new DateTimeOffset(2026, 11, 30, 5, 0, 0, TimeSpan.Zero);
+        var ep = new Episodio
+        {
+            TenantId = EpisodiosTestKit.TenantA, PacienteId = pac.Id, Tipo = EpisodioTipo.Domiciliario,
+            Estado = EpisodioEstado.Finished, SucursalId = suc.Id, FechaInicio = inicio, FechaFin = fin,
+            TipoEgreso = EpisodioTipoEgreso.CierreContractual, Numero = "DOM-SCL-2026-00001",
+        };
+        k.Db.Episodios.Add(ep);
+        await k.Db.SaveChangesAsync();
+
+        var t = await k.Episodios.GetTimelineAsync(ep.Id);
+        Assert.Equal(2, t.Count);
+        Assert.Equal("Inicio del episodio DOM-SCL-2026-00001", t[0].Titulo);
+        Assert.Equal("Episodio cerrado", t[1].Titulo);
+        Assert.Equal(fin, t[1].En);
+        Assert.Equal("Cierre contractual", t[1].Detalle);
     }
 
     [Fact]

@@ -125,6 +125,9 @@ public static class NavMenuCatalog
 
         // ===== Configuracion de la Entidad =====
         new("cfg-empresa", "Configuracion de Empresa", "cfg-empresa", "edificio", "cfg-empresa", "Configuracion de la Entidad"),
+        // Fase 8.1 (IMP-13): arbol fisico sede -> unidad -> habitacion -> cama/box. Permiso propio; los cambios de
+        // estado operativo los gatean ubicaciones.operar / ubicaciones.bloquear dentro de la pagina.
+        new("cfg-ubicaciones", "Ubicaciones fisicas", "config/ubicaciones", "edificio", "cfg-ubicaciones", "Configuracion de la Entidad"),
         new("cfg-interoperabilidad", "Configuracion de Interoperabilidad", "cfg-interoperabilidad", "rda", "cfg-interoperabilidad", "Configuracion de la Entidad"),
         new("cfg-revision-policy", "Politica de Revision Clinica", "config/revision-policy", "escudo-check", "cfg-revision-policy", "Configuracion de la Entidad"),
         new("cfg-roles", "Roles y Permisos", "cfg-roles", "llave", "cfg-roles", "Configuracion de la Entidad"),

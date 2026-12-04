@@ -491,8 +491,24 @@ public sealed class EpisodioService(
         foreach (var a in logs)
             items.Add(new(a.CreatedAt, "estado", TituloAccion(a.ActionName, a.NewValue), a.Reason, a.ActorUserId));
 
+        // Episodios cerrados sin auditoria de cierre (los que creo el ETL homecare ya cerrados): el cierre se
+        // deduce de FechaFin y TipoEgreso para que la linea de tiempo no termine en el inicio.
+        if (e.FechaFin is { } fin && !logs.Any(a => a.ActionName == "episodio.cerrar"))
+            items.Add(new(fin, "estado", "Episodio cerrado",
+                string.Join(" - ", new[] { EgresoNombre(e.TipoEgreso), e.DestinoEgreso }.Where(s => !string.IsNullOrWhiteSpace(s))),
+                null));
+
         return items.OrderBy(i => i.En).ToList();
     }
+
+    private static string? EgresoNombre(EpisodioTipoEgreso? egreso) => egreso switch
+    {
+        null => null,
+        EpisodioTipoEgreso.AltaMedica => "Alta medica",
+        EpisodioTipoEgreso.AltaVoluntaria => "Alta voluntaria",
+        EpisodioTipoEgreso.CierreContractual => "Cierre contractual",
+        _ => egreso.ToString(),
+    };
 
     private static string TituloAccion(string accion, string? valorNuevo) => accion switch
     {

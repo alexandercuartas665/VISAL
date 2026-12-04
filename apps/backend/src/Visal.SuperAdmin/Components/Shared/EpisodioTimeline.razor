@@ -1,0 +1,144 @@
+@using Visal.Application.Episodios
+@using Visal.Application.Tenancy
+@using Visal.Domain.Episodios
+@inject IEpisodioService Episodios
+@inject IUsuarioAdminService Usuarios
+
+@*
+    Fase 8.1 (doc 4 seccion 4.2, wireframe C1): linea de tiempo de solo lectura de un episodio. Una llamada a
+    IEpisodioService.GetTimelineAsync; orden ascendente; maximo 500 items con "Ver mas". La embeben Admision
+    (tab Episodios) y, mas adelante, Urgencias (Capa 8) y Hospitalizacion (Capa 9). El permiso lo exige la
+    pantalla que la embebe.
+*@
+
+@if (_cargando)
+{
+    <div class="ase-empty">Cargando linea de tiempo...</div>
+}
+else if (_error is not null)
+{
+    <div class="ase-alert">@_error</div>
+}
+else if (_ep is null)
+{
+    <div class="ase-empty">El episodio no existe.</div>
+}
+else
+{
+    <div class="ept-cab">
+        <span class="mono ept-num">@_ep.Numero</span>
+        <span>@Capitalizar(EpisodioTransicionValidator.NombreTipo(_ep.Tipo))</span>
+        <span class="ept-est">@EpisodioTransicionValidator.Nombre(_ep.Estado)</span>
+        <span class="text-muted">inicio @Hora(_ep.FechaInicio)@(_ep.FechaFin is { } fin ? $" - fin {Hora(fin)}" : "")</span>
+        @if (_ep.UbicacionActualCodigo is not null) { <span class="text-muted">en @_ep.UbicacionActualCodigo</span> }
+    </div>
+    @if (_items.Count == 0)
+    {
+        <div class="ase-empty">Sin eventos.</div>
+    }
+    else
+    {
+        <ol class="ept-lista">
+            @foreach (var it in _items.Take(_visibles))
+            {
+                <li class="ept-item ept-@it.Tipo">
+                    <span class="ept-punto"></span>
+                    <div class="ept-linea1">
+                        <span class="mono ept-hora">@Hora(it.En)</span>
+                        <span class="ept-tipo">@TipoNombre(it.Tipo)</span>
+                        <span class="ept-tit">@it.Titulo</span>
+                    </div>
+                    @if (!string.IsNullOrWhiteSpace(it.Detalle) || Actor(it.ActorUsuarioId) is not null)
+                    {
+                        <div class="ept-linea2">
+                            @if (!string.IsNullOrWhiteSpace(it.Detalle)) { <span>@it.Detalle</span> }
+                            @if (Actor(it.ActorUsuarioId) is { } actor) { <span class="text-muted"> - @actor</span> }
+                        </div>
+                    }
+                </li>
+            }
+        </ol>
+        @if (_items.Count > _visibles)
+        {
+            <button class="btn btn-link btn-sm" @onclick="() => _visibles += Pagina">Ver mas (@(_items.Count - _visibles) restantes)</button>
+        }
+    }
+}
+
+<style>
+    .ept-cab { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; font-size: 13.5px; }
+    .ept-num { font-weight: 700; }
+    .ept-est { background: #e0ecff; color: #1e3a8a; border-radius: 10px; padding: 1px 8px; font-size: 12px; }
+    .ept-lista { list-style: none; margin: 0; padding: 0 0 0 14px; border-left: 2px solid #e2e8f0; }
+    .ept-item { position: relative; padding: 4px 0 10px 14px; font-size: 13px; }
+    .ept-punto { position: absolute; left: -21px; top: 9px; width: 12px; height: 12px; border-radius: 50%; background: #94a3b8; border: 2px solid #fff; }
+    .ept-estado .ept-punto { background: #2563eb; }
+    .ept-movimiento .ept-punto { background: #16a34a; }
+    .ept-participante .ept-punto { background: #9333ea; }
+    .ept-linea1 { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+    .ept-hora { color: #475569; font-size: 12px; }
+    .ept-tipo { font-size: 11px; text-transform: uppercase; color: #64748b; letter-spacing: .03em; }
+    .ept-tit { font-weight: 600; }
+    .ept-linea2 { color: #334155; margin-top: 2px; white-space: pre-wrap; }
+</style>
+
+@code {
+    [Parameter, EditorRequired] public Guid EpisodioId { get; set; }
+
+    private const int Pagina = 500;
+    /// <summary>Colombia no tiene horario de verano: las horas se muestran en UTC-5 fijo.</summary>
+    private static readonly TimeSpan Bogota = TimeSpan.FromHours(-5);
+
+    private bool _cargando = true;
+    private string? _error;
+    private EpisodioDto? _ep;
+    private List<EpisodioTimelineItemDto> _items = new();
+    private Dictionary<Guid, string> _actores = new();
+    private int _visibles = Pagina;
+    private Guid _cargado;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_cargado == EpisodioId) return;
+        _cargado = EpisodioId;
+        _cargando = true; _error = null; _visibles = Pagina;
+        try
+        {
+            _ep = await Episodios.GetAsync(EpisodioId);
+            _items = _ep is null ? new() : (await Episodios.GetTimelineAsync(EpisodioId)).ToList();
+            await CargarActoresAsync();
+        }
+        catch (Exception ex) { _error = ex.Message; }
+        finally { _cargando = false; }
+    }
+
+    /// <summary>Nombres de los usuarios que aparecen como actores (usuarios del tenant). Si no se pueden leer, la
+    /// linea de tiempo se muestra sin actor.</summary>
+    private async Task CargarActoresAsync()
+    {
+        if (!_items.Any(i => i.ActorUsuarioId is not null)) return;
+        try
+        {
+            var usuarios = await Usuarios.ListAsync();
+            _actores = usuarios
+                .GroupBy(u => u.PlatformUserId)
+                .ToDictionary(g => g.Key, g => g.First().DisplayName ?? g.First().Email);
+        }
+        catch { _actores = new(); }
+    }
+
+    private string? Actor(Guid? id) =>
+        id is Guid g && g != Guid.Empty && _actores.TryGetValue(g, out var n) ? n : null;
+
+    private static string Capitalizar(string s) => s.Length == 0 ? s : char.ToUpperInvariant(s[0]) + s[1..];
+
+    private static string Hora(DateTimeOffset en) => en.ToOffset(Bogota).ToString("dd/MM/yyyy HH:mm");
+
+    private static string TipoNombre(string tipo) => tipo switch
+    {
+        "estado" => "Estado",
+        "movimiento" => "Ubicacion",
+        "participante" => "Participante",
+        _ => tipo,
+    };
+}

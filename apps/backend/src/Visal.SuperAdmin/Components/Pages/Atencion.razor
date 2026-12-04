@@ -289,7 +289,17 @@ else
         <div class="at-grid-wrap">
             @if (_total == 0)
             {
-                <div class="ase-empty">No tienes servicios asignados pendientes.</div>
+                @* IMP-88: el vacio explica como llegar a lo ya atendido. *@
+                <div class="ase-empty">
+                    @if (string.Equals(_filtroEstado, "Pendiente", StringComparison.OrdinalIgnoreCase))
+                    {
+                        <text>No tienes servicios pendientes con estos filtros. Para ver lo que ya atendiste, cambia <b>Estado</b> a "Todos" o "Terminado"@(MesSel() is null ? "" : " y, si es de otro mes, Mes a \"Todos los meses\"").</text>
+                    }
+                    else
+                    {
+                        <text>No hay servicios con estos filtros.@(MesSel() is null ? "" : " Si lo que buscas es de otro mes, cambia Mes a \"Todos los meses\".")</text>
+                    }
+                </div>
             }
             else
             {
@@ -1057,12 +1067,12 @@ else
             {
                 _nombreProf = "(profesional vinculado)";
                 _especialidad = _todos[0].TipoServicio;
-                _modulos = true;
             }
-            else
-            {
-                _modulos = false;
-            }
+            // IMP-88: la barra de filtros se muestra siempre a profesionales vinculados y
+            // administradores. Antes, si no habia PENDIENTES (el default), se ocultaba toda
+            // la pantalla y quien ya completo todo no podia pasar a "Terminado"/"Todos" para
+            // ver lo que atendio. El aviso de pantalla completa queda solo para no vinculados.
+            _modulos = _todos.Count > 0 || _tieneProfesionalVinculado || _esAdmin;
         }
         catch (Exception ex) { _error = "Error: " + ex.Message; }
     }

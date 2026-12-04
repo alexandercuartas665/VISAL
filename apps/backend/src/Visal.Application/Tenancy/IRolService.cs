@@ -72,6 +72,10 @@ public static class ModuloCatalogo
         new(PermisosUsuario.BitacoraIa, "Bitacora del auditor IA", "Infraestructura & IA"),
         new("automatizaciones", "Automatizaciones", "Infraestructura & IA"),
         new("metricas", "Metricas", "Infraestructura & IA"),
+        // Capa 20 Ola 1 (doc 3 seccion 22): centro de operaciones + tab Auditoria de lectura. Owner/Admin y SuperAdmin
+        // los tienen implicitos. Los otros 7 permisos de la capa llegan con sus olas.
+        new("plataforma", "Plataforma - Ver centro de operaciones (salud, SLOs)", "Infraestructura & IA"),
+        new("plataforma.auditoria_lectura", "Plataforma - Consultar y exportar auditoria de lectura de HC", "Infraestructura & IA"),
         new("cfg-aseguradoras", "Entidades Aseguradoras", "Configuracion del Sistema"),
         new("cfg-profesionales", "Profesionales (catalogo)", "Configuracion del Sistema"),
         new("cfg-servicios", "Servicios", "Configuracion del Sistema"),
@@ -91,6 +95,8 @@ public static class ModuloCatalogo
         new("cfg-interoperabilidad", "Interoperabilidad", "Configuracion de la Entidad"),
         new("cfg-roles", "Roles y Permisos", "Configuracion de la Entidad"),
         new("cfg-usuarios", "Administracion de Usuarios", "Configuracion de la Entidad"),
+        // Capa 20 Ola 1: politica de acceso clinico (/config/acceso-clinico). Owner/Admin y SuperAdmin implicito.
+        new("cfg-acceso-clinico", "Politica de acceso clinico (auditoria, MFA, sesiones, break-the-glass)", "Configuracion de la Entidad"),
         // Menu lateral configurable por tenant: crear grupos, mover/ocultar opciones,
         // enlaces externos e iconos. Owner/Admin del tenant lo tienen implicito.
         new("cfg-menu-lateral", "Menu lateral (personalizar)", "Configuracion de la Entidad"),

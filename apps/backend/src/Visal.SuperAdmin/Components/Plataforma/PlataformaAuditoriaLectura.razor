@@ -1,0 +1,402 @@
+@using Visal.Application.Plataforma.Acceso
+@using Visal.Application.Tenancy
+@using Visal.Domain.Entities
+@inject IAuditLecturaConsultaService Consulta
+@inject IUsuarioAdminService Usuarios
+@inject ISucursalService Sucursales
+
+@*
+    Capa 20 Ola 1 (doc 4 seccion 8.3, H1): tab "Auditoria de lectura" del centro de operaciones. Gate lo pone el
+    shell (plataforma.auditoria_lectura). Grid server-side OcurridoEn DESC, maximo 93 dias por consulta, sin PHI
+    mas alla del numero del objeto y el documento enmascarado. Fuente "Consola SQL" lee sql_console_logs del tenant.
+    El CSV lo sirve GET /admin/plataforma/auditoria-lectura/export.csv, que deja su propia fila de Exportacion.
+*@
+
+<div class="ase-card">
+    <div class="alr-filtros">
+        <div class="alr-f alr-f-pac">
+            <label>Paciente</label>
+            <PacienteBuscador Pantalla="/admin/plataforma" OnSeleccionado="OnPaciente" OnLimpiado="OnPacienteLimpio" />
+        </div>
+        <div class="alr-f">
+            <label>Usuario</label>
+            <select class="form-select form-select-sm" @bind="_usuarioId">
+                <option value="">Todos</option>
+                @foreach (var u in _usuarios)
+                {
+                    <option value="@u.Key">@u.Value</option>
+                }
+            </select>
+        </div>
+        @if (_fuente == AuditLecturaFuente.AuditLectura)
+        {
+            <div class="alr-f">
+                <label>Objeto</label>
+                <select class="form-select form-select-sm" @bind="_objeto">
+                    <option value="">Todos</option>
+                    @foreach (var o in Enum.GetValues<ObjetoClinicoTipo>())
+                    {
+                        <option value="@((int)o)">@AuditLecturaEtiquetas.Objeto(o)</option>
+                    }
+                </select>
+            </div>
+            <div class="alr-f">
+                <label>Accion</label>
+                <select class="form-select form-select-sm" @bind="_accion">
+                    <option value="">Todas</option>
+                    @foreach (var a in Enum.GetValues<AccesoClinicoAccion>())
+                    {
+                        <option value="@((int)a)">@AuditLecturaEtiquetas.Accion(a)</option>
+                    }
+                </select>
+            </div>
+            <div class="alr-f">
+                <label>Finalidad</label>
+                <select class="form-select form-select-sm" @bind="_finalidad">
+                    <option value="">Todas</option>
+                    @foreach (var fi in Enum.GetValues<AccesoClinicoFinalidad>())
+                    {
+                        <option value="@((int)fi)">@AuditLecturaEtiquetas.Finalidad(fi)</option>
+                    }
+                </select>
+            </div>
+            <div class="alr-f">
+                <label>Pantalla</label>
+                <input class="form-control form-control-sm" @bind="_pantalla" placeholder="/atencion" />
+            </div>
+        }
+        <div class="alr-f">
+            <label>Desde</label>
+            <input type="date" class="form-control form-control-sm" @bind="_desde" />
+        </div>
+        <div class="alr-f">
+            <label>Hasta</label>
+            <input type="date" class="form-control form-control-sm" @bind="_hasta" />
+        </div>
+        <div class="alr-f">
+            <label>Fuente</label>
+            <select class="form-select form-select-sm" value="@((int)_fuente)" @onchange="OnFuente">
+                <option value="0">Lecturas de historia clinica</option>
+                <option value="1">Consola SQL</option>
+            </select>
+        </div>
+        @if (_fuente == AuditLecturaFuente.AuditLectura)
+        {
+            <div class="alr-f">
+                <label>Sede</label>
+                <select class="form-select form-select-sm" @bind="_sucursalId">
+                    <option value="">Todas</option>
+                    @foreach (var s in _sedes)
+                    {
+                        <option value="@s.Id">@s.Nombre</option>
+                    }
+                </select>
+            </div>
+        }
+    </div>
+    <div class="alr-acciones">
+        @if (_fuente == AuditLecturaFuente.AuditLectura)
+        {
+            <label class="ase-chk"><input type="checkbox" @bind="_soloSinRelacion" /> <span>Solo sin relacion asistencial</span></label>
+            <label class="ase-chk"><input type="checkbox" @bind="_soloEmergencia" /> <span>Solo bajo acceso de emergencia</span></label>
+        }
+        <button class="btn btn-primary btn-sm" @onclick="BuscarAsync" disabled="@_busy">Buscar</button>
+        @if (_fuente == AuditLecturaFuente.AuditLectura)
+        {
+            <button class="btn btn-outline-secondary btn-sm" @onclick="ResumenAsync" disabled="@_busy">Resumen por usuario</button>
+            <button class="btn btn-outline-secondary btn-sm" @onclick="HistorialAsync" disabled="@(_busy || _pacienteId is null)"
+                    title="@(_pacienteId is null ? "Elige primero un paciente" : "Todas las lecturas del paciente, sin tope de fechas")">Historial de un paciente</button>
+            <a class="btn btn-outline-secondary btn-sm @(_rangoOk ? "" : "disabled")" href="@CsvUrl()" target="_blank" rel="noopener">CSV</a>
+        }
+    </div>
+</div>
+
+@if (_error is not null) { <div class="ase-alert">@_error</div> }
+
+@if (_vista == Vista.Resumen)
+{
+    <div class="ase-card">
+        <div class="ase-card-h">Resumen por usuario <small class="text-muted">(@Rango())</small>
+            <button class="btn btn-link btn-sm" @onclick="@(() => _vista = Vista.Lecturas)">Volver a las lecturas</button></div>
+        @if (_resumen.Count == 0) { <div class="ase-empty">Sin lecturas en el rango.</div> }
+        else
+        {
+            <div class="alr-scroll"><table class="table table-sm alr-table">
+                <thead><tr><th>Usuario</th><th class="num">Lecturas</th><th class="num">Sin relacion</th><th class="num">Bajo emergencia</th><th class="num">Exportaciones</th><th class="num">Pacientes distintos</th></tr></thead>
+                <tbody>
+                    @foreach (var r in _resumen)
+                    {
+                        <tr>
+                            <td>@r.UsuarioNombre</td><td class="num">@r.Lecturas</td>
+                            <td class="num @(r.SinRelacion > 0 ? "alr-rojo" : "")">@r.SinRelacion</td>
+                            <td class="num">@r.BajoEmergencia</td><td class="num">@r.Exportaciones</td><td class="num">@r.PacientesDistintos</td>
+                        </tr>
+                    }
+                </tbody>
+            </table></div>
+        }
+    </div>
+}
+else if (_fuente == AuditLecturaFuente.ConsolaSql)
+{
+    <div class="ase-card">
+        <div class="ase-card-h">Consola SQL <small class="text-muted">(@Rango(); maximo @AuditLecturaConsultaService.MaxFilasConsolaSql filas)</small></div>
+        @if (_sql.Count == 0) { <div class="ase-empty">Sin consultas de la consola SQL en el rango.</div> }
+        else
+        {
+            <div class="alr-scroll"><table class="table table-sm alr-table">
+                <thead><tr><th>Ejecutada</th><th>Usuario</th><th>Tipo</th><th class="num">Filas</th><th>Resultado</th><th>Consulta</th></tr></thead>
+                <tbody>
+                    @foreach (var s in _sql)
+                    {
+                        <tr>
+                            <td class="nowrap">@Local(s.ExecutedAt)</td><td>@(s.UserName ?? "-")</td><td>@(s.QueryType ?? "-")</td>
+                            <td class="num">@(s.RowsReturned ?? s.RowsAffected)</td>
+                            <td>@(s.Success ? "Correcta" : "Con error")</td>
+                            <td class="alr-sql" title="@s.Query">@Corto(s.Query, 160)</td>
+                        </tr>
+                    }
+                </tbody>
+            </table></div>
+        }
+    </div>
+}
+else
+{
+    <div class="ase-card">
+        <div class="ase-card-h">
+            @(_vista == Vista.Historial ? "Historial de lecturas del paciente" : "Lecturas")
+            @if (_vista == Vista.Historial) { <button class="btn btn-link btn-sm" @onclick="BuscarAsync">Volver a las lecturas</button> }
+        </div>
+        @if (_pagina is null) { <div class="ase-empty">Elige los filtros y pulsa Buscar.</div> }
+        else if (_pagina.Items.Count == 0) { <div class="ase-empty">Sin lecturas para estos filtros.</div> }
+        else
+        {
+            <div class="alr-scroll"><table class="table table-sm alr-table">
+                <thead><tr><th>Ocurrido</th><th>Usuario</th><th>Paciente</th><th>Objeto</th><th>Numero</th><th>Accion</th><th>Finalidad</th><th>Pantalla</th><th>Relacion</th><th>Emergencia</th><th></th></tr></thead>
+                <tbody>
+                    @foreach (var d in _pagina.Items)
+                    {
+                        <tr class="@(d.PacienteId != Guid.Empty && !d.TeniaRelacionAsistencial ? "alr-sinrel" : "")">
+                            <td class="nowrap">@Local(d.OcurridoEn)</td>
+                            <td>@d.UsuarioNombre</td>
+                            <td class="nowrap">@d.PacienteDocumentoEnmascarado</td>
+                            <td>@AuditLecturaEtiquetas.Objeto(d.ObjetoTipo)</td>
+                            <td>@(d.ObjetoNumero ?? "-")</td>
+                            <td>@AuditLecturaEtiquetas.Accion(d.Accion)</td>
+                            <td>@AuditLecturaEtiquetas.Finalidad(d.Finalidad)</td>
+                            <td>@d.Pantalla</td>
+                            <td>@(d.PacienteId == Guid.Empty ? "-" : (d.TeniaRelacionAsistencial ? "si" : "no"))</td>
+                            <td>@(d.AccesoEmergenciaId is null ? "-" : "Emergencia")</td>
+                            <td><button class="btn btn-link btn-sm" @onclick="@(() => _detalle = d)">Detalle</button></td>
+                        </tr>
+                    }
+                </tbody>
+            </table></div>
+            <div class="alr-pie">
+                <button class="btn btn-outline-secondary btn-sm" disabled="@(_busy || _pagina.Pagina <= 1)" @onclick="@(() => IrAsync(_pagina.Pagina - 1))">Anterior</button>
+                <span>Pagina @_pagina.Pagina de @Paginas() &middot; @_pagina.Tamano por pagina &middot; @_pagina.Total.ToString("N0") lecturas
+                    @(_vista == Vista.Historial ? "del paciente (sin tope de fechas)" : "en el rango (maximo 93 dias por consulta)")</span>
+                <button class="btn btn-outline-secondary btn-sm" disabled="@(_busy || _pagina.Pagina >= Paginas())" @onclick="@(() => IrAsync(_pagina.Pagina + 1))">Siguiente</button>
+            </div>
+        }
+    </div>
+}
+
+@if (_detalle is not null)
+{
+    <div class="modal-backdrop fade show"></div>
+    <div class="modal fade show d-block" tabindex="-1">
+        <div class="modal-dialog modal-lg">
+            <div class="modal-content">
+                <div class="modal-header"><h5 class="modal-title">Detalle de la lectura</h5>
+                    <button type="button" class="btn-close" @onclick="@(() => _detalle = null)"></button></div>
+                <div class="modal-body">
+                    <dl class="alr-dl">
+                        <dt>Ocurrido</dt><dd>@Local(_detalle.OcurridoEn)</dd>
+                        <dt>Usuario</dt><dd>@_detalle.UsuarioNombre</dd>
+                        <dt>Paciente</dt><dd>@_detalle.PacienteDocumentoEnmascarado</dd>
+                        <dt>Objeto</dt><dd>@AuditLecturaEtiquetas.Objeto(_detalle.ObjetoTipo) @(_detalle.ObjetoNumero)</dd>
+                        <dt>Accion / finalidad</dt><dd>@AuditLecturaEtiquetas.Accion(_detalle.Accion) / @AuditLecturaEtiquetas.Finalidad(_detalle.Finalidad)</dd>
+                        <dt>Pantalla</dt><dd>@_detalle.Pantalla</dd>
+                        <dt>Relacion asistencial</dt><dd>@(_detalle.PacienteId == Guid.Empty ? "No aplica" : (_detalle.TeniaRelacionAsistencial ? "Si" : "No"))</dd>
+                        <dt>Acceso de emergencia</dt><dd>@(_detalle.AccesoEmergenciaId is null ? "No" : "Si") @(_detalle.Justificacion)</dd>
+                        @if (_detalle.FilasExportadas is int fe) { <dt>Filas exportadas</dt><dd>@fe</dd> }
+                        <dt>IP</dt><dd>@(_detalle.IpAddress ?? "-")</dd>
+                        <dt>Correlation id</dt><dd>@(_detalle.CorrelationId ?? "-")</dd>
+                        <dt>Sesion</dt><dd>@(_detalle.SesionId ?? "-")</dd>
+                        @if (!string.IsNullOrWhiteSpace(_detalle.DetalleJson)) { <dt>Detalle</dt><dd><code>@_detalle.DetalleJson</code></dd> }
+                    </dl>
+                </div>
+                <div class="modal-footer"><button class="btn btn-secondary btn-sm" @onclick="@(() => _detalle = null)">Cerrar</button></div>
+            </div>
+        </div>
+    </div>
+}
+
+<style>
+    .alr-filtros { display: flex; flex-wrap: wrap; gap: 10px; padding: 10px 12px 4px; }
+    .alr-f { display: flex; flex-direction: column; gap: 2px; min-width: 140px; }
+    .alr-f-pac { min-width: 260px; }
+    .alr-f label { font-size: 11.5px; color: #475569; font-weight: 600; }
+    .alr-acciones { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 6px 12px 12px; }
+    .alr-scroll { overflow-x: auto; }
+    .alr-table { font-size: 12.5px; margin: 0; }
+    .alr-table .num { text-align: right; }
+    .alr-table .nowrap { white-space: nowrap; }
+    .alr-sinrel td { background: #fff1f2; }
+    .alr-rojo { color: #b91c1c; font-weight: 700; }
+    .alr-sql { font-family: Consolas, monospace; font-size: 11.5px; max-width: 520px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .alr-pie { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; font-size: 12.5px; color: #475569; }
+    .alr-dl { display: grid; grid-template-columns: 180px 1fr; gap: 4px 12px; font-size: 13px; }
+    .alr-dl dt { color: #475569; font-weight: 600; }
+    .alr-dl dd { margin: 0; word-break: break-all; }
+</style>
+
+@code {
+    private enum Vista { Lecturas, Resumen, Historial }
+    private static readonly TimeSpan Bogota = TimeSpan.FromHours(-5);
+    private const int Tam = 50;
+
+    private bool _busy;
+    private string? _error;
+    private Vista _vista = Vista.Lecturas;
+    private AuditLecturaFuente _fuente = AuditLecturaFuente.AuditLectura;
+
+    private Guid? _pacienteId;
+    private string _usuarioId = "", _objeto = "", _accion = "", _finalidad = "", _pantalla = "", _sucursalId = "";
+    private DateOnly _desde, _hasta;
+    private bool _soloSinRelacion, _soloEmergencia;
+
+    private Dictionary<Guid, string> _usuarios = new();
+    private List<SucursalDto> _sedes = new();
+    private PaginaDto<AuditLecturaDto>? _pagina;
+    private IReadOnlyList<AuditLecturaResumenUsuarioDto> _resumen = Array.Empty<AuditLecturaResumenUsuarioDto>();
+    private IReadOnlyList<SqlConsoleLogDto> _sql = Array.Empty<SqlConsoleLogDto>();
+    private AuditLecturaDto? _detalle;
+
+    private bool _rangoOk => _hasta >= _desde && _hasta.DayNumber - _desde.DayNumber <= AuditLecturaConsultaService.MaxDiasPorConsulta - 1;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var hoy = DateOnly.FromDateTime(DateTimeOffset.UtcNow.ToOffset(Bogota).DateTime);
+        _hasta = hoy;
+        _desde = hoy.AddDays(-6);   // default 7 dias (doc 4 seccion 8.3)
+        try
+        {
+            _usuarios = (await Usuarios.ListAsync())
+                .GroupBy(u => u.PlatformUserId)
+                .ToDictionary(g => g.Key, g => g.First().DisplayName ?? g.First().Email);
+            _usuarios = _usuarios.OrderBy(kv => kv.Value).ToDictionary(kv => kv.Key, kv => kv.Value);
+            _sedes = (await Sucursales.ListAsync(soloActivas: true)).OrderBy(s => s.Nombre).ToList();
+        }
+        catch (Exception ex) { _error = ex.Message; }
+        await BuscarAsync();
+    }
+
+    private (DateTimeOffset desde, DateTimeOffset hasta) Limites() =>
+        (new DateTimeOffset(_desde.ToDateTime(TimeOnly.MinValue), Bogota).ToUniversalTime(),
+         new DateTimeOffset(_hasta.ToDateTime(TimeOnly.MaxValue), Bogota).ToUniversalTime());
+
+    private AuditLecturaFiltro Filtro()
+    {
+        var (d, h) = Limites();
+        return new AuditLecturaFiltro(
+            PacienteId: _pacienteId,
+            UsuarioId: Guid.TryParse(_usuarioId, out var u) ? u : null,
+            ObjetoTipo: int.TryParse(_objeto, out var o) ? (ObjetoClinicoTipo)o : null,
+            Accion: int.TryParse(_accion, out var a) ? (AccesoClinicoAccion)a : null,
+            Finalidad: int.TryParse(_finalidad, out var fi) ? (AccesoClinicoFinalidad)fi : null,
+            SoloSinRelacion: _soloSinRelacion,
+            SoloBajoEmergencia: _soloEmergencia,
+            AccesoEmergenciaId: null,
+            Pantalla: string.IsNullOrWhiteSpace(_pantalla) ? null : _pantalla.Trim(),
+            Fuente: _fuente,
+            SucursalId: Guid.TryParse(_sucursalId, out var s) ? s : null,
+            Texto: null,
+            Desde: d,
+            Hasta: h);
+    }
+
+    private async Task BuscarAsync() => await IrAsync(1, Vista.Lecturas);
+
+    private async Task IrAsync(int pagina) => await IrAsync(pagina, _vista == Vista.Historial ? Vista.Historial : Vista.Lecturas);
+
+    private async Task IrAsync(int pagina, Vista vista)
+    {
+        _error = null;
+        if (vista != Vista.Historial && !_rangoOk)
+        {
+            _error = $"Revisa las fechas: la final debe ser posterior a la inicial y el rango maximo por consulta es de {AuditLecturaConsultaService.MaxDiasPorConsulta} dias.";
+            return;
+        }
+        _busy = true;
+        try
+        {
+            if (_fuente == AuditLecturaFuente.ConsolaSql)
+            {
+                var (d, h) = Limites();
+                _sql = await Consulta.ListarConsolaSqlAsync(d, h, Guid.TryParse(_usuarioId, out var u) ? u : null);
+                _vista = Vista.Lecturas;
+            }
+            else if (vista == Vista.Historial && _pacienteId is Guid pid)
+            {
+                _pagina = await Consulta.GetHistorialPacienteAsync(pid, pagina, Tam);
+                _vista = Vista.Historial;
+            }
+            else
+            {
+                _pagina = await Consulta.ListarAsync(Filtro(), pagina, Tam);
+                _vista = Vista.Lecturas;
+            }
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+        finally { _busy = false; }
+    }
+
+    private async Task ResumenAsync()
+    {
+        _error = null;
+        if (!_rangoOk) { _error = $"El rango maximo por consulta es de {AuditLecturaConsultaService.MaxDiasPorConsulta} dias."; return; }
+        _busy = true;
+        try
+        {
+            var (d, h) = Limites();
+            _resumen = await Consulta.ResumenPorUsuarioAsync(d, h);
+            _vista = Vista.Resumen;
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+        finally { _busy = false; }
+    }
+
+    private Task HistorialAsync() => IrAsync(1, Vista.Historial);
+
+    private void OnPaciente(PacienteBuscadorDto p) => _pacienteId = p.Id;
+    private void OnPacienteLimpio() => _pacienteId = null;
+
+    private async Task OnFuente(ChangeEventArgs e)
+    {
+        _fuente = int.TryParse(e.Value?.ToString(), out var f) && f == 1 ? AuditLecturaFuente.ConsolaSql : AuditLecturaFuente.AuditLectura;
+        await BuscarAsync();
+    }
+
+    private string CsvUrl()
+    {
+        var q = new List<string> { $"desde={_desde:yyyy-MM-dd}", $"hasta={_hasta:yyyy-MM-dd}" };
+        if (_pacienteId is Guid p) q.Add($"pacienteId={p}");
+        if (Guid.TryParse(_usuarioId, out var u)) q.Add($"usuarioId={u}");
+        if (int.TryParse(_objeto, out var o)) q.Add($"objeto={o}");
+        if (int.TryParse(_accion, out var a)) q.Add($"accion={a}");
+        if (int.TryParse(_finalidad, out var fi)) q.Add($"finalidad={fi}");
+        if (_soloSinRelacion) q.Add("soloSinRelacion=true");
+        if (_soloEmergencia) q.Add("soloEmergencia=true");
+        if (!string.IsNullOrWhiteSpace(_pantalla)) q.Add("pantalla=" + Uri.EscapeDataString(_pantalla.Trim()));
+        if (Guid.TryParse(_sucursalId, out var s)) q.Add($"sucursalId={s}");
+        return "/admin/plataforma/auditoria-lectura/export.csv?" + string.Join('&', q);
+    }
+
+    private long Paginas() => _pagina is null || _pagina.Total == 0 ? 1 : (_pagina.Total + _pagina.Tamano - 1) / _pagina.Tamano;
+    private string Rango() => $"{_desde:dd/MM/yyyy} - {_hasta:dd/MM/yyyy}";
+    private static string Local(DateTimeOffset t) => t.ToOffset(Bogota).ToString("dd/MM HH:mm:ss");
+    private static string Corto(string s, int max) => s.Length <= max ? s : s[..max] + "...";
+}

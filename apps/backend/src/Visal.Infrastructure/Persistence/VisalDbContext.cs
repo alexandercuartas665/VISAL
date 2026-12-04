@@ -220,6 +220,10 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
     public DbSet<EpisodioUbicacion> EpisodioUbicaciones => Set<EpisodioUbicacion>();
     public DbSet<Consecutivo> Consecutivos => Set<Consecutivo>();
 
+    // Capa 20 Ola 1 - Plataforma clinica: auditoria de lectura + politica de acceso clinico.
+    public DbSet<AuditLecturaHc> AuditLecturasHc => Set<AuditLecturaHc>();
+    public DbSet<PoliticaAccesoClinico> PoliticasAccesoClinico => Set<PoliticaAccesoClinico>();
+
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
         // Todos los enums se persisten como texto (legibles y estables ante reordenamientos).
@@ -283,6 +287,7 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
     private static void ConfigureEntities(ModelBuilder modelBuilder)
     {
         ConfigureEpisodiosYLocations(modelBuilder);
+        ConfigurePlataformaAccesoClinico(modelBuilder);
 
         // Ingesta de correos -> PQR (buzones IMAP por tenant + bitacora/dedup).
         modelBuilder.Entity<TenantEmailIngestConfig>(b =>
@@ -2413,6 +2418,37 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
             b.ToTable("consecutivos");
             b.HasKey(x => new { x.TenantId, x.Clave });
             b.Property(x => x.Clave).HasMaxLength(200).IsRequired();
+        });
+    }
+
+    /// <summary>
+    /// Capa 20 Ola 1 (doc 3 secciones 1, 3 y 20). <c>audit_lecturas_hc</c> es una tabla particionada por mes
+    /// que crea la migracion <c>AddPlataformaAuditoriaLectura</c> con SQL nativo: EF solo registra el modelo
+    /// (PK compuesta con la clave de particion, <c>ExcludeFromMigrations</c>). Los inserts van al padre y
+    /// Postgres enruta a la particion del mes (o a la DEFAULT).
+    /// </summary>
+    private static void ConfigurePlataformaAccesoClinico(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<AuditLecturaHc>(b =>
+        {
+            b.ToTable("audit_lecturas_hc", t => t.ExcludeFromMigrations());
+            b.HasKey(x => new { x.Id, x.OcurridoEn });
+            b.Property(x => x.ObjetoNumero).HasMaxLength(60);
+            b.Property(x => x.Pantalla).HasMaxLength(200).IsRequired();
+            b.Property(x => x.Justificacion).HasMaxLength(2000);
+            b.Property(x => x.SesionId).HasMaxLength(100);
+            b.Property(x => x.CorrelationId).HasMaxLength(100);
+            b.Property(x => x.IpAddress).HasMaxLength(64);
+            b.Property(x => x.DetalleJson).HasColumnType("jsonb");
+            // Los indices viven en el SQL de la migracion (heredados por cada particion).
+        });
+
+        modelBuilder.Entity<PoliticaAccesoClinico>(b =>
+        {
+            b.ToTable("politicas_acceso_clinico");
+            b.Property(x => x.MfaObligatoriaPermisosCsv).HasMaxLength(1000).IsRequired();
+            // Singleton por tenant - una fila max por TenantId (patron RevisionPolicy).
+            b.HasIndex(x => x.TenantId).IsUnique();
         });
     }
 

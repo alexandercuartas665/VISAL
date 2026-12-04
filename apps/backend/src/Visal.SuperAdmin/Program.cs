@@ -97,6 +97,8 @@ builder.Services.AddAuthorizationBuilder()
 builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddApplication();
 builder.Services.AddScoped<ITenantContext, CookieUserContext>();
+// Capa 20 Ola 1: IP / correlation id de la peticion para la auditoria de lectura clinica (reemplaza al Null de Application).
+builder.Services.AddScoped<Visal.Application.Plataforma.Acceso.IClinicalAccessOrigen, Visal.SuperAdmin.Auth.HttpClinicalAccessOrigen>();
 
 // Chat en tiempo real (SignalR): reemplaza el broadcaster no-op por el real.
 builder.Services.AddSignalR();
@@ -1689,6 +1691,77 @@ app.MapGet("/admin/ai-usage/export.csv", async (
     var bytes = await usageSvc.ExportarCsvAsync(filtro, ct);
     var nombre = $"ai-usage-{DateTime.Now:yyyyMMdd-HHmmss}.csv";
     return Results.File(bytes, "text/csv; charset=utf-8", nombre);
+}).RequireAuthorization();
+
+// Capa 20 Ola 1 (doc 4 seccion 8.3): export CSV del tab "Auditoria de lectura" del centro de operaciones.
+// Gate FAIL-CLOSED en el propio endpoint (Owner/Admin/SuperAdmin o plataforma.auditoria_lectura): son datos de
+// quien leyo que historia. Al terminar el streaming deja su propia fila de Exportacion (filtros + filas exportadas).
+app.MapGet("/admin/plataforma/auditoria-lectura/export.csv", (
+    HttpContext http,
+    DateOnly desde,
+    DateOnly hasta,
+    Guid? pacienteId,
+    Guid? usuarioId,
+    int? objeto,
+    int? accion,
+    int? finalidad,
+    bool? soloSinRelacion,
+    bool? soloEmergencia,
+    string? pantalla,
+    Guid? sucursalId,
+    Visal.Application.Plataforma.Acceso.IAuditLecturaConsultaService consulta,
+    Visal.Application.Plataforma.Acceso.IClinicalReadAuditor auditor,
+    CancellationToken ct) =>
+{
+    if (!Visal.SuperAdmin.Components.Plataforma.PlataformaPermisos.Desde(http.User).AuditoriaLectura)
+    {
+        return Results.Forbid();
+    }
+    var bogota = TimeSpan.FromHours(-5);
+    var filtro = new Visal.Application.Plataforma.Acceso.AuditLecturaFiltro(
+        PacienteId: pacienteId,
+        UsuarioId: usuarioId,
+        ObjetoTipo: objeto is int o ? (Visal.Domain.Entities.ObjetoClinicoTipo)o : null,
+        Accion: accion is int a ? (Visal.Domain.Entities.AccesoClinicoAccion)a : null,
+        Finalidad: finalidad is int f ? (Visal.Domain.Entities.AccesoClinicoFinalidad)f : null,
+        SoloSinRelacion: soloSinRelacion == true,
+        SoloBajoEmergencia: soloEmergencia == true,
+        AccesoEmergenciaId: null,
+        Pantalla: string.IsNullOrWhiteSpace(pantalla) ? null : pantalla.Trim(),
+        Fuente: Visal.Application.Plataforma.Acceso.AuditLecturaFuente.AuditLectura,
+        SucursalId: sucursalId,
+        Texto: null,
+        Desde: new DateTimeOffset(desde.ToDateTime(TimeOnly.MinValue), bogota).ToUniversalTime(),
+        Hasta: new DateTimeOffset(hasta.ToDateTime(TimeOnly.MaxValue), bogota).ToUniversalTime());
+    if (filtro.Hasta < filtro.Desde
+        || (filtro.Hasta - filtro.Desde).TotalDays > Visal.Application.Plataforma.Acceso.AuditLecturaConsultaService.MaxDiasPorConsulta)
+    {
+        return Results.BadRequest("El rango maximo por consulta es de 93 dias y la fecha final debe ser posterior a la inicial.");
+    }
+    var filtrosJson = System.Text.Json.JsonSerializer.Serialize(new
+    {
+        desde = desde.ToString("yyyy-MM-dd"), hasta = hasta.ToString("yyyy-MM-dd"), pacienteId, usuarioId, objeto, accion, finalidad,
+        soloSinRelacion = soloSinRelacion == true, soloEmergencia = soloEmergencia == true, pantalla = filtro.Pantalla, sucursalId,
+    });
+    var nombre = $"auditoria-lectura-{DateTime.Now:yyyyMMdd-HHmmss}.csv";
+    return Results.Stream(async output =>
+    {
+        var utf8 = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true);
+        var filas = 0;
+        await using (var sw = new StreamWriter(output, utf8))
+        {
+            var encabezado = true;
+            await foreach (var linea in consulta.ExportarCsvAsync(filtro, ct))
+            {
+                await sw.WriteLineAsync(linea);
+                if (encabezado) { encabezado = false; } else { filas++; }
+            }
+            await sw.FlushAsync(ct);
+        }
+        await auditor.RegistrarExportacionAsync(new Visal.Application.Plataforma.Acceso.ExportacionClinicaCmd(
+            pacienteId, Visal.Domain.Entities.ObjetoClinicoTipo.Exportacion,
+            "GET /admin/plataforma/auditoria-lectura/export.csv", filas, filtrosJson), CancellationToken.None);
+    }, "text/csv; charset=utf-8", nombre);
 }).RequireAuthorization();
 
 // Descarga de un RDA evento. ?format=json -> solo el bundle FHIR. ?format=zip

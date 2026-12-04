@@ -36,6 +36,31 @@ public sealed class PacienteService : IPacienteService
             .ToListAsync(ct);
     }
 
+    public const int BuscarMinCaracteres = 3;
+    public const int BuscarMaxResultados = 50;
+
+    public async Task<IReadOnlyList<PacienteBuscadorDto>> BuscarAsync(string texto, int max = 20, CancellationToken ct = default)
+    {
+        var t = (texto ?? "").Trim();
+        if (t.Length < BuscarMinCaracteres) { return Array.Empty<PacienteBuscadorDto>(); }
+        max = Math.Clamp(max <= 0 ? 20 : max, 1, BuscarMaxResultados);
+        var palabras = t.ToLower().Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Take(6).ToList();
+
+        using var db = _dbFactory.Create();
+        var q = db.Pacientes.AsNoTracking().Where(p => p.Activo);
+        foreach (var w in palabras)
+        {
+            q = q.Where(p => p.NumeroDocumento.ToLower().Contains(w) || p.NombreCompleto.ToLower().Contains(w));
+        }
+        var exacto = t;
+        return await q
+            .OrderBy(p => p.NumeroDocumento == exacto ? 0 : 1)
+            .ThenBy(p => p.NombreCompleto)
+            .Take(max)
+            .Select(p => new PacienteBuscadorDto(p.Id, p.TipoDocumento, p.NumeroDocumento, p.NombreCompleto, p.FechaNacimiento, p.Activo))
+            .ToListAsync(ct);
+    }
+
     public async Task<PacienteDetailDto?> GetAsync(Guid id, CancellationToken ct = default)
     {
         using var db = _dbFactory.Create();

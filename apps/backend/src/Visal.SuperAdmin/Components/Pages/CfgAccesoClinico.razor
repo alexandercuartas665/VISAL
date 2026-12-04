@@ -1,0 +1,211 @@
+@page "/config/acceso-clinico"
+@attribute [Authorize]
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@using Visal.Application.Plataforma.Acceso
+@using Visal.SuperAdmin.Components.Plataforma
+@inject IPoliticaAccesoClinicoService Svc
+
+@*
+    Capa 20 Ola 1 (doc 4 seccion 8.9, maqueta cfg-acceso-clinico.html): formulario de PoliticaAccesoClinico. Gate:
+    Owner/Admin/SuperAdmin o permiso cfg-acceso-clinico (FAIL-CLOSED). Las secciones de segundo factor y sesiones
+    se guardan desde ya pero no tienen efecto hasta que el inicio de sesion las lea (ola de MFA/sesiones). El
+    acceso de emergencia se guarda y se aplica con la Ola 2 recortada. El simulador llega con la ola de MFA.
+*@
+
+<PageTitle>Politica de acceso clinico - Visal</PageTitle>
+
+<div class="ase-head">
+    <div>
+        <div class="ase-eyebrow">Configuracion de la Entidad</div>
+        <h1 class="ase-title">Politica de acceso clinico</h1>
+        <small class="text-muted">Quien puede abrir una historia, acceso de emergencia, segundo factor y sesiones.</small>
+    </div>
+</div>
+
+@if (_cargando)
+{
+    <div class="ase-card"><div class="ase-empty">Cargando...</div></div>
+}
+else if (_perm is null || !_perm.CfgAccesoClinico)
+{
+    <div class="ase-card"><div class="ase-empty">No tienes el permiso "Politica de acceso clinico" (cfg-acceso-clinico). Pidelo al administrador de la entidad.</div></div>
+}
+else if (_f is not null)
+{
+    @if (!_f.HabilitadoProduccion)
+    {
+        <div class="cac-banner">
+            <span><b>Modo observacion:</b> se audita, no se bloquea. Para activar: revisar que todas las pantallas clinicas registran
+                lecturas, designar quien revisa los accesos de emergencia y que el dueno y los administradores tengan el segundo factor activo.</span>
+            <span class="cac-chip">Modo observacion (no bloquea)</span>
+        </div>
+    }
+    @if (_error is not null) { <div class="ase-alert">@_error</div> }
+    @if (_ok is not null) { <div class="ase-ok">@_ok</div> }
+
+    <div class="ase-card">
+        <div class="ase-card-h">General y auditoria</div>
+        <div class="cac-body">
+            <label class="ase-chk"><input type="checkbox" @bind="_f.HabilitadoProduccion" /> <span>Habilitado para produccion (bloquea aperturas sin relacion asistencial y exige el segundo factor)</span></label>
+            <label class="ase-chk"><input type="checkbox" @bind="_f.AuditarLecturaHabilitada" /> <span>Auditar lecturas de historias clinicas</span></label>
+            <label class="ase-chk"><input type="checkbox" @bind="_f.AuditarBusquedasPaciente" /> <span>Auditar busquedas de paciente (volumen alto)</span></label>
+            <div class="cac-grid">
+                <label>Conservar la auditoria de lectura (meses, minimo 60)<input type="number" min="60" class="form-control form-control-sm" @bind="_f.RetencionAuditLecturaMeses" /></label>
+                <label>Alertar lecturas sin relacion asistencial por usuario y dia<input type="number" min="1" class="form-control form-control-sm" @bind="_f.AlertarLecturasNoAsignadasPorUsuarioDia" /></label>
+            </div>
+            @if (_f.HabilitadoProduccion)
+            {
+                <small class="cac-nota">Mientras no exista el acceso de emergencia (proxima ola) la plataforma no bloquea aperturas aunque esta casilla este activa.</small>
+            }
+        </div>
+    </div>
+
+    <div class="ase-card">
+        <div class="ase-card-h">Relacion asistencial y acceso de emergencia</div>
+        <div class="cac-body">
+            <label class="ase-chk"><input type="checkbox" @bind="_f.ExigirRelacionAsistencial" /> <span>Exigir relacion asistencial para abrir una historia (solo con produccion habilitada)</span></label>
+            <label class="ase-chk"><input type="checkbox" @bind="_f.BreakTheGlassHabilitado" /> <span>Acceso de emergencia habilitado</span></label>
+            <div class="cac-grid">
+                <label>Duracion del acceso (min)<input type="number" min="1" class="form-control form-control-sm" @bind="_f.BreakTheGlassDuracionMin" /></label>
+                <label>Justificacion minima (caracteres)<input type="number" min="1" class="form-control form-control-sm" @bind="_f.BreakTheGlassJustificacionMinChars" /></label>
+                <label>Plazo para revisarlo (horas)<input type="number" min="1" class="form-control form-control-sm" @bind="_f.BreakTheGlassRevisionMaxHoras" /></label>
+            </div>
+            <label class="ase-chk"><input type="checkbox" @bind="_f.BreakTheGlassNotificarOwnerEmail" /> <span>Avisar al dueno por correo en cada solicitud</span></label>
+        </div>
+    </div>
+
+    <div class="ase-card">
+        <div class="ase-card-h">Segundo factor (MFA) <small class="cac-pend">se guarda ahora; se aplica cuando se active el segundo factor</small></div>
+        <div class="cac-body">
+            <label class="ase-chk"><input type="checkbox" @bind="_f.MfaObligatoriaOwnerAdmin" /> <span>Obligatorio para el dueno y los administradores</span></label>
+            <div class="cac-sub">Obligatorio para los roles con alguno de estos permisos</div>
+            <div class="cac-perms">
+                @foreach (var (key, label) in PermisosSensibles)
+                {
+                    <label class="ase-chk"><input type="checkbox" checked="@_mfaPerms.Contains(key)" @onchange="@(e => TogglePerm(key, e))" /> <span>@label</span></label>
+                }
+            </div>
+            <div class="cac-grid">
+                <label>Dias de gracia para activarlo<input type="number" min="0" class="form-control form-control-sm" @bind="_f.MfaGraciaDias" /></label>
+            </div>
+            <label class="ase-chk"><input type="checkbox" @bind="_f.MfaRecordarDispositivoDias" disabled /> <span>Recordar el dispositivo (reservado; hoy siempre pide el codigo)</span></label>
+        </div>
+    </div>
+
+    <div class="ase-card">
+        <div class="ase-card-h">Sesiones e inicio de sesion <small class="cac-pend">se guarda ahora; se aplica cuando se active el control de sesiones</small></div>
+        <div class="cac-body">
+            <div class="cac-grid">
+                <label>Duracion maxima de la sesion (horas)<input type="number" min="1" class="form-control form-control-sm" @bind="_f.SesionMaxHoras" /></label>
+                <label>Cerrar por inactividad (min, 0 = nunca)<input type="number" min="0" class="form-control form-control-sm" @bind="_f.SesionInactividadMin" /></label>
+                <label>Sesiones simultaneas maximas (0 = sin limite)<input type="number" min="0" class="form-control form-control-sm" @bind="_f.SesionesConcurrentesMax" /></label>
+                <label>Intentos de inicio de sesion antes de bloquear<input type="number" min="1" class="form-control form-control-sm" @bind="_f.LoginIntentosMax" /></label>
+                <label>Minutos de bloqueo<input type="number" min="1" class="form-control form-control-sm" @bind="_f.LoginBloqueoMin" /></label>
+            </div>
+            <label class="ase-chk"><input type="checkbox" @bind="_f.CerrarSesionesAlCambiarRol" /> <span>Cerrar las sesiones al cambiar el rol o desactivar el usuario</span></label>
+        </div>
+    </div>
+
+    <div class="cac-pie">
+        <button class="btn btn-primary btn-sm" @onclick="GuardarAsync" disabled="@_busy">Guardar</button>
+    </div>
+}
+
+<style>
+    .cac-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; background: #fff7ed; border: 1px solid #fdba74; color: #7c2d12; border-radius: 8px; padding: 9px 12px; margin-bottom: 12px; font-size: 13px; }
+    .cac-chip { background: #ffedd5; border: 1px solid #fb923c; border-radius: 999px; padding: 1px 9px; font-size: 11.5px; font-weight: 600; }
+    .cac-body { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px 14px; }
+    .cac-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+    .cac-grid label { display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; color: #334155; }
+    .cac-sub { font-size: 12.5px; color: #334155; font-weight: 600; }
+    .cac-perms { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+    .cac-pend { font-weight: 400; color: #92400e; font-size: 11.5px; margin-left: 8px; }
+    .cac-nota { color: #92400e; }
+    .cac-pie { display: flex; justify-content: flex-end; margin: 4px 0 20px; }
+</style>
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState>? AuthState { get; set; }
+
+    /// <summary>Permisos sensibles ofrecidos para el segundo factor (maqueta). La Consola SQL no es permiso de tenant (solo SuperAdmin).</summary>
+    private static readonly (string Key, string Label)[] PermisosSensibles =
+    {
+        ("historias.reabrir", "Reabrir historias"),
+        ("cfg-roles", "Roles y permisos"),
+        ("cfg-usuarios", "Usuarios"),
+        ("plataforma", "Centro de operaciones"),
+    };
+
+    private bool _cargando = true, _busy;
+    private string? _error, _ok;
+    private PlataformaPermisos? _perm;
+    private Form? _f;
+    private HashSet<string> _mfaPerms = new(StringComparer.OrdinalIgnoreCase);
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            if (AuthState is null) return;
+            _perm = PlataformaPermisos.Desde((await AuthState).User);
+            if (!_perm.CfgAccesoClinico) return;
+            Cargar(await Svc.GetAsync());
+        }
+        catch (Exception ex) { _error = ex.Message; }
+        finally { _cargando = false; }
+    }
+
+    private void Cargar(PoliticaAccesoClinicoDto d)
+    {
+        _f = Form.Desde(d);
+        _mfaPerms = new HashSet<string>(d.MfaObligatoriaPermisosCsv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+            StringComparer.OrdinalIgnoreCase);
+    }
+
+    private void TogglePerm(string key, ChangeEventArgs e)
+    {
+        if (e.Value is true) _mfaPerms.Add(key); else _mfaPerms.Remove(key);
+    }
+
+    private async Task GuardarAsync()
+    {
+        if (_f is null) return;
+        _error = _ok = null;
+        _busy = true;
+        try
+        {
+            Cargar(await Svc.SaveAsync(_f.ADto(string.Join(',', _mfaPerms))));
+            _ok = "Politica de acceso clinico guardada.";
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+        finally { _busy = false; }
+    }
+
+    /// <summary>Copia editable del DTO (los records no se pueden enlazar con @bind).</summary>
+    private sealed class Form
+    {
+        public bool HabilitadoProduccion, AuditarLecturaHabilitada, AuditarBusquedasPaciente, ExigirRelacionAsistencial, BreakTheGlassHabilitado,
+            BreakTheGlassNotificarOwnerEmail, MfaObligatoriaOwnerAdmin, MfaRecordarDispositivoDias, CerrarSesionesAlCambiarRol;
+        public int RetencionAuditLecturaMeses, AlertarLecturasNoAsignadasPorUsuarioDia, BreakTheGlassDuracionMin, BreakTheGlassJustificacionMinChars,
+            BreakTheGlassRevisionMaxHoras, MfaGraciaDias, SesionMaxHoras, SesionInactividadMin, SesionesConcurrentesMax, LoginIntentosMax, LoginBloqueoMin;
+
+        public static Form Desde(PoliticaAccesoClinicoDto d) => new()
+        {
+            HabilitadoProduccion = d.HabilitadoProduccion, AuditarLecturaHabilitada = d.AuditarLecturaHabilitada,
+            AuditarBusquedasPaciente = d.AuditarBusquedasPaciente, RetencionAuditLecturaMeses = d.RetencionAuditLecturaMeses,
+            AlertarLecturasNoAsignadasPorUsuarioDia = d.AlertarLecturasNoAsignadasPorUsuarioDia, ExigirRelacionAsistencial = d.ExigirRelacionAsistencial,
+            BreakTheGlassHabilitado = d.BreakTheGlassHabilitado, BreakTheGlassDuracionMin = d.BreakTheGlassDuracionMin,
+            BreakTheGlassJustificacionMinChars = d.BreakTheGlassJustificacionMinChars, BreakTheGlassRevisionMaxHoras = d.BreakTheGlassRevisionMaxHoras,
+            BreakTheGlassNotificarOwnerEmail = d.BreakTheGlassNotificarOwnerEmail, MfaObligatoriaOwnerAdmin = d.MfaObligatoriaOwnerAdmin,
+            MfaGraciaDias = d.MfaGraciaDias, MfaRecordarDispositivoDias = d.MfaRecordarDispositivoDias, SesionMaxHoras = d.SesionMaxHoras,
+            SesionInactividadMin = d.SesionInactividadMin, SesionesConcurrentesMax = d.SesionesConcurrentesMax, LoginIntentosMax = d.LoginIntentosMax,
+            LoginBloqueoMin = d.LoginBloqueoMin, CerrarSesionesAlCambiarRol = d.CerrarSesionesAlCambiarRol,
+        };
+
+        public PoliticaAccesoClinicoDto ADto(string mfaPermsCsv) => new(
+            HabilitadoProduccion, AuditarLecturaHabilitada, AuditarBusquedasPaciente, RetencionAuditLecturaMeses, AlertarLecturasNoAsignadasPorUsuarioDia,
+            ExigirRelacionAsistencial, BreakTheGlassHabilitado, BreakTheGlassDuracionMin, BreakTheGlassJustificacionMinChars, BreakTheGlassRevisionMaxHoras,
+            BreakTheGlassNotificarOwnerEmail, MfaObligatoriaOwnerAdmin, mfaPermsCsv, MfaGraciaDias, MfaRecordarDispositivoDias, SesionMaxHoras,
+            SesionInactividadMin, SesionesConcurrentesMax, LoginIntentosMax, LoginBloqueoMin, CerrarSesionesAlCambiarRol);
+    }
+}

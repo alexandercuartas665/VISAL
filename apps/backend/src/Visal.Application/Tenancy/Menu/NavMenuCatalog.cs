@@ -89,6 +89,8 @@ public static class NavMenuCatalog
         new("ai-usage", "Auditoria uso IA", "admin/ai-usage", "medidor", "admin.ai-usage", "Infraestructura & IA"),
         new("bitacora-ia", "Bitacora auditor IA", "revision/bitacora-ia", "check-doc", "revision.bitacora-ia", "Infraestructura & IA"),
         new("cfg-voz", "Voz IA (llamadas)", "config/voz-ia", "telefono", "cfg-voz", "Infraestructura & IA"),
+        // Capa 20 Ola 1 (IMP-13 parcial): centro de operaciones de la plataforma clinica (/admin/plataforma).
+        new("plataforma", "Centro de operaciones", "admin/plataforma", "escudo", "plataforma", "Infraestructura & IA"),
 
         // ===== Intramural (programacion de agenda: turnos, agendas, calendario, novedades) =====
         new("cfg-turnos", "Programaciones de turnos", "cfg-turnos", "calendario", "cfg-turnos", "Intramural"),
@@ -130,6 +132,8 @@ public static class NavMenuCatalog
         new("cfg-ubicaciones", "Ubicaciones fisicas", "config/ubicaciones", "edificio", "cfg-ubicaciones", "Configuracion de la Entidad"),
         new("cfg-interoperabilidad", "Configuracion de Interoperabilidad", "cfg-interoperabilidad", "rda", "cfg-interoperabilidad", "Configuracion de la Entidad"),
         new("cfg-revision-policy", "Politica de Revision Clinica", "config/revision-policy", "escudo-check", "cfg-revision-policy", "Configuracion de la Entidad"),
+        // Capa 20 Ola 1 (IMP-13 parcial): politica de acceso clinico (auditoria de lectura, acceso de emergencia, MFA, sesiones).
+        new("cfg-acceso-clinico", "Politica de acceso clinico", "config/acceso-clinico", "escudo", "cfg-acceso-clinico", "Configuracion de la Entidad"),
         new("cfg-roles", "Roles y Permisos", "cfg-roles", "llave", "cfg-roles", "Configuracion de la Entidad"),
         new("cfg-usuarios", "Administracion de Usuarios", "cfg-usuarios", "usuarios", "cfg-usuarios", "Configuracion de la Entidad"),
         new("cfg-menu-lateral", "Menu lateral", "config/menu-lateral", "menu", "cfg-menu-lateral", "Configuracion de la Entidad"),

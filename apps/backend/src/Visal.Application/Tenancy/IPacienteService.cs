@@ -192,7 +192,23 @@ public interface IPacienteService
     /// se adjunta aparte por el mecanismo de documentos del paciente. Auditado.
     /// </summary>
     Task<bool> RegistrarDecesoAsync(RegistrarDecesoRequest req, Guid actor, CancellationToken ct = default);
+
+    /// <summary>
+    /// Capa 20 Ola 1 (H9, IMP-10): busqueda por texto para el componente compartido <c>PacienteBuscador</c>.
+    /// Documento, nombres o apellidos; minimo 3 caracteres (menos devuelve lista vacia); solo pacientes activos
+    /// del tenant actual; cada palabra del texto debe aparecer en el documento o en el nombre. Primero las
+    /// coincidencias exactas de documento. <paramref name="max"/> por defecto 20 (tope 50). Metodo nuevo: los
+    /// buscadores existentes (<see cref="ListAsync"/>) no cambian.
+    /// </summary>
+    Task<IReadOnlyList<PacienteBuscadorDto>> BuscarAsync(string texto, int max = 20, CancellationToken ct = default);
 }
+
+/// <summary>
+/// Resultado de <see cref="IPacienteService.BuscarAsync"/>. El doc 4 de la Capa 20 lo llama PacienteBusquedaDto,
+/// pero ese nombre ya existe en <c>PacientePruebaService</c> con otra forma: se usa PacienteBuscadorDto.
+/// </summary>
+public sealed record PacienteBuscadorDto(Guid Id, string TipoDocumento, string NumeroDocumento, string NombreCompleto,
+    DateOnly? FechaNacimiento, bool Activo);
 
 /// <summary>
 /// Datos del deceso capturados en la pestana "Mortalidad" de la ficha. El usuario que reporta

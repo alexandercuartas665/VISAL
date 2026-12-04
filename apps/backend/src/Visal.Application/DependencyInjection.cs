@@ -201,6 +201,14 @@ public static class DependencyInjection
         services.AddScoped<Revision.IRevisionKanbanService, Revision.RevisionKanbanService>();
         // Policy singleton por tenant que controla el trigger automatico (Ola 4).
         services.AddScoped<Revision.IRevisionPolicyService, Revision.RevisionPolicyService>();
+        // Capa 20 Ola 1 - acceso clinico: auditoria de lectura, relacion asistencial, guard (modo observacion) y politica.
+        // IClinicalAccessOrigen: Null aqui; la capa web lo reemplaza por el que lee IP/correlation de la peticion.
+        services.TryAddScoped<Plataforma.Acceso.IClinicalAccessOrigen, Plataforma.Acceso.NullClinicalAccessOrigen>();
+        services.AddScoped<Plataforma.Acceso.IPoliticaAccesoClinicoService, Plataforma.Acceso.PoliticaAccesoClinicoService>();
+        services.AddScoped<Plataforma.Acceso.IRelacionAsistencialResolver, Plataforma.Acceso.RelacionAsistencialResolver>();
+        services.AddScoped<Plataforma.Acceso.IClinicalAccessGuard, Plataforma.Acceso.ClinicalAccessGuard>();
+        services.AddScoped<Plataforma.Acceso.IClinicalReadAuditor, Plataforma.Acceso.ClinicalReadAuditor>();
+        services.AddScoped<Plataforma.Acceso.IAuditLecturaConsultaService, Plataforma.Acceso.AuditLecturaConsultaService>();
         // Tools MCP de solo lectura para el agente REVISOR CLINICO IA (Ola 5).
         services.AddScoped<Revision.Ia.IRevisionMcpToolsService, Revision.Ia.RevisionMcpToolsService>();
         // Orquestador del agente REVISOR CLINICO IA (Ola 5).

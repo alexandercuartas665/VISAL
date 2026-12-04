@@ -206,6 +206,10 @@ public interface IApplicationDbContext : System.IDisposable, System.IAsyncDispos
     DbSet<EpisodioUbicacion> EpisodioUbicaciones { get; }
     DbSet<Consecutivo> Consecutivos { get; }
 
+    // Capa 20 Ola 1 - Plataforma clinica: auditoria de lectura + politica de acceso clinico.
+    DbSet<AuditLecturaHc> AuditLecturasHc { get; }
+    DbSet<PoliticaAccesoClinico> PoliticasAccesoClinico { get; }
+
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 
     /// <summary>Acceso a transacciones y ejecucion de SQL parametrizado. Lo usa el

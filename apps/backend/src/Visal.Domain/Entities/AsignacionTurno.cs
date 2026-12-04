@@ -92,6 +92,15 @@ public class AsignacionTurno : TenantEntity
     /// </summary>
     public int? NumeroSesion { get; set; }
 
+    // IMP-86: orden en que el codigo CREO este objeto (contador del proceso, no se
+    // persiste). El interceptor numera los turnos nuevos de un mismo guardado por este
+    // orden (filas del carrito = bloques por profesional). Antes ordenaba por Id (UUID v7),
+    // cuya parte aleatoria desordenaba los turnos creados en el mismo milisegundo.
+    private static long _secuenciaCreacion;
+
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    public long OrdenCreacion { get; } = System.Threading.Interlocked.Increment(ref _secuenciaCreacion);
+
     /// <summary>
     /// Cierre de periodo que ANULO este turno (sesion pendiente que ya no se atendera porque
     /// el periodo se cerro). Cuando no es null, el turno/sesion NO aparece como pendiente en

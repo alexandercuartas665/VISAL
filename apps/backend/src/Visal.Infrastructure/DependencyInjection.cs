@@ -45,6 +45,9 @@ public static class DependencyInjection
             sp.GetRequiredService<AuditableTenantInterceptor>(),
             sp.GetRequiredService<Application.Common.ITenantContext>()));
 
+        // Fase 8.1: contador generico por tenant y clave (episodios, incidentes, Capas 8/9/17/20/27).
+        services.AddScoped<Visal.Application.Common.IConsecutivoService, Visal.Infrastructure.Common.ConsecutivoService>();
+
         services.AddSingleton<IPasswordHasher, Pbkdf2PasswordHasher>();
         services.AddSingleton<IJwtTokenService, JwtTokenService>();
         // Llaves de Data Protection compartidas en la base de datos + nombre de aplicacion comun,

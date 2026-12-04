@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Hl7.Fhir.Model;
 using Hl7.Fhir.Serialization;
+using FhirLocation = Hl7.Fhir.Model.Location;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Visal.Application.Common;
@@ -603,9 +604,9 @@ public sealed class RdaConsultaBuilderService(
         return e;
     }
 
-    private static Location BuildLocation(string locationId, string codigoRep, string nombre, string orgId)
+    private static FhirLocation BuildLocation(string locationId, string codigoRep, string nombre, string orgId)
     {
-        var loc = new Location
+        var loc = new FhirLocation
         {
             Id = locationId,
             Meta = new Meta { Profile = new[] { $"{ProfileBase}/CareDeliveryLocationRDA" } },

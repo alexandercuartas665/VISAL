@@ -199,6 +199,13 @@ public interface IApplicationDbContext : System.IDisposable, System.IAsyncDispos
     DbSet<CursoProgreso> CursoProgresos { get; }
     DbSet<CuestionarioIntento> CuestionarioIntentos { get; }
 
+    // Fase 8.1 - Fundamentos canonicos: Episodio + Location + contador generico.
+    DbSet<Location> Locations { get; }
+    DbSet<Episodio> Episodios { get; }
+    DbSet<EpisodioParticipante> EpisodioParticipantes { get; }
+    DbSet<EpisodioUbicacion> EpisodioUbicaciones { get; }
+    DbSet<Consecutivo> Consecutivos { get; }
+
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 
     /// <summary>Acceso a transacciones y ejecucion de SQL parametrizado. Lo usa el

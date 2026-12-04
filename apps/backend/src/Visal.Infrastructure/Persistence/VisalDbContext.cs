@@ -213,6 +213,13 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
     public DbSet<TaskBoardColumnPref> TaskBoardColumnPrefs => Set<TaskBoardColumnPref>();
     public DbSet<PqrRespuestaPlantilla> PqrRespuestaPlantillas => Set<PqrRespuestaPlantilla>();
 
+    // Fase 8.1 - Fundamentos canonicos: Episodio + Location + contador generico.
+    public DbSet<Location> Locations => Set<Location>();
+    public DbSet<Episodio> Episodios => Set<Episodio>();
+    public DbSet<EpisodioParticipante> EpisodioParticipantes => Set<EpisodioParticipante>();
+    public DbSet<EpisodioUbicacion> EpisodioUbicaciones => Set<EpisodioUbicacion>();
+    public DbSet<Consecutivo> Consecutivos => Set<Consecutivo>();
+
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
         // Todos los enums se persisten como texto (legibles y estables ante reordenamientos).
@@ -275,6 +282,8 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
 
     private static void ConfigureEntities(ModelBuilder modelBuilder)
     {
+        ConfigureEpisodiosYLocations(modelBuilder);
+
         // Ingesta de correos -> PQR (buzones IMAP por tenant + bitacora/dedup).
         modelBuilder.Entity<TenantEmailIngestConfig>(b =>
         {
@@ -2293,6 +2302,99 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
             b.Property(x => x.Condicion).HasMaxLength(120);
             b.HasIndex(x => new { x.TenantId, x.PacienteId });
             b.HasIndex(x => new { x.TenantId, x.FechaIngreso });
+        });
+    }
+
+    /// <summary>
+    /// Fase 8.1 (Episodio + Location + Consecutivo). Indices parciales segun doc 3: R1 (un recurso con
+    /// una sola fila abierta) y R2 (un episodio en un solo lugar) son UNIQUE parciales en SQL. Enums
+    /// como int (decision D7). Nunca DELETE fisico: todas las FKs son Restrict.
+    /// </summary>
+    private static void ConfigureEpisodiosYLocations(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Location>(b =>
+        {
+            b.ToTable("locations");
+            b.Property(x => x.Nombre).HasMaxLength(200).IsRequired();
+            b.Property(x => x.Codigo).HasMaxLength(60);
+            b.Property(x => x.EstadoMotivo).HasMaxLength(1000);
+            b.Property(x => x.AtributosJson).HasColumnType("jsonb");
+
+            b.HasOne(x => x.Parent).WithMany(x => x.Hijos)
+                .HasForeignKey(x => x.ParentId).OnDelete(DeleteBehavior.Restrict);
+            b.HasOne(x => x.Sucursal).WithMany()
+                .HasForeignKey(x => x.SucursalId).OnDelete(DeleteBehavior.Restrict);
+
+            b.HasIndex(x => new { x.TenantId, x.Codigo }).IsUnique().HasFilter("codigo IS NOT NULL");
+            b.HasIndex(x => new { x.TenantId, x.SucursalId }).IsUnique().HasFilter("sucursal_id IS NOT NULL");
+            b.HasIndex(x => new { x.TenantId, x.ParentId });
+            b.HasIndex(x => new { x.TenantId, x.Nivel, x.Estado }).HasFilter("activo");
+        });
+
+        modelBuilder.Entity<Episodio>(b =>
+        {
+            b.ToTable("episodios");
+            b.Property(x => x.Numero).HasMaxLength(60).IsRequired();
+            b.Property(x => x.NnTemporalId).HasMaxLength(40);
+            b.Property(x => x.MotivoConsulta).HasMaxLength(2000);
+            b.Property(x => x.DestinoEgreso).HasMaxLength(500);
+            b.Property(x => x.MotivoCancelacion).HasMaxLength(1000);
+            b.Property(x => x.DatosExtraJson).HasColumnType("jsonb").IsRequired().HasDefaultValueSql("'{}'::jsonb");
+
+            b.HasOne(x => x.Paciente).WithMany()
+                .HasForeignKey(x => x.PacienteId).OnDelete(DeleteBehavior.Restrict);
+            b.HasOne(x => x.Sucursal).WithMany()
+                .HasForeignKey(x => x.SucursalId).OnDelete(DeleteBehavior.Restrict);
+            b.HasOne(x => x.EpisodioPadre).WithMany()
+                .HasForeignKey(x => x.EpisodioPadreId).OnDelete(DeleteBehavior.Restrict);
+            b.HasOne(x => x.Asignacion).WithMany()
+                .HasForeignKey(x => x.AsignacionId).OnDelete(DeleteBehavior.Restrict);
+
+            b.HasIndex(x => new { x.TenantId, x.Numero }).IsUnique();
+            b.HasIndex(x => new { x.TenantId, x.NnTemporalId }).IsUnique().HasFilter("nn_temporal_id IS NOT NULL");
+            b.HasIndex(x => new { x.TenantId, x.PacienteId, x.FechaInicio }).IsDescending(false, false, true);
+            b.HasIndex(x => new { x.TenantId, x.Tipo, x.Estado }).HasFilter("activo");
+            b.HasIndex(x => new { x.TenantId, x.SucursalId, x.Tipo, x.Estado }).HasFilter("fecha_fin IS NULL");
+            // Puente homecare: una Asignacion = un episodio (doc 3 secciones 2 y 5).
+            b.HasIndex(x => new { x.TenantId, x.AsignacionId }).IsUnique().HasFilter("asignacion_id IS NOT NULL");
+        });
+
+        modelBuilder.Entity<EpisodioParticipante>(b =>
+        {
+            b.ToTable("episodio_participantes");
+            b.HasOne(x => x.Episodio).WithMany(x => x.Participantes)
+                .HasForeignKey(x => x.EpisodioId).OnDelete(DeleteBehavior.Restrict);
+            b.HasOne(x => x.Profesional).WithMany()
+                .HasForeignKey(x => x.ProfesionalId).OnDelete(DeleteBehavior.Restrict);
+
+            b.HasIndex(x => new { x.TenantId, x.EpisodioId, x.ProfesionalId, x.Rol, x.Desde }).IsUnique();
+            b.HasIndex(x => new { x.TenantId, x.EpisodioId })
+                .HasFilter("hasta IS NULL").HasDatabaseName("ix_episodio_participantes_activos");
+        });
+
+        modelBuilder.Entity<EpisodioUbicacion>(b =>
+        {
+            b.ToTable("episodio_ubicaciones");
+            b.Property(x => x.Nota).HasMaxLength(2000);
+            b.HasOne(x => x.Episodio).WithMany(x => x.Ubicaciones)
+                .HasForeignKey(x => x.EpisodioId).OnDelete(DeleteBehavior.Restrict);
+            b.HasOne(x => x.Location).WithMany()
+                .HasForeignKey(x => x.LocationId).OnDelete(DeleteBehavior.Restrict);
+
+            // R1: no doble ocupacion (una reserva tambien ocupa el recurso).
+            b.HasIndex(x => new { x.TenantId, x.LocationId }).IsUnique()
+                .HasFilter("hasta IS NULL").HasDatabaseName("ux_episodio_ubicaciones_location_abierta");
+            // R2: un episodio esta en un solo lugar a la vez.
+            b.HasIndex(x => new { x.TenantId, x.EpisodioId }).IsUnique()
+                .HasFilter("hasta IS NULL").HasDatabaseName("ux_episodio_ubicaciones_episodio_abierta");
+            b.HasIndex(x => new { x.TenantId, x.EpisodioId, x.Desde });
+        });
+
+        modelBuilder.Entity<Consecutivo>(b =>
+        {
+            b.ToTable("consecutivos");
+            b.HasKey(x => new { x.TenantId, x.Clave });
+            b.Property(x => x.Clave).HasMaxLength(200).IsRequired();
         });
     }
 

@@ -40,6 +40,18 @@ public static class ModuloCatalogo
         // lo tienen implicito (mismo criterio que historias.reabrir).
         new("atencion.saltar-orden", "Atencion - Abrir HC saltando el orden secuencial", "Operacion Clinica"),
         new("ordenes", "Ordenes Clinicas", "Operacion Clinica"),
+        // Fase 8.1 - Episodios y ubicaciones fisicas (doc 3 seccion 8). Owner/Admin del tenant y el
+        // SuperAdmin los tienen implicitos (mismo criterio que historias.reabrir).
+        new("episodios", "Episodios - Consultar linea de tiempo", "Operacion Clinica"),
+        new("episodios.reabrir", "Episodios - Reabrir episodio cerrado (ADT A13)", "Operacion Clinica"),
+        new("episodios.anular", "Episodios - Marcar entered-in-error", "Operacion Clinica"),
+        new("episodios.reconciliar_nn", "Episodios - Reconciliar identidad NN (ADT A40)", "Operacion Clinica"),
+        // D17 (8.1 doc 4): quien GENERA el codigo de autorizacion para reconciliar un NN necesita este
+        // permiso propio; el de ejecutar la reconciliacion no basta.
+        new("episodios.autorizar_reconciliar_nn", "Episodios - Autorizar reconciliacion de NN (generar codigo)", "Operacion Clinica"),
+        new("ubicaciones.operar", "Ubicaciones - Cambiar estado operativo (limpieza, aislamiento)", "Operacion Clinica"),
+        new("ubicaciones.bloquear", "Ubicaciones - Bloquear / mantenimiento / liberar", "Operacion Clinica"),
+        new("ubicaciones.saltar_limpieza", "Ubicaciones - Liberar sin paso por limpieza (excepcional)", "Operacion Clinica"),
         // Autorizaciones: genera tokens de 6 chars (30 min, un solo uso) para saltar el
         // control de fecha de atencion. Solo los "usuarios de autorizacion" (y Owner/Admin
         // por bypass) ven el modulo /autorizaciones y pueden generar tokens.
@@ -70,6 +82,7 @@ public static class ModuloCatalogo
         // modulo solo lo ven Owner/Admin por bypass.
         new("cfg-tipologia-archivos", "Tipologia Archivos", "Configuracion del Sistema"),
         new("cfg-turnos", "Configuracion de Turnos", "Configuracion del Sistema"),
+        new("cfg-ubicaciones", "Ubicaciones fisicas (sedes, unidades, camas, boxes)", "Configuracion del Sistema"),
         new("cfg-agendas", "Agendas base", "Configuracion del Sistema"),
         new("cfg-agendas-prof", "Agendas de profesionales", "Configuracion del Sistema"),
         new("cfg-calendario", "Calendario", "Configuracion del Sistema"),

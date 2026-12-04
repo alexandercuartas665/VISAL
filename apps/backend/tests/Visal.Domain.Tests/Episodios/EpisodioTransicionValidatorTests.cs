@@ -6,13 +6,11 @@ namespace Visal.Domain.Tests.Episodios;
 public class EpisodioTransicionValidatorTests
 {
     [Theory]
-    // Urgencias (doc 3 seccion 2 + D46 Capa 8)
+    // Urgencias (doc 3 seccion 2)
     [InlineData(EpisodioTipo.Urgencias, EpisodioEstado.Planned, EpisodioEstado.Arrived)]
     [InlineData(EpisodioTipo.Urgencias, EpisodioEstado.Planned, EpisodioEstado.Cancelled)]
     [InlineData(EpisodioTipo.Urgencias, EpisodioEstado.Arrived, EpisodioEstado.Triaged)]
     [InlineData(EpisodioTipo.Urgencias, EpisodioEstado.Arrived, EpisodioEstado.Cancelled)]
-    [InlineData(EpisodioTipo.Urgencias, EpisodioEstado.Arrived, EpisodioEstado.InProgress)]
-    [InlineData(EpisodioTipo.Urgencias, EpisodioEstado.Arrived, EpisodioEstado.Finished)]
     [InlineData(EpisodioTipo.Urgencias, EpisodioEstado.Triaged, EpisodioEstado.InProgress)]
     [InlineData(EpisodioTipo.Urgencias, EpisodioEstado.Triaged, EpisodioEstado.Finished)]
     [InlineData(EpisodioTipo.Urgencias, EpisodioEstado.InProgress, EpisodioEstado.Finished)]
@@ -51,6 +49,9 @@ public class EpisodioTransicionValidatorTests
 
     [Theory]
     [InlineData(EpisodioTipo.Urgencias, EpisodioEstado.Planned, EpisodioEstado.Triaged)]
+    // D46 Capa 8 pendiente de confirmacion del usuario: hoy no validas
+    [InlineData(EpisodioTipo.Urgencias, EpisodioEstado.Arrived, EpisodioEstado.InProgress)]
+    [InlineData(EpisodioTipo.Urgencias, EpisodioEstado.Arrived, EpisodioEstado.Finished)]
     [InlineData(EpisodioTipo.Urgencias, EpisodioEstado.Planned, EpisodioEstado.Finished)]
     [InlineData(EpisodioTipo.Urgencias, EpisodioEstado.InProgress, EpisodioEstado.OnLeave)]
     [InlineData(EpisodioTipo.Urgencias, EpisodioEstado.Triaged, EpisodioEstado.Cancelled)]
@@ -112,8 +113,6 @@ public class EpisodioTransicionValidatorTests
     [InlineData(EpisodioTipo.Hospitalizacion, EpisodioEstado.InProgress, EpisodioTipoEgreso.Traslado, " ", false)]
     [InlineData(EpisodioTipo.Urgencias, EpisodioEstado.Triaged, EpisodioTipoEgreso.Abandono, null, true)]
     [InlineData(EpisodioTipo.Urgencias, EpisodioEstado.Triaged, EpisodioTipoEgreso.AltaMedica, null, false)]
-    [InlineData(EpisodioTipo.Urgencias, EpisodioEstado.Arrived, EpisodioTipoEgreso.Fallecimiento, null, true)]
-    [InlineData(EpisodioTipo.Urgencias, EpisodioEstado.Arrived, EpisodioTipoEgreso.Abandono, null, false)]
     [InlineData(EpisodioTipo.Hospitalizacion, EpisodioEstado.OnLeave, EpisodioTipoEgreso.Fuga, null, true)]
     [InlineData(EpisodioTipo.Hospitalizacion, EpisodioEstado.OnLeave, EpisodioTipoEgreso.AltaMedica, null, false)]
     [InlineData(EpisodioTipo.Domiciliario, EpisodioEstado.InProgress, EpisodioTipoEgreso.CierreContractual, null, true)]

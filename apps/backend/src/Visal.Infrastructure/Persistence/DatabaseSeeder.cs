@@ -189,7 +189,7 @@ public sealed class DatabaseSeeder
             // Administrador — es un escape de politica clinica que debe
             // habilitarse explicitamente en /config/roles. Sin esto, cualquier
             // rol admin del tenant sorteaba el orden secuencial de sesiones.
-            // IMP-88 (Capa 20 Ola 2): "historias.acceso_emergencia" tampoco; el acceso de
+            // IMP-89 (Capa 20 Ola 2): "historias.acceso_emergencia" tampoco; el acceso de
             // emergencia es explicito para todos (incluido el Administrador).
             var permisosSinAutoAsignar = PermisosSinAutoAsignarAdministrador;
             var existentes = await _db.RolPermisos.IgnoreQueryFilters()
@@ -322,7 +322,7 @@ public sealed class DatabaseSeeder
         _db.RolPermisos.RemoveRange(existentes);
         foreach (var modulo in ModuloCatalogo.Todos)
         {
-            // IMP-88: el acceso de emergencia (break-the-glass) nunca se concede por seed.
+            // IMP-89: el acceso de emergencia (break-the-glass) nunca se concede por seed.
             if (modulo.Key == PermisoAccesoEmergencia) { continue; }
             _db.RolPermisos.Add(new RolPermiso
             {

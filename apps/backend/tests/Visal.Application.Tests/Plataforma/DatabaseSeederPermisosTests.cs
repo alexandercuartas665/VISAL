@@ -10,7 +10,7 @@ using Visal.Infrastructure.Persistence;
 namespace Visal.Application.Tests.Plataforma;
 
 /// <summary>
-/// IMP-88 (Capa 20 Ola 2 recortada, hallazgo H1): el seeder de desarrollo no concede el permiso de acceso de
+/// IMP-89 (Capa 20 Ola 2 recortada, hallazgo H1): el seeder de desarrollo no concede el permiso de acceso de
 /// emergencia (break-the-glass) ni al rol Administrador ni al Coordinador demo; sigue concediendo el resto.
 /// </summary>
 public sealed class DatabaseSeederPermisosTests

@@ -47,6 +47,8 @@ public static class DependencyInjection
 
         // Fase 8.1: contador generico por tenant y clave (episodios, incidentes, Capas 8/9/17/20/27).
         services.AddScoped<Visal.Application.Common.IConsecutivoService, Visal.Infrastructure.Common.ConsecutivoService>();
+        // Capa 8 IMP-90: siembra de urgencias del tenant nuevo (mismos scripts de las migraciones).
+        services.AddScoped<Visal.Application.Urgencias.IUrgenciasTenantSeeder, Persistence.Etl.UrgenciasTenantSeeder>();
 
         services.AddSingleton<IPasswordHasher, Pbkdf2PasswordHasher>();
         services.AddSingleton<IJwtTokenService, JwtTokenService>();

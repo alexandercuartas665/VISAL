@@ -1,5 +1,6 @@
 using Visal.Domain.Common;
 using Visal.Domain.Enums;
+using Visal.Domain.GobiernoClinico;
 
 namespace Visal.Domain.Entities;
 
@@ -9,7 +10,7 @@ namespace Visal.Domain.Entities;
 /// la aprobacion la hace IAprobacionClinicaService (ambito "triaje.protocolo"). Estado menor que Aprobado = no
 /// usable en produccion. "Activo" = Estado == ProtocoloEstado.Activo (una sola por sede y poblacion).
 /// </summary>
-public class ProtocoloTriajeVersion : TenantEntity
+public class ProtocoloTriajeVersion : TenantEntity, IVersionClinicaAprobable
 {
     public Guid? SucursalId { get; set; }
     public Sucursal? Sucursal { get; set; }

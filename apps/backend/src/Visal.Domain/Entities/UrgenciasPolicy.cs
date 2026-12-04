@@ -1,5 +1,6 @@
 using Visal.Domain.Common;
 using Visal.Domain.Enums;
+using Visal.Domain.GobiernoClinico;
 
 namespace Visal.Domain.Entities;
 
@@ -9,7 +10,7 @@ namespace Visal.Domain.Entities;
 /// los umbrales de KPI viven aqui, nunca en C#. Version clinica gobernada (ProtocoloEstado, ambito
 /// "urgencias.policy"). Las reglas de combinacion las valida <c>UrgenciasPolicyValidator</c>.
 /// </summary>
-public class UrgenciasPolicy : TenantEntity
+public class UrgenciasPolicy : TenantEntity, IVersionClinicaAprobable
 {
     public Guid? SucursalId { get; set; }
     public Sucursal? Sucursal { get; set; }

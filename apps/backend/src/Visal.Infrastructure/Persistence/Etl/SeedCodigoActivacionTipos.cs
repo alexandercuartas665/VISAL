@@ -9,6 +9,10 @@ namespace Visal.Infrastructure.Persistence.Etl;
 /// </summary>
 public static class SeedCodigoActivacionTipos
 {
+    /// <summary>Un solo tenant (onboarding, IMP-90): mismo SQL que <see cref="Script"/> con el universo de tenants acotado.</summary>
+    public static string ScriptPara(Guid tenantId) =>
+        Script.Replace("FROM tenants t", $"FROM (SELECT id FROM tenants WHERE id = '{tenantId:D}') t", StringComparison.Ordinal);
+
     public const string Script = """
 INSERT INTO codigo_activacion_tipos (id, tenant_id, codigo, nombre, color, activo, es_seed, requiere_episodio, orden, created_at)
 SELECT gen_random_uuid(), t.id, s.codigo, s.nombre, NULL, true, true, s.requiere_episodio, s.orden, now()

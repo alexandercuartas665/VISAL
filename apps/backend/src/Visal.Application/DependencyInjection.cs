@@ -1,3 +1,4 @@
+using Visal.Application.GobiernoClinico;
 using Visal.Application.Admin;
 using Visal.Application.Auth;
 using Visal.Application.Common;
@@ -213,6 +214,17 @@ public static class DependencyInjection
         services.AddScoped<Plataforma.Acceso.EmailPlataformaAlertNotifier>();
         services.AddScoped<Plataforma.Acceso.IPlataformaAlertNotifier, Plataforma.Acceso.PlataformaAlertNotifierEnSegundoPlano>();
         services.AddScoped<Plataforma.Acceso.IAccesoEmergenciaService, Plataforma.Acceso.AccesoEmergenciaService>();
+
+        // Capa 8 Ola 2: gobierno de aprobacion clinica (COMPARTIDO con Capas 9+, ADR-001 seccion 3) y configuracion de urgencias.
+        services.AddSingleton<GobiernoClinico.IAmbitoAprobacionRegistry, GobiernoClinico.AmbitoAprobacionRegistry>();
+        services.AddAprobacionAmbito(GobiernoClinico.AmbitosAprobacion.TriajeProtocolo, db => db.ProtocolosTriajeVersion);
+        services.AddAprobacionAmbito(GobiernoClinico.AmbitosAprobacion.UrgenciasPolicy, db => db.UrgenciasPolicies);
+        services.AddScoped<GobiernoClinico.IUsuarioTenantActual, GobiernoClinico.UsuarioTenantActual>();
+        services.AddScoped<GobiernoClinico.IAprobacionClinicaService, GobiernoClinico.AprobacionClinicaService>();
+        services.AddScoped<GobiernoClinico.IAprobadorClinicoService, GobiernoClinico.AprobadorClinicoService>();
+        services.AddScoped<Urgencias.IUrgenciasPolicyService, Urgencias.UrgenciasPolicyService>();
+        services.AddScoped<Urgencias.IProtocoloTriajeService, Urgencias.ProtocoloTriajeService>();
+        services.AddScoped<Urgencias.ICodigoActivacionService, Urgencias.CodigoActivacionService>();
         // Tools MCP de solo lectura para el agente REVISOR CLINICO IA (Ola 5).
         services.AddScoped<Revision.Ia.IRevisionMcpToolsService, Revision.Ia.RevisionMcpToolsService>();
         // Orquestador del agente REVISOR CLINICO IA (Ola 5).

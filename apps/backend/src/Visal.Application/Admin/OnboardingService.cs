@@ -1,5 +1,6 @@
 using Visal.Application.Common;
 using Visal.Application.Common.Auth;
+using Visal.Application.Urgencias;
 using Visal.Domain.Entities;
 using Visal.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
@@ -15,12 +16,14 @@ public sealed class OnboardingService : IOnboardingService
     private readonly IApplicationDbContext _db;
     private readonly IPasswordHasher _passwordHasher;
     private readonly IAuditWriter _audit;
+    private readonly IUrgenciasTenantSeeder _urgencias;
 
-    public OnboardingService(IApplicationDbContext db, IPasswordHasher passwordHasher, IAuditWriter audit)
+    public OnboardingService(IApplicationDbContext db, IPasswordHasher passwordHasher, IAuditWriter audit, IUrgenciasTenantSeeder urgencias)
     {
         _db = db;
         _passwordHasher = passwordHasher;
         _audit = audit;
+        _urgencias = urgencias;
     }
 
     public async Task<OnboardingOutcome> OnboardAsync(OnboardTenantRequest request, Guid actorUserId, CancellationToken cancellationToken = default)
@@ -102,6 +105,10 @@ public sealed class OnboardingService : IOnboardingService
             tenantId: tenant.Id);
 
         await _db.SaveChangesAsync(cancellationToken);
+
+        // IMP-90 (Capa 8): siembra de urgencias del tenant nuevo, FUERA de la transaccion del onboarding. Si falla no
+        // revierte el alta: el seeder deja log (tenantId + correlation id) y se puede volver a correr.
+        await _urgencias.SembrarAsync(tenant.Id, cancellationToken);
 
         return new OnboardingOutcome(true,
             new OnboardingResult(tenant.Id, tenant.Name, admin.Id, admin.Email, subscriptionId),

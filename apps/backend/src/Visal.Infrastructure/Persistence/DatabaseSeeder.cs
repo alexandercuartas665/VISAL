@@ -154,6 +154,11 @@ public sealed class DatabaseSeeder
         _logger.LogInformation("Recursos demo de la galeria de plantillas registrados ({Count}).", assets.Length);
     }
 
+    // Permisos que el seeder de desarrollo nunca marca solo: se conceden a mano en /cfg-roles.
+    public const string PermisoAccesoEmergencia = "historias.acceso_emergencia";
+    public static readonly IReadOnlySet<string> PermisosSinAutoAsignarAdministrador =
+        new HashSet<string>(StringComparer.Ordinal) { "atencion.saltar-orden", PermisoAccesoEmergencia };
+
     // Garantiza que cada tenant tenga un rol "Administrador" con TODOS los permisos de TODOS
     // los modulos del catalogo, y lo asigna a los TenantUsers que sean Owner (o no tengan rol).
     // Tambien marca como global a los usuarios admin@visal.travels y demo-admin@visal.travels.
@@ -184,10 +189,9 @@ public sealed class DatabaseSeeder
             // Administrador — es un escape de politica clinica que debe
             // habilitarse explicitamente en /config/roles. Sin esto, cualquier
             // rol admin del tenant sorteaba el orden secuencial de sesiones.
-            var permisosSinAutoAsignar = new HashSet<string>(StringComparer.Ordinal)
-            {
-                "atencion.saltar-orden"
-            };
+            // IMP-88 (Capa 20 Ola 2): "historias.acceso_emergencia" tampoco; el acceso de
+            // emergencia es explicito para todos (incluido el Administrador).
+            var permisosSinAutoAsignar = PermisosSinAutoAsignarAdministrador;
             var existentes = await _db.RolPermisos.IgnoreQueryFilters()
                 .Where(p => p.RolId == rol.Id).ToListAsync(cancellationToken);
             _db.RolPermisos.RemoveRange(existentes);
@@ -318,6 +322,8 @@ public sealed class DatabaseSeeder
         _db.RolPermisos.RemoveRange(existentes);
         foreach (var modulo in ModuloCatalogo.Todos)
         {
+            // IMP-88: el acceso de emergencia (break-the-glass) nunca se concede por seed.
+            if (modulo.Key == PermisoAccesoEmergencia) { continue; }
             _db.RolPermisos.Add(new RolPermiso
             {
                 TenantId = tenant.Id,

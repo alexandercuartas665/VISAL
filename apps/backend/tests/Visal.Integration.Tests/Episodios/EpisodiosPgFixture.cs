@@ -48,17 +48,19 @@ public sealed class EpisodiosPgFixture : IAsyncLifetime
         return id;
     }
 
-    public Servicios Para(Guid tenantId)
+    public Servicios Para(Guid tenantId, TimeProvider? clock = null)
     {
+        var reloj = clock ?? TimeProvider.System;
         var tenant = new FixedTenant(tenantId);
         var factory = new Factory(this, tenantId);
         var audit = new AuditWriter(factory.Create());
         var consecutivos = new ConsecutivoService(factory, tenant);
         var numeros = new EpisodioNumeroService(factory, consecutivos);
-        var locations = new LocationService(factory, tenant, audit, TimeProvider.System);
-        var ubicaciones = new EpisodioUbicacionService(factory, tenant, audit, TimeProvider.System);
-        var episodios = new EpisodioService(factory, tenant, audit, TimeProvider.System, numeros, ubicaciones, Array.Empty<IReconciliacionNnListener>());
-        return new Servicios(tenantId, factory, consecutivos, locations, ubicaciones, episodios);
+        var locations = new LocationService(factory, tenant, audit, reloj);
+        var ubicaciones = new EpisodioUbicacionService(factory, tenant, audit, reloj);
+        var episodios = new EpisodioService(factory, tenant, audit, reloj, numeros, ubicaciones, Array.Empty<IReconciliacionNnListener>());
+        var cierre = new EpisodiosDomiciliariosCierreService(factory, episodios, reloj);
+        return new Servicios(tenantId, factory, consecutivos, locations, ubicaciones, episodios, cierre);
     }
 
     /// <summary>Sucursal + sede + unidad de urgencias con 3 boxes, y N pacientes.</summary>
@@ -88,7 +90,8 @@ public sealed class EpisodiosPgFixture : IAsyncLifetime
     }
 
     public sealed record Servicios(Guid TenantId, IApplicationDbContextFactory Factory, ConsecutivoService Consecutivos,
-        LocationService Locations, EpisodioUbicacionService Ubicaciones, EpisodioService Episodios)
+        LocationService Locations, EpisodioUbicacionService Ubicaciones, EpisodioService Episodios,
+        EpisodiosDomiciliariosCierreService Cierre)
     {
         public Task<EpisodioDto> AbrirAsync(Guid pacienteId, Guid sucursalId, EpisodioEstado inicial = EpisodioEstado.Arrived, Guid? location = null) =>
             Episodios.AbrirAsync(new AbrirEpisodioCmd(pacienteId, EpisodioTipo.Urgencias, sucursalId, inicial, EpisodioPrioridad.Urgente,

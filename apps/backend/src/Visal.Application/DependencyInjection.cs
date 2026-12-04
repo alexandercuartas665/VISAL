@@ -196,6 +196,7 @@ public static class DependencyInjection
         services.AddScoped<Episodios.IEpisodioNumeroService, Episodios.EpisodioNumeroService>();
         services.AddScoped<Episodios.IEpisodioUbicacionService, Episodios.EpisodioUbicacionService>();
         services.AddScoped<Episodios.IEpisodioService, Episodios.EpisodioService>();
+        services.AddScoped<Episodios.IEpisodiosDomiciliariosCierreService, Episodios.EpisodiosDomiciliariosCierreService>();
         // Tablero Kanban + tab Archivo del modulo /ordenes (Ola 2).
         services.AddScoped<Revision.IRevisionKanbanService, Revision.RevisionKanbanService>();
         // Policy singleton por tenant que controla el trigger automatico (Ola 4).

@@ -116,6 +116,9 @@ public static class DependencyInjection
         services.AddHostedService<Alertas.AlertasWorker>();
         // Reintento automatico de envios RDA fallidos por causa transitoria (EVOL/timeout).
         services.AddHostedService<Interoperabilidad.RdaReintentoWorker>();
+        // Fase 8.1 Ola 3 (D15, IMP-17): cierre diario de episodios domiciliarios vencidos; se apaga con
+        // Episodios:CierreDomiciliario:Enabled = false.
+        services.AddHostedService<Episodios.EpisodiosDomiciliariosCierreWorker>();
 
         return services;
     }

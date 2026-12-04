@@ -24,6 +24,11 @@ public class HistoriaClinica : TenantEntity
     public Guid PacienteId { get; set; }
     public Paciente? Paciente { get; set; }
 
+    /// <summary>Episodio canonico al que pertenece (Fase 8.1 doc 3 seccion 5, IMP-02). Nullable: ningun
+    /// modulo existente lo escribe todavia; el ETL homecare lo llena para el historico.</summary>
+    public Guid? EpisodioId { get; set; }
+    public Episodio? Episodio { get; set; }
+
     public Guid FormDefinitionId { get; set; }
     public FormDefinition? FormDefinition { get; set; }
 

@@ -2312,6 +2312,24 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
     /// </summary>
     private static void ConfigureEpisodiosYLocations(ModelBuilder modelBuilder)
     {
+        // Fase 8.1 Ola 3 (doc 3 seccion 5, IMP-02): FK nullable al episodio en tablas existentes. Las ordenes
+        // heredan el episodio via HistoriaClinica (D6).
+        modelBuilder.Entity<HistoriaClinica>(b =>
+        {
+            b.HasOne(x => x.Episodio).WithMany().HasForeignKey(x => x.EpisodioId).OnDelete(DeleteBehavior.Restrict);
+            b.HasIndex(x => new { x.TenantId, x.EpisodioId });
+        });
+        modelBuilder.Entity<NotaMedica>(b =>
+        {
+            b.HasOne(x => x.Episodio).WithMany().HasForeignKey(x => x.EpisodioId).OnDelete(DeleteBehavior.Restrict);
+            b.HasIndex(x => new { x.TenantId, x.EpisodioId });
+        });
+        modelBuilder.Entity<Asignacion>(b =>
+        {
+            b.HasOne(x => x.Episodio).WithMany().HasForeignKey(x => x.EpisodioId).OnDelete(DeleteBehavior.Restrict);
+            b.HasIndex(x => new { x.TenantId, x.EpisodioId }).IsUnique().HasFilter("episodio_id IS NOT NULL");
+        });
+
         modelBuilder.Entity<Location>(b =>
         {
             b.ToTable("locations");

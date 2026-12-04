@@ -80,6 +80,8 @@ public class EpisodioServiceTests
         var d2 = await k.Episodios.AbrirAsync(Dom(a2.Id));
         Assert.NotEqual(d1.Numero, d2.Numero);
         Assert.StartsWith("DOM-SCL-2026-", d1.Numero);
+        using (var c = k.Nuevo())
+            Assert.Equal(d1.Id, (await c.Asignaciones.FirstAsync(x => x.Id == a1.Id)).EpisodioId); // Ola 3: la asignacion apunta a su episodio
         await Assert.ThrowsAsync<InvalidOperationException>(() => k.Episodios.AbrirAsync(Dom(a1.Id)));
     }
 

@@ -95,6 +95,13 @@ public sealed class EpisodioService(
         };
         db.Episodios.Add(episodio);
         await EpisodiosDb.GuardarAsync(db, ct, "Ya existe un episodio con ese numero, esa asignacion o ese identificador NN.");
+        if (cmd.AsignacionId is not null)
+        {
+            // Ola 3 (doc 3 seccion 5): la asignacion apunta a su episodio, igual que lo deja el ETL homecare.
+            var asignacion = await db.Asignaciones.FirstAsync(a => a.Id == cmd.AsignacionId, ct);
+            asignacion.EpisodioId = episodio.Id;
+            await EpisodiosDb.GuardarAsync(db, ct, "La asignacion ya tiene un episodio.");
+        }
 
         if (cmd.ProfesionalAdmisorId is not null)
             await AgregarParticipanteAsync(db, new AgregarParticipanteCmd(episodio.Id, cmd.ProfesionalAdmisorId.Value, ParticipanteRol.Admisor, ahora), ct);
@@ -210,7 +217,7 @@ public sealed class EpisodioService(
             throw new InvalidOperationException("Liberar el recurso sin limpieza requiere el permiso de saltar limpieza.");
         await ValidarSinHijosAbiertosAsync(db, e.Id, ct);
 
-        var fin = cmd.FechaFin ?? clock.GetUtcNow();
+        var fin = (cmd.FechaFin ?? clock.GetUtcNow()).ToUniversalTime(); // Npgsql solo acepta offset 0 en timestamptz
         if (fin < e.FechaInicio)
             throw new InvalidOperationException("La fecha de cierre no puede ser anterior al inicio del episodio.");
         var anterior = e.Estado;
@@ -356,7 +363,7 @@ public sealed class EpisodioService(
             throw new InvalidOperationException("El episodio esta cerrado; no admite participantes nuevos.");
         var prof = await db.Profesionales.AsNoTracking().Where(p => p.Id == cmd.ProfesionalId).Select(p => new { p.NombreCompleto }).FirstOrDefaultAsync(ct)
             ?? throw new InvalidOperationException("El profesional no existe.");
-        var desde = cmd.Desde ?? clock.GetUtcNow();
+        var desde = (cmd.Desde ?? clock.GetUtcNow()).ToUniversalTime();
 
         if (cmd.Rol == ParticipanteRol.MedicoTratante)
         {
@@ -390,7 +397,7 @@ public sealed class EpisodioService(
         var p = await db.EpisodioParticipantes.FirstOrDefaultAsync(x => x.Id == cmd.ParticipanteId && x.EpisodioId == cmd.EpisodioId, ct)
             ?? throw new InvalidOperationException("La participacion no existe.");
         if (p.Hasta is not null) throw new InvalidOperationException("La participacion ya estaba cerrada.");
-        var hasta = cmd.Hasta ?? clock.GetUtcNow();
+        var hasta = (cmd.Hasta ?? clock.GetUtcNow()).ToUniversalTime();
         if (hasta < p.Desde) throw new InvalidOperationException("La hora de fin no puede ser anterior al inicio de la participacion.");
         p.Hasta = hasta;
         await db.SaveChangesAsync(ct);

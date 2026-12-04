@@ -1108,6 +1108,10 @@ namespace Visal.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("created_by");
 
+                    b.Property<Guid?>("EpisodioId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("episodio_id");
+
                     b.Property<bool>("EsFolio")
                         .HasColumnType("boolean")
                         .HasColumnName("es_folio");
@@ -1251,6 +1255,9 @@ namespace Visal.Infrastructure.Persistence.Migrations
                         .IsUnique()
                         .HasDatabaseName("ix_asignaciones_consecutivo");
 
+                    b.HasIndex("EpisodioId")
+                        .HasDatabaseName("ix_asignaciones_episodio_id");
+
                     b.HasIndex("LoteId")
                         .HasDatabaseName("ix_asignaciones_lote_id");
 
@@ -1262,6 +1269,11 @@ namespace Visal.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("TenantId", "AutorizacionPendiente")
                         .HasDatabaseName("ix_asignaciones_tenant_id_autorizacion_pendiente");
+
+                    b.HasIndex("TenantId", "EpisodioId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_asignaciones_tenant_id_episodio_id")
+                        .HasFilter("episodio_id IS NOT NULL");
 
                     b.HasIndex("TenantId", "PacienteId")
                         .HasDatabaseName("ix_asignaciones_tenant_id_paciente_id");
@@ -5182,6 +5194,10 @@ namespace Visal.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("created_by");
 
+                    b.Property<Guid?>("EpisodioId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("episodio_id");
+
                     b.Property<string>("EspecialistaNombre")
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)")
@@ -5274,6 +5290,9 @@ namespace Visal.Infrastructure.Persistence.Migrations
                         .IsUnique()
                         .HasDatabaseName("ix_historias_clinicas_consecutivo");
 
+                    b.HasIndex("EpisodioId")
+                        .HasDatabaseName("ix_historias_clinicas_episodio_id");
+
                     b.HasIndex("FormDefinitionId")
                         .HasDatabaseName("ix_historias_clinicas_form_definition_id");
 
@@ -5282,6 +5301,9 @@ namespace Visal.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("ProfesionalId")
                         .HasDatabaseName("ix_historias_clinicas_profesional_id");
+
+                    b.HasIndex("TenantId", "EpisodioId")
+                        .HasDatabaseName("ix_historias_clinicas_tenant_id_episodio_id");
 
                     b.HasIndex("TenantId", "PacienteId", "FechaApertura")
                         .HasDatabaseName("ix_historias_clinicas_tenant_id_paciente_id_fecha_apertura");
@@ -7239,6 +7261,10 @@ namespace Visal.Infrastructure.Persistence.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("criticidad");
 
+                    b.Property<Guid?>("EpisodioId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("episodio_id");
+
                     b.Property<string>("EspecialistaNombre")
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)")
@@ -7291,6 +7317,9 @@ namespace Visal.Infrastructure.Persistence.Migrations
                     b.HasKey("Id")
                         .HasName("pk_notas_medicas");
 
+                    b.HasIndex("EpisodioId")
+                        .HasDatabaseName("ix_notas_medicas_episodio_id");
+
                     b.HasIndex("HistoriaClinicaId")
                         .HasDatabaseName("ix_notas_medicas_historia_clinica_id");
 
@@ -7299,6 +7328,9 @@ namespace Visal.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("TenantId", "Criticidad")
                         .HasDatabaseName("ix_notas_medicas_tenant_id_criticidad");
+
+                    b.HasIndex("TenantId", "EpisodioId")
+                        .HasDatabaseName("ix_notas_medicas_tenant_id_episodio_id");
 
                     b.HasIndex("TenantId", "Estado")
                         .HasDatabaseName("ix_notas_medicas_tenant_id_estado");
@@ -14275,6 +14307,12 @@ namespace Visal.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("Visal.Domain.Entities.Asignacion", b =>
                 {
+                    b.HasOne("Visal.Domain.Entities.Episodio", "Episodio")
+                        .WithMany()
+                        .HasForeignKey("EpisodioId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_asignaciones_episodios_episodio_id");
+
                     b.HasOne("Visal.Domain.Entities.AsignacionLote", "Lote")
                         .WithMany("Items")
                         .HasForeignKey("LoteId")
@@ -14288,6 +14326,8 @@ namespace Visal.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_asignaciones_pacientes_paciente_id");
+
+                    b.Navigation("Episodio");
 
                     b.Navigation("Lote");
 
@@ -14658,6 +14698,12 @@ namespace Visal.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("Visal.Domain.Entities.HistoriaClinica", b =>
                 {
+                    b.HasOne("Visal.Domain.Entities.Episodio", "Episodio")
+                        .WithMany()
+                        .HasForeignKey("EpisodioId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_historias_clinicas_episodios_episodio_id");
+
                     b.HasOne("Visal.Domain.Entities.FormDefinition", "FormDefinition")
                         .WithMany()
                         .HasForeignKey("FormDefinitionId")
@@ -14677,6 +14723,8 @@ namespace Visal.Infrastructure.Persistence.Migrations
                         .HasForeignKey("ProfesionalId")
                         .OnDelete(DeleteBehavior.SetNull)
                         .HasConstraintName("fk_historias_clinicas_profesionales_profesional_id");
+
+                    b.Navigation("Episodio");
 
                     b.Navigation("FormDefinition");
 
@@ -14932,6 +14980,12 @@ namespace Visal.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("Visal.Domain.Entities.NotaMedica", b =>
                 {
+                    b.HasOne("Visal.Domain.Entities.Episodio", "Episodio")
+                        .WithMany()
+                        .HasForeignKey("EpisodioId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_notas_medicas_episodios_episodio_id");
+
                     b.HasOne("Visal.Domain.Entities.HistoriaClinica", "HistoriaClinica")
                         .WithMany()
                         .HasForeignKey("HistoriaClinicaId")
@@ -14945,6 +14999,8 @@ namespace Visal.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_notas_medicas_pacientes_paciente_id");
+
+                    b.Navigation("Episodio");
 
                     b.Navigation("HistoriaClinica");
 

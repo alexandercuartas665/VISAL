@@ -144,6 +144,62 @@ public class EpisodioUbicacionServiceTests
     }
 
     [Fact]
+    public async Task Ocupacion_e_historial_por_lote_traen_paciente_unidad_y_codigo()
+    {
+        // Fase 8.1 Ola 5: los DTO se arman por lote (sin N+1); los datos deben ser los mismos que fila por fila.
+        var k = Kit();
+        var suc = k.Sucursal();
+        var a = await k.ArbolAsync(suc);
+        var p1 = k.Paciente("111");
+        var p2 = k.Paciente("222");
+        var e1 = await k.AbrirUrgenciasAsync(p1.Id, suc.Id, a.Boxes[0]);
+        var e2 = await k.AbrirUrgenciasAsync(p2.Id, suc.Id, a.Camas[1]);
+
+        var mapa = await k.Ubicaciones.GetOcupacionUnidadAsync(a.UnidadId);
+        Assert.Equal(2, mapa.Values.Count(v => v is not null));
+        var d1 = mapa[a.Boxes[0]]!;
+        Assert.Equal(e1.Id, d1.Id);
+        Assert.Equal("PACIENTE 111", d1.PacienteNombre);
+        Assert.Equal("CC 111", d1.PacienteDocumento);
+        Assert.Equal("Urgencias", d1.UnidadActualNombre);
+        Assert.Equal(k.Location(a.Boxes[0]).Codigo, d1.UbicacionActualCodigo);
+        var d2 = mapa[a.Camas[1]]!;
+        Assert.Equal(e2.Id, d2.Id);
+        Assert.Equal("PACIENTE 222", d2.PacienteNombre);
+        Assert.Equal(k.Location(a.Camas[1]).Codigo, d2.UbicacionActualCodigo);
+
+        // Historial: la cama esta bajo una habitacion; la unidad se resuelve subiendo dos niveles.
+        await k.Ubicaciones.MoverAsync(new MoverUbicacionCmd(e1.Id, a.Camas[0], UbicacionMotivo.Traslado, null, false), false);
+        var hist = await k.Ubicaciones.ListarHistorialAsync(e1.Id);
+        Assert.Equal(new[] { a.Boxes[0], a.Camas[0] }, hist.Select(h => h.LocationId));
+        Assert.All(hist, h => Assert.Equal("Urgencias", h.UnidadNombre));
+        Assert.Equal(k.Location(a.Camas[0]).Codigo, hist[1].LocationCodigo);
+        Assert.Empty(await k.Ubicaciones.ListarHistorialAsync(Guid.NewGuid()));
+    }
+
+    [Fact]
+    public async Task Listar_por_paciente_por_lote_conserva_orden_y_datos()
+    {
+        var k = Kit();
+        var suc = k.Sucursal();
+        var a = await k.ArbolAsync(suc);
+        var p = k.Paciente("333");
+        // Un solo Urgencias abierto por paciente y sede: el anterior va en otra sede y sin ubicacion.
+        var otra = k.Sucursal("BOG", "BOGOTA");
+        var viejo = await k.AbrirUrgenciasAsync(p.Id, otra.Id);
+        k.Clock.Now = EpisodiosTestKit.Ahora.AddHours(2);
+        var nuevo = await k.AbrirUrgenciasAsync(p.Id, suc.Id, a.Boxes[2]);
+
+        var lista = await k.Episodios.ListarPorPacienteAsync(p.Id);
+        Assert.Equal(new[] { nuevo.Id, viejo.Id }, lista.Select(e => e.Id));
+        Assert.All(lista, e => Assert.Equal("PACIENTE 333", e.PacienteNombre));
+        Assert.Equal(k.Location(a.Boxes[2]).Codigo, lista[0].UbicacionActualCodigo);
+        Assert.Equal("Urgencias", lista[0].UnidadActualNombre);
+        Assert.Null(lista[1].UbicacionActualCodigo);
+        Assert.Null(lista[1].UnidadActualNombre);
+    }
+
+    [Fact]
     public async Task Aislamiento_por_tenant_no_ubica_en_recurso_de_otro_tenant()
     {
         var store = Guid.NewGuid().ToString();

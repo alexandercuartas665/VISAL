@@ -85,18 +85,38 @@ internal static class EpisodiosDb
         return null;
     }
 
-    internal static async Task<EpisodioDto> EpisodioDtoAsync(IApplicationDbContext db, Episodio e, CancellationToken ct)
+    internal static async Task<EpisodioDto> EpisodioDtoAsync(IApplicationDbContext db, Episodio e, CancellationToken ct) =>
+        (await EpisodioDtosAsync(db, new[] { e }, ct))[0];
+
+    /// <summary>
+    /// Arma los DTO de una lista de episodios con un numero fijo de consultas (pacientes + ubicaciones), sin
+    /// N+1 (Fase 8.1 Ola 5): lo usan las listas por paciente, por sede y la ocupacion de una unidad.
+    /// Conserva el orden de la lista.
+    /// </summary>
+    internal static async Task<IReadOnlyList<EpisodioDto>> EpisodioDtosAsync(IApplicationDbContext db, IReadOnlyList<Episodio> lista, CancellationToken ct)
     {
-        var pac = await db.Pacientes.AsNoTracking()
-            .Where(p => p.Id == e.PacienteId)
-            .Select(p => new { p.NombreCompleto, p.TipoDocumento, p.NumeroDocumento })
-            .FirstOrDefaultAsync(ct);
-        string? unidadNombre = null, ubicCodigo = null;
-        if (e.UnidadActualId is not null)
-            unidadNombre = await db.Locations.AsNoTracking().Where(l => l.Id == e.UnidadActualId).Select(l => l.Nombre).FirstOrDefaultAsync(ct);
-        if (e.UbicacionActualId is not null)
-            ubicCodigo = await db.Locations.AsNoTracking().Where(l => l.Id == e.UbicacionActualId).Select(l => l.Codigo ?? l.Nombre).FirstOrDefaultAsync(ct);
-        return ToDto(e, pac?.NombreCompleto ?? "", pac is null ? "" : $"{pac.TipoDocumento} {pac.NumeroDocumento}", unidadNombre, ubicCodigo);
+        if (lista.Count == 0) return Array.Empty<EpisodioDto>();
+        var pacIds = lista.Select(e => e.PacienteId).Distinct().ToList();
+        var pacs = await db.Pacientes.AsNoTracking()
+            .Where(p => pacIds.Contains(p.Id))
+            .Select(p => new { p.Id, p.NombreCompleto, p.TipoDocumento, p.NumeroDocumento })
+            .ToDictionaryAsync(p => p.Id, ct);
+        var locIds = lista.SelectMany(e => new[] { e.UnidadActualId, e.UbicacionActualId })
+            .Where(id => id is not null).Select(id => id!.Value).Distinct().ToList();
+        var locs = locIds.Count == 0
+            ? new Dictionary<Guid, (string Nombre, string Codigo)>()
+            : (await db.Locations.AsNoTracking()
+                .Where(l => locIds.Contains(l.Id))
+                .Select(l => new { l.Id, l.Nombre, l.Codigo })
+                .ToListAsync(ct))
+                .ToDictionary(l => l.Id, l => (Nombre: l.Nombre, Codigo: l.Codigo ?? l.Nombre));
+        return lista.Select(e =>
+        {
+            var pac = pacs.GetValueOrDefault(e.PacienteId);
+            string? unidadNombre = e.UnidadActualId is Guid u && locs.TryGetValue(u, out var lu) ? lu.Nombre : null;
+            string? ubicCodigo = e.UbicacionActualId is Guid b && locs.TryGetValue(b, out var lb) ? lb.Codigo : null;
+            return ToDto(e, pac?.NombreCompleto ?? "", pac is null ? "" : $"{pac.TipoDocumento} {pac.NumeroDocumento}", unidadNombre, ubicCodigo);
+        }).ToList();
     }
 
     internal static EpisodioDto ToDto(Episodio e, string pacienteNombre, string pacienteDocumento, string? unidadNombre, string? ubicacionCodigo) =>

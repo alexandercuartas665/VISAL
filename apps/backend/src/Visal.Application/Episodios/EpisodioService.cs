@@ -171,12 +171,8 @@ public sealed class EpisodioService(
         return await ADtosAsync(db, await q.OrderBy(e => e.FechaInicio).ToListAsync(ct), ct);
     }
 
-    private static async Task<IReadOnlyList<EpisodioDto>> ADtosAsync(IApplicationDbContext db, List<Episodio> lista, CancellationToken ct)
-    {
-        var res = new List<EpisodioDto>(lista.Count);
-        foreach (var e in lista) res.Add(await EpisodiosDb.EpisodioDtoAsync(db, e, ct));
-        return res;
-    }
+    private static Task<IReadOnlyList<EpisodioDto>> ADtosAsync(IApplicationDbContext db, List<Episodio> lista, CancellationToken ct) =>
+        EpisodiosDb.EpisodioDtosAsync(db, lista, ct);
 
     // ---------- transiciones ----------
 

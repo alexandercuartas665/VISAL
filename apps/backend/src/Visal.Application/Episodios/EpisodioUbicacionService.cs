@@ -218,13 +218,26 @@ public sealed class EpisodioUbicacionService(
     {
         using var db = dbFactory.Create();
         var filas = await db.EpisodioUbicaciones.AsNoTracking().Where(x => x.EpisodioId == episodioId).OrderBy(x => x.Desde).ToListAsync(ct);
-        var res = new List<EpisodioUbicacionDto>(filas.Count);
-        foreach (var f in filas)
+        if (filas.Count == 0) return Array.Empty<EpisodioUbicacionDto>();
+        // Sin N+1 (Fase 8.1 Ola 5): recursos y ancestros se cargan por nivel (una consulta por nivel del arbol, no
+        // por fila) y la unidad se resuelve en memoria.
+        var arbol = new Dictionary<Guid, Location>();
+        var pendientes = filas.Select(f => f.LocationId).Distinct().ToList();
+        for (var nivel = 0; nivel < 8 && pendientes.Count > 0; nivel++)
         {
-            var l = await db.Locations.AsNoTracking().FirstAsync(x => x.Id == f.LocationId, ct);
-            res.Add(await DtoAsync(db, f, l, ct));
+            var ids = pendientes;
+            var cargados = await db.Locations.AsNoTracking().Where(l => ids.Contains(l.Id)).ToListAsync(ct);
+            foreach (var l in cargados) arbol[l.Id] = l;
+            pendientes = cargados.Where(l => l.Nivel != LocationNivel.Unidad && l.ParentId is not null && !arbol.ContainsKey(l.ParentId.Value))
+                .Select(l => l.ParentId!.Value).Distinct().ToList();
         }
-        return res;
+        return filas.Select(f =>
+        {
+            var l = arbol[f.LocationId];
+            var unidad = UnidadEnMemoria(arbol, l);
+            return new EpisodioUbicacionDto(f.Id, l.Id, l.Codigo ?? l.Nombre, l.Nombre, unidad?.Nombre, f.Desde, f.Hasta,
+                f.Motivo, f.EsReserva, f.Nota, f.ResponsableUsuarioId);
+        }).ToList();
     }
 
     public async Task<IReadOnlyDictionary<Guid, EpisodioDto?>> GetOcupacionUnidadAsync(Guid unidadLocationId, CancellationToken ct = default)
@@ -241,11 +254,13 @@ public sealed class EpisodioUbicacionService(
             .Select(u => new { u.LocationId, u.EpisodioId })
             .ToListAsync(ct);
         var res = ocupables.ToDictionary(id => id, _ => (EpisodioDto?)null);
+        if (abiertas.Count == 0) return res;
+        // Sin N+1 (Fase 8.1 Ola 5): una consulta de episodios y los DTO por lote.
+        var epIds = abiertas.Select(a => a.EpisodioId).Distinct().ToList();
+        var episodios = await db.Episodios.AsNoTracking().Where(x => epIds.Contains(x.Id)).ToListAsync(ct);
+        var dtos = (await EpisodiosDb.EpisodioDtosAsync(db, episodios, ct)).ToDictionary(d => d.Id);
         foreach (var a in abiertas)
-        {
-            var e = await db.Episodios.AsNoTracking().FirstAsync(x => x.Id == a.EpisodioId, ct);
-            res[a.LocationId] = await EpisodiosDb.EpisodioDtoAsync(db, e, ct);
-        }
+            res[a.LocationId] = dtos.GetValueOrDefault(a.EpisodioId);
         return res;
     }
 
@@ -311,6 +326,19 @@ public sealed class EpisodioUbicacionService(
     {
         episodio.UbicacionActualId = destino.Id;
         episodio.UnidadActualId = (await EpisodiosDb.UnidadDeAsync(db, destino, ct))?.Id;
+    }
+
+    /// <summary>Igual que EpisodiosDb.UnidadDeAsync pero sobre el arbol ya cargado.</summary>
+    private static Location? UnidadEnMemoria(IReadOnlyDictionary<Guid, Location> arbol, Location location)
+    {
+        Location? actual = location;
+        for (var i = 0; i < 8 && actual is not null; i++)
+        {
+            if (actual.Nivel == LocationNivel.Unidad) return actual;
+            if (actual.ParentId is not Guid padre) return null;
+            actual = arbol.GetValueOrDefault(padre);
+        }
+        return null;
     }
 
     private static async Task<EpisodioUbicacionDto> DtoAsync(IApplicationDbContext db, EpisodioUbicacion u, Location l, CancellationToken ct)

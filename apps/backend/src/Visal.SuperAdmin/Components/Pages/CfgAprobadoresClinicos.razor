@@ -1,0 +1,280 @@
+@page "/config/aprobadores-clinicos"
+@attribute [Authorize]
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@using Visal.Application.GobiernoClinico
+@using Visal.Application.Tenancy
+@using Visal.Application.Urgencias
+@inject IAprobadorClinicoService Svc
+@inject ISucursalService Sucursales
+
+@*
+    Capa 8 Ola 2B (doc 4 seccion 5.10, wireframe C5; COMPARTIDA con Capa 9+, ADR-001 seccion 3): quien aprueba que,
+    por ambito y sede. Gate: cfg-aprobadores-clinicos (Owner/Admin/SuperAdmin implicito), FAIL-CLOSED. Nunca DELETE:
+    Inactivar con motivo (auditado). Un aprobador inactivo deja de pasar PuedeAprobarAsync de inmediato. Las capas
+    agregan sus ambitos con AddAprobacionAmbito; esta pagina no cambia.
+*@
+
+<PageTitle>Aprobadores clinicos - Visal</PageTitle>
+
+<div class="ase-head">
+    <div>
+        <div class="ase-eyebrow">Configuracion de la Entidad</div>
+        <h1 class="ase-title">Aprobadores clinicos</h1>
+        <small class="text-muted">Quien puede aprobar protocolos y politicas clinicas, por ambito y sede.</small>
+    </div>
+    @if (_perm?.CfgAprobadoresClinicos == true)
+    {
+        <button class="btn btn-primary btn-sm" @onclick="() => Abrir(null)" disabled="@_busy">+ Agregar aprobador</button>
+    }
+</div>
+
+@if (_cargando)
+{
+    <div class="ase-card"><div class="ase-empty">Cargando...</div></div>
+}
+else if (_perm is null || !_perm.CfgAprobadoresClinicos)
+{
+    <div class="ase-card"><div class="ase-empty">No tienes el permiso "Configuracion de aprobadores clinicos" (cfg-aprobadores-clinicos). Pidelo al administrador de la entidad.</div></div>
+}
+else
+{
+    <div class="apc-aviso">
+        Quien edita (cfg-urgencias / cfg-hospitalizacion) no aprueba. Quien aprueba necesita el permiso <b>*.protocolo_aprobar</b> / <b>*.policy_aprobar</b> de su rol
+        y estar en esta lista para el ambito y la sede.
+    </div>
+    @if (_error is not null) { <div class="ase-alert">@_error</div> }
+    @if (_ok is not null) { <div class="ase-ok">@_ok</div> }
+
+    <div class="ase-card">
+        <div class="apc-barra">
+            <label class="apc-lbl">Ambito
+                <select class="form-select form-select-sm" value="@_fAmbito" @onchange="OnAmbito">
+                    <option value="">Todos</option>
+                    @foreach (var a in _ambitos) { <option value="@a">@Ambito(a)</option> }
+                </select>
+            </label>
+            <label class="apc-lbl">Sede
+                <select class="form-select form-select-sm" value="@_fSede" @onchange="OnSede">
+                    <option value="">Todas las sedes</option>
+                    @foreach (var s in _sedes) { <option value="@s.Id">@s.Nombre (@s.Codigo)</option> }
+                </select>
+            </label>
+            <label class="ase-chk" style="margin:0;"><input type="checkbox" checked="@_inactivos" @onchange="OnInactivos" /> <span>Incluir inactivos</span></label>
+        </div>
+        @if (_lista.Count == 0)
+        {
+            <div class="ase-empty">No hay aprobadores para este filtro.</div>
+        }
+        else
+        {
+            <table class="table table-sm apc-tbl">
+                <thead><tr><th>Usuario</th><th>Ambito</th><th>Sede</th><th>Cargo</th><th>Estado</th><th></th></tr></thead>
+                <tbody>
+                    @foreach (var a in _lista)
+                    {
+                        <tr class="@(a.Activo ? "" : "apc-inactivo")">
+                            <td>@a.UsuarioNombre</td>
+                            <td>@Ambito(a.Ambito)</td>
+                            <td>@(a.SucursalNombre ?? "Todas")</td>
+                            <td>@a.Cargo</td>
+                            <td>@(a.Activo ? "Activo" : "Inactivo")</td>
+                            <td class="apc-acc">
+                                <button class="btn btn-link btn-sm" @onclick="() => Abrir(a)" disabled="@_busy">Editar</button>
+                                @if (a.Activo) { <button class="btn btn-link btn-sm text-danger" @onclick="() => _inactivar = a" disabled="@_busy">Inactivar</button> }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+    </div>
+}
+
+@if (_edit is not null)
+{
+    <div class="gca-backdrop" @onclick="() => _edit = null"></div>
+    <div class="gca-modal" role="dialog" aria-label="Aprobador clinico" style="width:540px;">
+        <div class="gca-h">
+            <h3>@(_edit.Id == Guid.Empty ? "Agregar aprobador" : "Editar aprobador")</h3>
+            <button class="gca-close" @onclick="() => _edit = null">&times;</button>
+        </div>
+        <div class="gca-body">
+            <label class="gca-lbl">Usuario (activo en la entidad)</label>
+            @if (_edit.UsuarioId != Guid.Empty)
+            {
+                <div class="apc-usr">@_edit.UsuarioNombre
+                    @if (_edit.Id == Guid.Empty) { <button class="btn btn-link btn-sm" @onclick="() => { _edit.UsuarioId = Guid.Empty; _edit.UsuarioNombre = string.Empty; }">Cambiar</button> }
+                </div>
+            }
+            else
+            {
+                <input class="form-control form-control-sm" placeholder="Buscar por nombre o correo" value="@_buscar" @oninput="OnBuscar" />
+                <div class="apc-res">
+                    @foreach (var u in _usuarios)
+                    {
+                        <button class="apc-res-item" @onclick="() => { _edit.UsuarioId = u.TenantUserId; _edit.UsuarioNombre = u.Nombre; }">@u.Nombre <small>@u.Email</small></button>
+                    }
+                </div>
+            }
+            <label class="gca-lbl">Ambito</label>
+            <select class="form-select form-select-sm" @bind="_edit.Ambito">
+                @foreach (var a in _ambitos) { <option value="@a">@Ambito(a)</option> }
+            </select>
+            <label class="gca-lbl">Sede</label>
+            <select class="form-select form-select-sm" @bind="_edit.Sede">
+                <option value="">Todas las sedes</option>
+                @foreach (var s in _sedes) { <option value="@s.Id">@s.Nombre (@s.Codigo)</option> }
+            </select>
+            <label class="gca-lbl">Cargo</label>
+            <input class="form-control form-control-sm" maxlength="200" placeholder="p.ej. Coordinador medico de urgencias" @bind="_edit.Cargo" />
+            <label class="ase-chk"><input type="checkbox" @bind="_edit.Activo" /> <span>Activo</span></label>
+            @if (_editError is not null) { <div class="ase-alert" style="margin-top:8px;">@_editError</div> }
+        </div>
+        <div class="gca-foot">
+            <button class="btn btn-outline-secondary btn-sm" @onclick="() => _edit = null" disabled="@_busy">Cancelar</button>
+            <button class="btn btn-primary btn-sm" @onclick="Guardar" disabled="@(_busy || _edit.UsuarioId == Guid.Empty || string.IsNullOrEmpty(_edit.Ambito))">Guardar</button>
+        </div>
+    </div>
+}
+
+@if (_inactivar is not null)
+{
+    var a = _inactivar;
+    <MotivoModal Titulo="@($"Inactivar a {a.UsuarioNombre}")" BotonTexto="Inactivar"
+                 Descripcion="@($"Deja de aprobar {Ambito(a.Ambito)} en {(a.SucursalNombre ?? "todas las sedes")} de inmediato. No se borra: queda en el historial.")"
+                 OnConfirmar="m => InactivarAsync(a.Id, m)" OnCerrar="() => _inactivar = null" />
+}
+
+<style>
+    .apc-aviso { background: #eff6ff; border: 1px solid #93c5fd; color: #1e3a8a; border-radius: 8px; padding: 9px 12px; margin-bottom: 12px; font-size: 13px; }
+    .apc-barra { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; padding: 10px 14px; }
+    .apc-lbl { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: #334155; margin: 0; }
+    .apc-lbl select { width: auto; min-width: 200px; }
+    .apc-tbl { margin: 0; }
+    .apc-tbl td, .apc-tbl th { vertical-align: middle; font-size: 12.5px; }
+    .apc-inactivo { opacity: .55; background: #f8fafc; }
+    .apc-acc { white-space: nowrap; text-align: right; }
+    .apc-usr { font-size: 13px; font-weight: 600; }
+    .apc-res { display: flex; flex-direction: column; max-height: 180px; overflow: auto; border: 1px solid #e2e8f0; border-radius: 6px; }
+    .apc-res:empty { display: none; }
+    .apc-res-item { border: none; background: #fff; text-align: left; padding: 5px 10px; font-size: 12.5px; border-bottom: 1px solid #f1f5f9; }
+    .apc-res-item:hover { background: #eef2ff; }
+    .apc-res-item small { color: #64748b; margin-left: 6px; }
+    .gca-backdrop { position: fixed; inset: 0; background: rgba(15,23,42,.45); z-index: 1060; }
+    .gca-modal { position: fixed; top: 50%; left: 50%; transform: translate(-50%,-50%); width: 520px; max-width: 95vw; max-height: 90vh;
+        background: #fff; border-radius: 12px; box-shadow: 0 20px 60px rgba(15,23,42,.25); z-index: 1061; display: flex; flex-direction: column; }
+    .gca-h { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; border-bottom: 1px solid #e2e8f0; }
+    .gca-h h3 { margin: 0; font-size: 16px; font-weight: 700; color: #0f172a; }
+    .gca-close { background: none; border: none; font-size: 22px; line-height: 1; cursor: pointer; color: #64748b; }
+    .gca-body { padding: 16px 18px; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
+    .gca-lbl { font-size: 12.5px; color: #334155; font-weight: 600; }
+    .gca-foot { padding: 12px 18px; border-top: 1px solid #e2e8f0; display: flex; justify-content: flex-end; gap: 8px; }
+</style>
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState>? AuthState { get; set; }
+
+    private bool _cargando = true, _busy, _inactivos;
+    private string? _error, _ok, _editError;
+    private UrgenciasPermisos? _perm;
+    private List<SucursalDto> _sedes = [];
+    private List<string> _ambitos = [];
+    private List<AprobadorClinicoDto> _lista = [];
+    private string _fAmbito = "", _fSede = "", _buscar = "";
+    private List<UsuarioTenantOpcion> _usuarios = [];
+    private AprobadorForm? _edit;
+    private AprobadorClinicoDto? _inactivar;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            if (AuthState is null) { return; }
+            _perm = UrgenciasPermisos.Desde((await AuthState).User);
+            if (!_perm.CfgAprobadoresClinicos) { return; }
+            _sedes = (await Sucursales.ListAsync(soloActivas: true)).OrderBy(s => s.Nombre, StringComparer.OrdinalIgnoreCase).ToList();
+            _ambitos = (await Svc.ListarAmbitosAsync()).ToList();
+            await RecargarAsync();
+        }
+        catch (Exception ex) { _error = ex.Message; }
+        finally { _cargando = false; }
+    }
+
+    /// <summary>Etiqueta en espanol de los ambitos conocidos; los de otras capas se muestran tal cual.</summary>
+    private static string Ambito(string a) => a switch
+    {
+        AmbitosAprobacion.TriajeProtocolo => "Protocolo de triaje (triaje.protocolo)",
+        AmbitosAprobacion.UrgenciasPolicy => "Politica de urgencias (urgencias.policy)",
+        _ => a,
+    };
+
+    private async Task OnAmbito(ChangeEventArgs e) { _fAmbito = e.Value?.ToString() ?? ""; await RecargarAsync(); }
+    private async Task OnSede(ChangeEventArgs e) { _fSede = e.Value?.ToString() ?? ""; await RecargarAsync(); }
+    private async Task OnInactivos(ChangeEventArgs e) { _inactivos = e.Value is true; await RecargarAsync(); }
+
+    private async Task RecargarAsync()
+    {
+        _busy = true;
+        try
+        {
+            _lista = (await Svc.ListarAsync(string.IsNullOrEmpty(_fAmbito) ? null : _fAmbito,
+                Guid.TryParse(_fSede, out var s) ? s : null, _inactivos)).ToList();
+        }
+        catch (Exception ex) { _error = ex.Message; }
+        finally { _busy = false; }
+    }
+
+    private async Task Abrir(AprobadorClinicoDto? a)
+    {
+        _editError = null;
+        _buscar = "";
+        _edit = a is null
+            ? new AprobadorForm { Ambito = string.IsNullOrEmpty(_fAmbito) ? _ambitos.FirstOrDefault() ?? "" : _fAmbito, Sede = _fSede, Activo = true }
+            : new AprobadorForm { Id = a.Id, UsuarioId = a.UsuarioId, UsuarioNombre = a.UsuarioNombre, Ambito = a.Ambito, Sede = a.SucursalId?.ToString() ?? "",
+                Cargo = a.Cargo ?? "", Activo = a.Activo };
+        _usuarios = a is null ? (await Svc.ListarUsuariosAsync(null)).ToList() : [];
+    }
+
+    private async Task OnBuscar(ChangeEventArgs e)
+    {
+        _buscar = e.Value?.ToString() ?? "";
+        try { _usuarios = (await Svc.ListarUsuariosAsync(_buscar)).ToList(); }
+        catch (Exception ex) { _editError = ex.Message; }
+    }
+
+    private async Task Guardar()
+    {
+        if (_edit is null) { return; }
+        _busy = true;
+        _editError = null;
+        try
+        {
+            var g = await Svc.GuardarAsync(new AprobadorClinicoDto(_edit.Id, Guid.TryParse(_edit.Sede, out var s) ? s : null, null, _edit.UsuarioId,
+                _edit.UsuarioNombre, _edit.Ambito, string.IsNullOrWhiteSpace(_edit.Cargo) ? null : _edit.Cargo, _edit.Activo));
+            _edit = null;
+            _ok = $"{g.UsuarioNombre} es aprobador de {Ambito(g.Ambito)} en {(g.SucursalNombre ?? "todas las sedes")}{(g.Activo ? "" : " (inactivo)")}.";
+            _ambitos = (await Svc.ListarAmbitosAsync()).ToList();
+            await RecargarAsync();
+        }
+        catch (InvalidOperationException ex) { _editError = ex.Message; }
+        finally { _busy = false; }
+    }
+
+    private async Task InactivarAsync(Guid id, string motivo)
+    {
+        await Svc.InactivarAsync(id, motivo);   // InvalidOperationException la muestra el modal
+        _ok = "Aprobador inactivado.";
+        await RecargarAsync();
+    }
+
+    private sealed class AprobadorForm
+    {
+        public Guid Id { get; set; }
+        public Guid UsuarioId { get; set; }
+        public string UsuarioNombre { get; set; } = "";
+        public string Ambito { get; set; } = "";
+        public string Sede { get; set; } = "";
+        public string Cargo { get; set; } = "";
+        public bool Activo { get; set; }
+    }
+}

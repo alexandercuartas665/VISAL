@@ -560,8 +560,9 @@ public sealed class AseguradoraService : IAseguradoraService
     public async Task<IReadOnlyList<FormatoHistoriaOpcionDto>> ListFormatosHistoriaActivosAsync(CancellationToken ct = default)
     {
         using var db = _dbFactory.Create();
+        // IMP-06 (Capa 8 Ola 2B): los formularios de triaje (Tipo TRIAJE) no son formato de historia de un servicio.
         var defs = await db.FormDefinitions.AsNoTracking()
-            .Where(f => f.Activo)
+            .Where(f => f.Activo && (f.Tipo == null || f.Tipo.ToUpper() != Visal.Application.Urgencias.ProtocoloTriajeService.TipoFormulario))
             .Select(f => new { f.Codigo, f.Nombre })
             .ToListAsync(ct);
         return defs
@@ -630,8 +631,9 @@ public sealed class AseguradoraService : IAseguradoraService
     /// Mismo criterio que Atencion para resolver el formato de un servicio.</summary>
     private static async Task<Dictionary<string, string>> MapaFormatosActivosAsync(IApplicationDbContext db, CancellationToken ct)
     {
+        // IMP-06 (Capa 8 Ola 2B): un formulario de triaje no se acepta como formato de historia (guardar ni importar).
         var defs = await db.FormDefinitions.AsNoTracking()
-            .Where(f => f.Activo)
+            .Where(f => f.Activo && (f.Tipo == null || f.Tipo.ToUpper() != Visal.Application.Urgencias.ProtocoloTriajeService.TipoFormulario))
             .Select(f => new { f.Codigo, f.CodigoSecundario, f.Nombre })
             .ToListAsync(ct);
         var mapa = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);

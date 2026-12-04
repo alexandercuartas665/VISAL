@@ -134,6 +134,10 @@ public static class NavMenuCatalog
         new("cfg-revision-policy", "Politica de Revision Clinica", "config/revision-policy", "escudo-check", "cfg-revision-policy", "Configuracion de la Entidad"),
         // Capa 20 Ola 1 (IMP-13 parcial): politica de acceso clinico (auditoria de lectura, acceso de emergencia, MFA, sesiones).
         new("cfg-acceso-clinico", "Politica de acceso clinico", "config/acceso-clinico", "escudo", "cfg-acceso-clinico", "Configuracion de la Entidad"),
+        // Capa 8 Ola 2B (IMP-13): configuracion de urgencias por sede (protocolos, politica, codigos) y aprobadores
+        // clinicos (COMPARTIDA con Capa 9+). El item "Urgencias" (/urgencias) entra con la Ola 3.
+        new("cfg-urgencias", "Configuracion de urgencias", "config/urgencias", "corazon", "cfg-urgencias", "Configuracion de la Entidad"),
+        new("cfg-aprobadores-clinicos", "Aprobadores clinicos", "config/aprobadores-clinicos", "escudo-check", "cfg-aprobadores-clinicos", "Configuracion de la Entidad"),
         new("cfg-roles", "Roles y Permisos", "cfg-roles", "llave", "cfg-roles", "Configuracion de la Entidad"),
         new("cfg-usuarios", "Administracion de Usuarios", "cfg-usuarios", "usuarios", "cfg-usuarios", "Configuracion de la Entidad"),
         new("cfg-menu-lateral", "Menu lateral", "config/menu-lateral", "menu", "cfg-menu-lateral", "Configuracion de la Entidad"),

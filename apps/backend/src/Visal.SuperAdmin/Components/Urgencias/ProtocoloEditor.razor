@@ -1,0 +1,461 @@
+@using System.Globalization
+@using System.Text.Encodings.Web
+@using System.Text.Json
+@using System.Text.Json.Nodes
+@using Visal.Application.Tenancy
+@using Visal.Application.Urgencias
+@using Visal.Domain.Enums
+@using Visal.Domain.Urgencias
+
+@*
+    Capa 8 Ola 2B, wireframe C2 (doc 4 seccion 5.8): editor de DefinicionJson de una version de protocolo. Dos modos
+    sobre el MISMO JSON: formulario (niveles y reglas simples campo/op/valor; las reglas compuestas all/any se ven y
+    se editan en JSON) y JSON crudo. Valida en vivo con TriajeRuleEngine.ValidarDefinicion. El simulador usa el motor
+    puro (TriajeRuleEngine.Evaluar con OrdenNivelesAscendente de la politica de la sede) y no persiste nada; el
+    PrevisualizarAsync de ITriajeService llega con la Ola 4. Campos deshabilitados si la version no esta en Borrador o
+    ya tiene triajes (el servicio lo vuelve a validar).
+*@
+
+<div class="pe-wrap">
+    <div class="pe-cab">
+        <div class="pe-f" style="flex:2;">
+            <label>Nombre de la version</label>
+            <input class="form-control form-control-sm" maxlength="200" @bind="_nombre" disabled="@SoloLectura" />
+        </div>
+        <div class="pe-f" style="flex:2;">
+            <label>Formulario de triaje</label>
+            <select class="form-select form-select-sm" @bind="_formId" disabled="@SoloLectura">
+                @foreach (var f in Formularios)
+                {
+                    <option value="@f.Id">@f.Nombre (@f.Codigo)</option>
+                }
+                @if (!Formularios.Any(f => f.Id == _formId))
+                {
+                    <option value="@_formId">@(Version.FormDefinitionCodigo ?? "Formulario actual")</option>
+                }
+            </select>
+        </div>
+        <div class="pe-f" style="flex:3;">
+            <label>Notas</label>
+            <input class="form-control form-control-sm" maxlength="2000" @bind="_notas" disabled="@SoloLectura" />
+        </div>
+    </div>
+
+    <div class="pe-modos">
+        <button class="pe-modo @(_modo == "form" ? "sel" : "")" @onclick="IrAFormulario" disabled="@(_def is null)">Formulario</button>
+        <button class="pe-modo @(_modo == "json" ? "sel" : "")" @onclick='() => _modo = "json"'>JSON</button>
+        <span class="pe-valid @(_errores.Count == 0 ? "ok" : "mal")">@(_errores.Count == 0 ? "Definicion valida" : $"{_errores.Count} error(es)")</span>
+    </div>
+    @if (_errores.Count > 0)
+    {
+        <ul class="pe-errores">
+            @foreach (var e in _errores) { <li>@e</li> }
+        </ul>
+    }
+
+    @if (_modo == "json" || _def is null)
+    {
+        <textarea class="form-control pe-json" rows="18" spellcheck="false" value="@_json" @onchange="OnJsonCambio" disabled="@SoloLectura"></textarea>
+    }
+    else
+    {
+        <div class="pe-sec">Niveles</div>
+        <table class="table table-sm pe-tbl">
+            <thead><tr><th>Nivel</th><th>Nombre</th><th>Color</th><th>Tiempo objetivo (min)</th><th>Reevaluar cada (min)</th><th>Circuito</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var n in Niveles())
+                {
+                    <tr>
+                        <td><input type="number" class="form-control form-control-sm pe-num" value="@(Txt(n, "nivel"))" @onchange="@(e => SetNum(n, "nivel", e))" disabled="@SoloLectura" /></td>
+                        <td><input class="form-control form-control-sm" value="@(Txt(n, "nombre"))" @onchange="@(e => SetTxt(n, "nombre", e))" disabled="@SoloLectura" /></td>
+                        <td><input type="color" class="form-control form-control-sm form-control-color" value="@(Txt(n, "color") is { Length: 7 } c ? c : "#64748b")" @onchange="@(e => SetTxt(n, "color", e))" disabled="@SoloLectura" /></td>
+                        <td><input type="number" min="0" class="form-control form-control-sm pe-num" value="@(Txt(n, "tiempoObjetivoMin"))" @onchange="@(e => SetNum(n, "tiempoObjetivoMin", e))" disabled="@SoloLectura" /></td>
+                        <td><input type="number" min="0" class="form-control form-control-sm pe-num" value="@(Txt(n, "reevaluacionCadaMin"))" @onchange="@(e => SetNum(n, "reevaluacionCadaMin", e))" disabled="@SoloLectura" /></td>
+                        <td><input class="form-control form-control-sm" value="@(Txt(n, "circuito"))" @onchange="@(e => SetTxt(n, "circuito", e))" disabled="@SoloLectura" /></td>
+                        <td>@if (!SoloLectura) { <button class="btn btn-link btn-sm text-danger" title="Quitar nivel" @onclick="() => Quitar(NivelesArr(), n)">Quitar</button> }</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+        @if (!SoloLectura) { <button class="btn btn-outline-secondary btn-sm" @onclick="AgregarNivel">+ Nivel</button> }
+
+        <div class="pe-sec">Reglas <small>(la primera que aplica no detiene: gana el nivel mas urgente; la regla "por defecto" aplica si ninguna otra)</small></div>
+        <table class="table table-sm pe-tbl">
+            <thead><tr><th>Id</th><th>Nivel</th><th>Campo</th><th>Operador</th><th>Valor</th><th>Etiqueta</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var r in Reglas())
+                {
+                    var cuando = r["cuando"] as JsonObject;
+                    var tipo = TipoRegla(cuando);
+                    <tr>
+                        <td><input class="form-control form-control-sm pe-id" value="@(Txt(r, "id"))" @onchange="@(e => SetTxt(r, "id", e))" disabled="@SoloLectura" /></td>
+                        <td><input type="number" class="form-control form-control-sm pe-num" value="@(Txt(r, "nivel"))" @onchange="@(e => SetNum(r, "nivel", e))" disabled="@SoloLectura" /></td>
+                        @if (tipo == "simple")
+                        {
+                            <td><input class="form-control form-control-sm" value="@(Txt(cuando!, "campo"))" @onchange="@(e => SetTxt(cuando!, "campo", e))" disabled="@SoloLectura" /></td>
+                            <td>
+                                <select class="form-select form-select-sm pe-op" value="@(Txt(cuando!, "op"))" @onchange="@(e => SetTxt(cuando!, "op", e))" disabled="@SoloLectura">
+                                    @foreach (var op in Operadores) { <option value="@op">@op</option> }
+                                </select>
+                            </td>
+                            <td><input class="form-control form-control-sm" value="@ValorTexto(cuando!)" @onchange="e => SetValor(cuando!, e)" disabled="@SoloLectura" title="Numero, si/no, texto; con 'in' separa por comas" /></td>
+                        }
+                        else if (tipo == "default")
+                        {
+                            <td colspan="3"><span class="pe-chip">Por defecto (si ninguna otra aplica)</span></td>
+                        }
+                        else
+                        {
+                            <td colspan="3"><code class="pe-comp" title="Regla compuesta: se edita en modo JSON">@(cuando?.ToJsonString(Compacto) ?? "(sin condicion)")</code></td>
+                        }
+                        <td><input class="form-control form-control-sm" value="@(Txt(r, "etiqueta"))" @onchange="@(e => SetTxt(r, "etiqueta", e))" disabled="@SoloLectura" /></td>
+                        <td>@if (!SoloLectura) { <button class="btn btn-link btn-sm text-danger" title="Quitar regla" @onclick="() => Quitar(ReglasArr(), r)">Quitar</button> }</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+        @if (!SoloLectura) { <button class="btn btn-outline-secondary btn-sm" @onclick="AgregarRegla">+ Regla simple</button> }
+
+        <div class="pe-cab" style="margin-top:10px;">
+            <div class="pe-f" style="flex:3;">
+                <label>Campos obligatorios (names del formulario, separados por coma)</label>
+                <input class="form-control form-control-sm" value="@Obligatorios()" @onchange="SetObligatorios" disabled="@SoloLectura" />
+            </div>
+            <div class="pe-f" style="flex:1;">
+                <label>Modo de resolucion</label>
+                <input class="form-control form-control-sm" value="@(Txt(_def, "modoResolucion"))" disabled title="Hoy solo nivelMasUrgente" />
+            </div>
+        </div>
+        <small class="text-muted">Codigos sugeridos y reglas compuestas (all / any) se editan en modo JSON; el formulario los conserva.</small>
+    }
+
+    @if (!SoloLectura)
+    {
+        <div class="pe-pie">
+            <button class="btn btn-primary btn-sm" @onclick="Guardar" disabled="@(_busy || _errores.Count > 0)">Guardar borrador</button>
+        </div>
+    }
+    else
+    {
+        <div class="pe-ro">@(Version.TieneTriajes ? "Esta version ya tiene triajes: es inmutable. Para cambiarla crea una version nueva." : "Solo se edita una version en Borrador. Para cambiarla crea una version nueva.")</div>
+    }
+
+    <details class="pe-sim" open="@_simAbierto" @ontoggle="OnToggleSim">
+        <summary>Simulador (no guarda nada)</summary>
+        @if (_simAbierto)
+        {
+            <div class="pe-sim-body">
+                <div class="pe-sim-campos">
+                    @foreach (var c in CamposSimulador())
+                    {
+                        <label>@c<input class="form-control form-control-sm" value="@(_sim.GetValueOrDefault(c) ?? "")" @onchange="e => { _sim[c] = e.Value?.ToString(); Simular(); }" /></label>
+                    }
+                </div>
+                @if (_simError is not null) { <div class="ase-alert">@_simError</div> }
+                else if (_simRes is not null)
+                {
+                    var nv = NivelInfo(_simRes.Nivel);
+                    <div class="pe-sim-res">
+                        <span class="pe-nivel" style="background:@(nv.Color ?? "#64748b");">Nivel @_simRes.Nivel @nv.Nombre</span>
+                        <span>Tiempo objetivo @_simRes.TiempoObjetivoMin min, reevaluar cada @_simRes.ReevaluacionCadaMin min@(string.IsNullOrEmpty(_simRes.Circuito) ? "" : ", circuito " + _simRes.Circuito)</span>
+                    </div>
+                    <div class="pe-sim-det">Reglas: @string.Join("; ", _simRes.Reglas.Select(x => $"{x.Id} (nivel {x.Nivel}) {x.Etiqueta}"))</div>
+                    @if (_simRes.CamposFaltantes.Count > 0) { <div class="pe-sim-det text-danger">Faltan campos obligatorios: @string.Join(", ", _simRes.CamposFaltantes)</div> }
+                    @if (_simRes.CodigosSugeridos.Count > 0) { <div class="pe-sim-det">Codigos sugeridos: @string.Join(", ", _simRes.CodigosSugeridos)</div> }
+                }
+                <small class="text-muted">Orden de niveles de la politica de la sede: @(OrdenAscendente ? "menor numero = mas urgente" : "mayor numero = mas urgente").</small>
+            </div>
+        }
+    </details>
+</div>
+
+<style>
+    .pe-wrap { display: flex; flex-direction: column; gap: 8px; padding: 12px 16px 16px; }
+    .pe-cab { display: flex; gap: 12px; flex-wrap: wrap; }
+    .pe-f { display: flex; flex-direction: column; gap: 3px; min-width: 180px; }
+    .pe-f label { font-size: 12.5px; color: #334155; }
+    .pe-modos { display: flex; gap: 6px; align-items: center; margin-top: 6px; }
+    .pe-modo { border: 1px solid #cbd5e1; background: #fff; border-radius: 6px; padding: 3px 12px; font-size: 12.5px; }
+    .pe-modo.sel { background: #1e3a8a; color: #fff; border-color: #1e3a8a; }
+    .pe-valid { margin-left: auto; font-size: 12px; border-radius: 999px; padding: 1px 10px; }
+    .pe-valid.ok { background: #dcfce7; color: #166534; }
+    .pe-valid.mal { background: #fee2e2; color: #991b1b; }
+    .pe-errores { margin: 0; padding-left: 18px; font-size: 12.5px; color: #991b1b; }
+    .pe-json { font-family: Consolas, monospace; font-size: 12.5px; }
+    .pe-sec { font-weight: 600; font-size: 13px; color: #0f172a; margin-top: 8px; }
+    .pe-sec small { font-weight: 400; color: #64748b; }
+    .pe-tbl td, .pe-tbl th { vertical-align: middle; font-size: 12.5px; }
+    .pe-num { width: 84px; }
+    .pe-id { width: 74px; }
+    .pe-op { width: 74px; }
+    .pe-chip { font-size: 11.5px; background: #e2e8f0; border-radius: 999px; padding: 1px 9px; }
+    .pe-comp { font-size: 11.5px; white-space: normal; word-break: break-all; }
+    .pe-pie { display: flex; justify-content: flex-end; }
+    .pe-ro { font-size: 12.5px; color: #92400e; background: #fff7ed; border: 1px solid #fdba74; border-radius: 6px; padding: 6px 10px; }
+    .pe-sim { border: 1px solid #e2e8f0; border-radius: 8px; padding: 6px 10px; }
+    .pe-sim summary { cursor: pointer; font-weight: 600; font-size: 13px; }
+    .pe-sim-body { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; }
+    .pe-sim-campos { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }
+    .pe-sim-campos label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: #334155; }
+    .pe-sim-res { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 13px; }
+    .pe-nivel { color: #fff; border-radius: 6px; padding: 2px 10px; font-weight: 600; }
+    .pe-sim-det { font-size: 12.5px; color: #334155; }
+</style>
+
+@code {
+    private static readonly string[] Operadores = ["==", "!=", "<", "<=", ">", ">=", "in"];
+    // Relajado: muestra < > tal cual (no <); el JSON sigue siendo valido. Solo para mostrar y guardar texto.
+    private static readonly JsonSerializerOptions Indentado = new() { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+    private static readonly JsonSerializerOptions Compacto = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    [Parameter, EditorRequired] public ProtocoloTriajeVersionDto Version { get; set; } = default!;
+    [Parameter, EditorRequired] public IReadOnlyList<FormDefinitionDto> Formularios { get; set; } = [];
+    /// <summary>OrdenNivelesAscendente de la politica de la sede de la version (para el simulador).</summary>
+    [Parameter] public bool OrdenAscendente { get; set; } = true;
+    /// <summary>Permiso cfg-urgencias; sin el, todo es solo lectura.</summary>
+    [Parameter] public bool PuedeEditar { get; set; }
+    /// <summary>Guarda el borrador; lanza InvalidOperationException con el mensaje para el usuario si falla.</summary>
+    [Parameter, EditorRequired] public Func<ActualizarProtocoloCmd, Task> OnGuardar { get; set; } = default!;
+
+    private Guid _cargadoId;
+    private string? _cargadoJson;
+    private string _nombre = "", _notas = "", _json = "", _modo = "form";
+    private Guid _formId;
+    private JsonObject? _def;
+    private IReadOnlyList<string> _errores = [];
+    private bool _busy, _simAbierto;
+    private readonly Dictionary<string, string?> _sim = new(StringComparer.Ordinal);
+    private TriajeEvaluacion? _simRes;
+    private string? _simError;
+
+    private bool SoloLectura => !PuedeEditar || Version.Estado != ProtocoloEstado.Borrador || Version.TieneTriajes;
+
+    protected override void OnParametersSet()
+    {
+        if (Version.Id == _cargadoId && Version.DefinicionJson == _cargadoJson) { return; }
+        _cargadoId = Version.Id;
+        _cargadoJson = Version.DefinicionJson;
+        _nombre = Version.Nombre;
+        _notas = Version.Notas ?? "";
+        _formId = Version.FormDefinitionId;
+        _sim.Clear();
+        _simRes = null;
+        _simError = null;
+        CargarJson(Version.DefinicionJson);
+        if (_def is null) { _modo = "json"; }
+    }
+
+    private void CargarJson(string json)
+    {
+        try
+        {
+            _def = JsonNode.Parse(json) as JsonObject;
+            _json = _def?.ToJsonString(Indentado) ?? json;
+        }
+        catch (JsonException)
+        {
+            _def = null;
+            _json = json;
+        }
+        Validar();
+    }
+
+    private void Validar()
+    {
+        try { _errores = TriajeRuleEngine.ValidarDefinicion(_json); }
+        catch (Exception ex) { _errores = [ex.Message]; }
+        if (_simAbierto) { Simular(); }
+    }
+
+    /// <summary>Tras cualquier cambio del formulario: el JSON es la unica fuente.</summary>
+    private void Sincronizar()
+    {
+        if (_def is null) { return; }
+        _json = _def.ToJsonString(Indentado);
+        Validar();
+    }
+
+    private void OnJsonCambio(ChangeEventArgs e)
+    {
+        _json = e.Value?.ToString() ?? "";
+        try { _def = JsonNode.Parse(_json) as JsonObject; }
+        catch (JsonException) { _def = null; }
+        Validar();
+    }
+
+    private void IrAFormulario()
+    {
+        if (_def is not null) { _modo = "form"; }
+    }
+
+    private JsonArray NivelesArr() => Arr("niveles");
+    private JsonArray ReglasArr() => Arr("reglas");
+
+    private JsonArray Arr(string prop)
+    {
+        if (_def![prop] is JsonArray a) { return a; }
+        var nuevo = new JsonArray();
+        _def[prop] = nuevo;
+        return nuevo;
+    }
+
+    private List<JsonObject> Niveles() => (_def?["niveles"] as JsonArray)?.OfType<JsonObject>().ToList() ?? [];
+    private List<JsonObject> Reglas() => (_def?["reglas"] as JsonArray)?.OfType<JsonObject>().ToList() ?? [];
+
+    private static string? Txt(JsonObject? o, string prop) => o?[prop] switch
+    {
+        null => null,
+        JsonValue v when v.TryGetValue<string>(out var s) => s,
+        var n => n.ToJsonString(),
+    };
+
+    private void SetTxt(JsonObject o, string prop, ChangeEventArgs e)
+    {
+        var s = e.Value?.ToString()?.Trim();
+        if (string.IsNullOrEmpty(s)) { o.Remove(prop); } else { o[prop] = s; }
+        Sincronizar();
+    }
+
+    private void SetNum(JsonObject o, string prop, ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var n)) { o[prop] = n; }
+        else { o.Remove(prop); }
+        Sincronizar();
+    }
+
+    private static string TipoRegla(JsonObject? cuando)
+    {
+        if (cuando is null) { return "otra"; }
+        if (cuando["default"] is JsonValue d && d.TryGetValue<bool>(out var b) && b) { return "default"; }
+        var claves = cuando.Select(kv => kv.Key).ToHashSet(StringComparer.Ordinal);
+        return claves.SetEquals(["campo", "op", "valor"]) ? "simple" : "otra";
+    }
+
+    private static string ValorTexto(JsonObject cuando) => cuando["valor"] switch
+    {
+        null => "",
+        JsonArray a => string.Join(", ", a.Select(x => x is JsonValue v && v.TryGetValue<string>(out var s) ? s : x?.ToJsonString() ?? "")),
+        JsonValue v when v.TryGetValue<string>(out var s) => s,
+        var n => n.ToJsonString(),
+    };
+
+    private void SetValor(JsonObject cuando, ChangeEventArgs e)
+    {
+        var s = (e.Value?.ToString() ?? "").Trim();
+        if (Txt(cuando, "op") == "in")
+        {
+            var arr = new JsonArray();
+            foreach (var p in s.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) { arr.Add(Escalar(p)); }
+            cuando["valor"] = arr;
+        }
+        else { cuando["valor"] = Escalar(s); }
+        Sincronizar();
+    }
+
+    /// <summary>Numero si parsea (invariante), booleano si es true/false, texto en otro caso.</summary>
+    private static JsonNode? Escalar(string s)
+    {
+        if (decimal.TryParse(s, NumberStyles.Number, CultureInfo.InvariantCulture, out var d))
+        {
+            return decimal.IsInteger(d) && d is >= int.MinValue and <= int.MaxValue ? JsonValue.Create((int)d) : JsonValue.Create(d);
+        }
+        if (bool.TryParse(s, out var b)) { return JsonValue.Create(b); }
+        return JsonValue.Create(s);
+    }
+
+    private void Quitar(JsonArray arr, JsonObject item)
+    {
+        arr.Remove(item);
+        Sincronizar();
+    }
+
+    private void AgregarNivel()
+    {
+        var max = Niveles().Select(n => int.TryParse(Txt(n, "nivel"), out var x) ? x : 0).DefaultIfEmpty(0).Max();
+        NivelesArr().Add(new JsonObject { ["nivel"] = max + 1, ["nombre"] = "Nivel " + (max + 1), ["color"] = "#64748b", ["tiempoObjetivoMin"] = 60, ["reevaluacionCadaMin"] = 60 });
+        Sincronizar();
+    }
+
+    private void AgregarRegla()
+    {
+        var arr = ReglasArr();
+        var nueva = new JsonObject
+        {
+            ["id"] = "R" + (arr.Count + 1).ToString("00", CultureInfo.InvariantCulture),
+            ["nivel"] = 1,
+            ["cuando"] = new JsonObject { ["campo"] = "", ["op"] = "==", ["valor"] = "" },
+            ["etiqueta"] = "",
+        };
+        // Antes de la regla por defecto, para que se lea en orden.
+        var idxDefault = arr.Select((n, i) => (n, i)).Where(x => x.n is JsonObject o && TipoRegla(o["cuando"] as JsonObject) == "default").Select(x => x.i).DefaultIfEmpty(-1).First();
+        if (idxDefault >= 0) { arr.Insert(idxDefault, nueva); } else { arr.Add(nueva); }
+        Sincronizar();
+    }
+
+    private string Obligatorios() => _def?["camposObligatorios"] is JsonArray a
+        ? string.Join(", ", a.Select(x => x is JsonValue v && v.TryGetValue<string>(out var s) ? s : ""))
+        : "";
+
+    private void SetObligatorios(ChangeEventArgs e)
+    {
+        var arr = new JsonArray();
+        foreach (var p in (e.Value?.ToString() ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) { arr.Add(p); }
+        _def!["camposObligatorios"] = arr;
+        Sincronizar();
+    }
+
+    /// <summary>Campos del simulador: obligatorios + los que nombran las reglas (incluidas las compuestas).</summary>
+    private List<string> CamposSimulador()
+    {
+        var campos = new List<string>();
+        void Agregar(string? c) { if (!string.IsNullOrWhiteSpace(c) && !campos.Contains(c)) { campos.Add(c); } }
+        if (_def?["camposObligatorios"] is JsonArray ob) { foreach (var x in ob) { Agregar(x is JsonValue v && v.TryGetValue<string>(out var s) ? s : null); } }
+        void Recorrer(JsonNode? n)
+        {
+            switch (n)
+            {
+                case JsonObject o:
+                    if (o["campo"] is JsonValue cv && cv.TryGetValue<string>(out var c)) { Agregar(c); }
+                    foreach (var kv in o) { Recorrer(kv.Value); }
+                    break;
+                case JsonArray a:
+                    foreach (var x in a) { Recorrer(x); }
+                    break;
+            }
+        }
+        foreach (var r in Reglas()) { Recorrer(r["cuando"]); }
+        return campos;
+    }
+
+    private void OnToggleSim()
+    {
+        _simAbierto = !_simAbierto;
+        if (_simAbierto) { Simular(); }
+    }
+
+    private void Simular()
+    {
+        _simError = null;
+        _simRes = null;
+        var resp = new JsonObject();
+        foreach (var (k, v) in _sim) { if (!string.IsNullOrWhiteSpace(v)) { resp[k] = v.Trim(); } }
+        try { _simRes = TriajeRuleEngine.Evaluar(_json, resp.ToJsonString(), OrdenAscendente); }
+        catch (Exception ex) { _simError = ex.Message; }
+    }
+
+    private (string? Nombre, string? Color) NivelInfo(int nivel)
+    {
+        var n = Niveles().FirstOrDefault(x => Txt(x, "nivel") == nivel.ToString(CultureInfo.InvariantCulture));
+        return (Txt(n, "nombre"), Txt(n, "color"));
+    }
+
+    private async Task Guardar()
+    {
+        _busy = true;
+        try
+        {
+            await OnGuardar(new ActualizarProtocoloCmd(Version.Id, _nombre, _formId, _json, string.IsNullOrWhiteSpace(_notas) ? null : _notas));
+        }
+        finally { _busy = false; }
+    }
+}

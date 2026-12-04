@@ -1,0 +1,336 @@
+@using Visal.Application.GobiernoClinico
+@using Visal.Application.Tenancy
+@using Visal.Application.Urgencias
+@using Visal.Domain.Entities
+@using Visal.Domain.Enums
+@inject IProtocoloTriajeService Svc
+@inject IUrgenciasPolicyService Politicas
+@inject IAprobacionClinicaService Aprobacion
+@inject IFormDefinitionService Forms
+
+@*
+    Capa 8 Ola 2B, wireframe C1 (doc 4 seccion 5.8): versiones de protocolo por sede. Transiciones solo por el servicio
+    (ProtocoloEstadoValidator). Aprobar se habilita con el permiso EXPLICITO urgencias.protocolo_aprobar Y
+    PuedeAprobarUsuarioActualAsync("triaje.protocolo", sede de la version); nunca por cfg-urgencias. El servicio vuelve
+    a validar la fila de aprobador.
+*@
+
+<div class="ase-card">
+    <div class="urc-barra">
+        <label class="urc-lbl">Sede
+            <select class="form-select form-select-sm" value="@_filtro" @onchange="OnFiltro" disabled="@_busy">
+                <option value="@FiltroTodas">Todas (default del tenant + sedes)</option>
+                <option value="@FiltroTenant">Default del tenant</option>
+                @foreach (var s in Sedes) { <option value="@s.Id">@s.Nombre (@s.Codigo)</option> }
+            </select>
+        </label>
+        <label class="ase-chk" style="margin:0;"><input type="checkbox" checked="@_soloActivos" @onchange="OnSoloActivos" /> <span>Solo activos</span></label>
+        <a class="urc-link" href="formularios">Formularios de triaje</a>
+        <a class="urc-link" href="config/aprobadores-clinicos">Aprobadores clinicos</a>
+    </div>
+    @if (_error is not null) { <div class="ase-alert" style="margin:0 14px 10px;">@_error</div> }
+    @if (_ok is not null) { <div class="ase-ok" style="margin:0 14px 10px;">@_ok</div> }
+
+    @if (_lista.Count == 0)
+    {
+        <div class="ase-empty">No hay versiones de protocolo para este filtro.</div>
+    }
+    else
+    {
+        <table class="table table-sm urc-tbl">
+            <thead>
+                <tr><th>Sede</th><th>Codigo</th><th>Poblacion</th><th>Version</th><th>Nombre</th><th>Formulario</th><th>Estado</th><th>Aprobacion</th><th></th></tr>
+            </thead>
+            <tbody>
+                @foreach (var v in _lista)
+                {
+                    <tr class="@(v.Id == _sel?.Id ? "urc-sel" : "") @(v.Estado == ProtocoloEstado.Retirado ? "urc-ret" : "")">
+                        <td>@(v.SucursalNombre ?? "Default tenant")</td>
+                        <td>@v.Codigo</td>
+                        <td>@Poblacion(v.Poblacion)</td>
+                        <td>v@(v.Version)</td>
+                        <td>@v.Nombre</td>
+                        <td>@v.FormDefinitionCodigo</td>
+                        <td>
+                            <span class="urc-est urc-est-@((int)v.Estado)">@v.Estado</span>
+                            @if (v.EsSeed) { <span class="urc-chip" title="Ejemplo sembrado, no aprobado">Seed</span> }
+                            @if (v.TieneTriajes) { <span class="urc-chip" title="Tiene triajes: inmutable">En uso</span> }
+                        </td>
+                        <td class="urc-apr">@(v.AprobadoEn is null ? "-" : $"{v.AprobadoPorNombre} {v.AprobadoEn.Value.ToLocalTime():yyyy-MM-dd HH:mm}")</td>
+                        <td class="urc-acc">
+                            <button class="btn btn-link btn-sm" @onclick="() => Abrir(v)">Abrir</button>
+                            @if (Permisos.CfgUrgencias)
+                            {
+                                <button class="btn btn-link btn-sm" @onclick="() => AbrirNueva(v)" disabled="@_busy">Nueva version</button>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+</div>
+
+@if (_sel is not null)
+{
+    var puedeAprobar = Permisos.ProtocoloAprobar && _puedeAprobar.GetValueOrDefault(Clave(_sel.SucursalId));
+    <div class="ase-card">
+        <div class="ase-card-h urc-sel-h">
+            <span>@(_sel.SucursalNombre ?? "Default tenant") - @_sel.Codigo v@(_sel.Version) (@Poblacion(_sel.Poblacion)) <span class="urc-est urc-est-@((int)_sel.Estado)">@_sel.Estado</span></span>
+            <span class="urc-sel-acc">
+                @if (_sel.Estado == ProtocoloEstado.Borrador)
+                {
+                    <button class="btn btn-success btn-sm" @onclick="() => _modalAprobar = true" disabled="@(_busy || !puedeAprobar)"
+                            title="@(puedeAprobar ? "Aprobar esta version" : MotivoNoAprueba(_sel))">Aprobar</button>
+                }
+                @if (Permisos.CfgUrgencias && _sel.Estado is ProtocoloEstado.Aprobado or ProtocoloEstado.Borrador)
+                {
+                    <button class="btn btn-primary btn-sm" @onclick="Activar" disabled="@_busy">Activar</button>
+                }
+                @if (Permisos.CfgUrgencias && _sel.Estado == ProtocoloEstado.Activo)
+                {
+                    <button class="btn btn-outline-danger btn-sm" @onclick="() => _modalRetirar = true" disabled="@_busy">Retirar</button>
+                }
+                <button class="btn btn-outline-secondary btn-sm" @onclick="() => _sel = null">Cerrar</button>
+            </span>
+        </div>
+        @if (_sel.Estado == ProtocoloEstado.Borrador && !puedeAprobar)
+        {
+            <div class="urc-aviso">@MotivoNoAprueba(_sel)</div>
+        }
+        @if (_sel.EvidenciaAprobacionUrl is not null)
+        {
+            <div class="urc-aviso urc-aviso-ok">Aprobada por @_sel.AprobadoPorNombre el @_sel.AprobadoEn?.ToLocalTime().ToString("yyyy-MM-dd HH:mm"). <a href="@_sel.EvidenciaAprobacionUrl" target="_blank">Ver acta</a></div>
+        }
+        <ProtocoloEditor Version="_sel" Formularios="_forms" OrdenAscendente="_ordenAsc" PuedeEditar="Permisos.CfgUrgencias" OnGuardar="GuardarBorrador" />
+    </div>
+}
+
+@if (_nueva is not null)
+{
+    <div class="gca-backdrop" @onclick="() => _nueva = null"></div>
+    <div class="gca-modal" role="dialog" aria-label="Nueva version de protocolo" style="width:560px;">
+        <div class="gca-h">
+            <h3>Nueva version desde @_nueva.Origen.Codigo v@(_nueva.Origen.Version)</h3>
+            <button class="gca-close" @onclick="() => _nueva = null">&times;</button>
+        </div>
+        <div class="gca-body">
+            <p class="gca-txt">Se copia la definicion de la version de origen (que no se toca). La nueva nace en Borrador, sin aprobacion.</p>
+            <label class="gca-lbl">Sede de la nueva version</label>
+            <select class="form-select form-select-sm" @bind="_nueva.Sede">
+                <option value="">Default del tenant</option>
+                @foreach (var s in Sedes) { <option value="@s.Id">@s.Nombre (@s.Codigo)</option> }
+            </select>
+            <label class="gca-lbl">Codigo del protocolo</label>
+            <input class="form-control form-control-sm" maxlength="40" @bind="_nueva.Codigo" />
+            <label class="gca-lbl">Poblacion</label>
+            <select class="form-select form-select-sm" @bind="_nueva.Poblacion">
+                @foreach (var p in Enum.GetValues<PoblacionTriaje>()) { <option value="@p">@Poblacion(p)</option> }
+            </select>
+            <label class="gca-lbl">Nombre</label>
+            <input class="form-control form-control-sm" maxlength="200" @bind="_nueva.Nombre" />
+            <label class="gca-lbl">Formulario de triaje</label>
+            <select class="form-select form-select-sm" @bind="_nueva.FormId">
+                @foreach (var f in _forms) { <option value="@f.Id">@f.Nombre (@f.Codigo)</option> }
+            </select>
+            @if (_nuevaError is not null) { <div class="ase-alert" style="margin-top:8px;">@_nuevaError</div> }
+        </div>
+        <div class="gca-foot">
+            <button class="btn btn-outline-secondary btn-sm" @onclick="() => _nueva = null" disabled="@_busy">Cancelar</button>
+            <button class="btn btn-primary btn-sm" @onclick="CrearVersion" disabled="@_busy">Crear version</button>
+        </div>
+    </div>
+}
+
+@if (_modalAprobar && _sel is not null)
+{
+    var v = _sel;
+    <AprobacionClinicaModal Titulo="@($"Aprobar {v.Codigo} v{v.Version} ({v.SucursalNombre ?? "default del tenant"})")"
+                            Descripcion="Apruebas esta version del protocolo de triaje para su sede. Adjunta el acta del comite o la direccion medica."
+                            Prefijo="triaje-protocolo" ObjetoId="v.Id" OnAprobar="url => AprobarAsync(v.Id, url)" OnCerrar="() => _modalAprobar = false" />
+}
+
+@if (_modalRetirar && _sel is not null)
+{
+    var v = _sel;
+    <MotivoModal Titulo="@($"Retirar {v.Codigo} v{v.Version}")" BotonTexto="Retirar"
+                 Descripcion="La version pasa a Retirado (no vuelve). La sede queda sin protocolo activo para esa poblacion: se usa el del tenant o el General."
+                 OnConfirmar="m => RetirarAsync(v.Id, m)" OnCerrar="() => _modalRetirar = false" />
+}
+
+@code {
+    private const string FiltroTodas = "todas";
+    private const string FiltroTenant = "tenant";
+
+    [Parameter, EditorRequired] public UrgenciasPermisos Permisos { get; set; } = default!;
+    [Parameter, EditorRequired] public IReadOnlyList<SucursalDto> Sedes { get; set; } = [];
+
+    private string _filtro = FiltroTodas;
+    private bool _soloActivos, _busy, _modalAprobar, _modalRetirar, _ordenAsc = true;
+    private string? _error, _ok, _nuevaError;
+    private List<ProtocoloTriajeVersionDto> _lista = [];
+    private List<FormDefinitionDto> _forms = [];
+    /// <summary>PuedeAprobar por sede; el default del tenant va con Guid.Empty (Dictionary no admite clave null).</summary>
+    private readonly Dictionary<Guid, bool> _puedeAprobar = new();
+
+    private static Guid Clave(Guid? sucursalId) => sucursalId ?? Guid.Empty;
+    private ProtocoloTriajeVersionDto? _sel;
+    private NuevaForm? _nueva;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _forms = (await Forms.ListAsync())
+                .Where(f => f.Activo && string.Equals(f.Tipo?.Trim(), ProtocoloTriajeService.TipoFormulario, StringComparison.OrdinalIgnoreCase))
+                .OrderBy(f => f.Nombre, StringComparer.OrdinalIgnoreCase).ToList();
+            await RecargarAsync();
+        }
+        catch (Exception ex) { _error = ex.Message; }
+    }
+
+    private static string Poblacion(PoblacionTriaje p) => p switch
+    {
+        PoblacionTriaje.General => "General",
+        PoblacionTriaje.Adulto => "Adulto",
+        PoblacionTriaje.Pediatria => "Pediatria",
+        PoblacionTriaje.Obstetricia => "Obstetricia",
+        PoblacionTriaje.Trauma => "Trauma",
+        _ => p.ToString(),
+    };
+
+    private string MotivoNoAprueba(ProtocoloTriajeVersionDto v) => !Permisos.ProtocoloAprobar
+        ? "No tienes el permiso \"Urgencias - Aprobar versiones de protocolo y politica\" (urgencias.protocolo_aprobar). Editar (cfg-urgencias) no da derecho a aprobar."
+        : $"No eres aprobador clinico de triaje para {(v.SucursalNombre ?? "el default del tenant")}. Pide que te agreguen en Aprobadores clinicos.";
+
+    private async Task OnFiltro(ChangeEventArgs e)
+    {
+        _filtro = e.Value?.ToString() ?? FiltroTodas;
+        _sel = null;
+        await RecargarAsync();
+    }
+
+    private async Task OnSoloActivos(ChangeEventArgs e)
+    {
+        _soloActivos = e.Value is true;
+        await RecargarAsync();
+    }
+
+    private async Task RecargarAsync()
+    {
+        _busy = true;
+        try
+        {
+            Guid? sede = Guid.TryParse(_filtro, out var g) ? g : null;
+            var lista = await Svc.ListarAsync(sede, _soloActivos);
+            _lista = _filtro == FiltroTenant ? lista.Where(v => v.SucursalId is null).ToList() : lista.ToList();
+            _puedeAprobar.Clear();
+            if (Permisos.ProtocoloAprobar)
+            {
+                foreach (var s in _lista.Select(v => v.SucursalId).Distinct())
+                {
+                    _puedeAprobar[Clave(s)] = await Aprobacion.PuedeAprobarUsuarioActualAsync(AmbitosAprobacion.TriajeProtocolo, s);
+                }
+            }
+            if (_sel is not null) { _sel = _lista.FirstOrDefault(v => v.Id == _sel.Id) ?? await Svc.GetAsync(_sel.Id); }
+        }
+        catch (Exception ex) { _error = ex.Message; }
+        finally { _busy = false; }
+    }
+
+    private async Task Abrir(ProtocoloTriajeVersionDto v)
+    {
+        _error = _ok = null;
+        _sel = v;
+        _ordenAsc = (v.SucursalId is Guid s ? await Politicas.GetAsync(s) : await Politicas.GetDelTenantAsync()).OrdenNivelesAscendente;
+        if (Permisos.ProtocoloAprobar && !_puedeAprobar.ContainsKey(Clave(v.SucursalId)))
+        {
+            _puedeAprobar[Clave(v.SucursalId)] = await Aprobacion.PuedeAprobarUsuarioActualAsync(AmbitosAprobacion.TriajeProtocolo, v.SucursalId);
+        }
+    }
+
+    private void AbrirNueva(ProtocoloTriajeVersionDto v)
+    {
+        _nuevaError = null;
+        Guid? sedeFiltro = Guid.TryParse(_filtro, out var g) ? g : v.SucursalId;
+        _nueva = new NuevaForm
+        {
+            Origen = v, Sede = sedeFiltro?.ToString() ?? "", Codigo = v.Codigo, Poblacion = v.Poblacion, Nombre = v.Nombre,
+            FormId = v.FormDefinitionId,
+        };
+    }
+
+    private async Task CrearVersion()
+    {
+        if (_nueva is null) { return; }
+        _busy = true;
+        _nuevaError = null;
+        try
+        {
+            Guid? sede = Guid.TryParse(_nueva.Sede, out var g) ? g : null;
+            var creada = await Svc.CrearVersionAsync(new CrearVersionProtocoloCmd(_nueva.Origen.Id, sede, _nueva.Codigo, _nueva.Poblacion, _nueva.Nombre,
+                _nueva.FormId, null, null));
+            _nueva = null;
+            await RecargarAsync();
+            await Abrir(creada);
+            _ok = $"Version {creada.Codigo} v{creada.Version} creada en Borrador.";
+        }
+        catch (InvalidOperationException ex) { _nuevaError = ex.Message; }
+        finally { _busy = false; }
+    }
+
+    private async Task GuardarBorrador(ActualizarProtocoloCmd cmd)
+    {
+        _error = _ok = null;
+        try
+        {
+            _sel = await Svc.ActualizarBorradorAsync(cmd);
+            _ok = "Borrador guardado.";
+            await RecargarAsync();
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+        // El editor llama por Func (no EventCallback): sin esto el padre no se repinta (lista y mensaje).
+        StateHasChanged();
+    }
+
+    private async Task AprobarAsync(Guid id, string acta)
+    {
+        _error = _ok = null;
+        _sel = await Svc.AprobarAsync(id, acta);   // InvalidOperationException la muestra el modal
+        _ok = "Version aprobada.";
+        await RecargarAsync();
+    }
+
+    private async Task Activar()
+    {
+        if (_sel is null) { return; }
+        _error = _ok = null;
+        _busy = true;
+        try
+        {
+            _sel = await Svc.ActivarAsync(_sel.Id);
+            _ok = $"{_sel.Codigo} v{_sel.Version} activo para {(_sel.SucursalNombre ?? "el default del tenant")}. Si habia otra version activa de esa sede y poblacion, quedo retirada.";
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+        finally { _busy = false; }
+        await RecargarAsync();
+    }
+
+    private async Task RetirarAsync(Guid id, string motivo)
+    {
+        _error = _ok = null;
+        _sel = await Svc.RetirarAsync(id, motivo);
+        _ok = "Version retirada.";
+        await RecargarAsync();
+    }
+
+    private sealed class NuevaForm
+    {
+        public ProtocoloTriajeVersionDto Origen { get; set; } = default!;
+        public string Sede { get; set; } = "";
+        public string Codigo { get; set; } = "";
+        public PoblacionTriaje Poblacion { get; set; }
+        public string Nombre { get; set; } = "";
+        public Guid FormId { get; set; }
+    }
+}

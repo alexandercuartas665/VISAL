@@ -1,0 +1,63 @@
+@*
+    Capa 8 Ola 2B: modal de confirmacion con motivo obligatorio (Retirar protocolo, Inactivar aprobador). El que llama
+    ejecuta la accion; si lanza InvalidOperationException el mensaje se muestra aqui y el modal sigue abierto.
+*@
+
+<div class="gca-backdrop" @onclick="Cancelar"></div>
+<div class="gca-modal" role="dialog" aria-label="@Titulo">
+    <div class="gca-h">
+        <h3>@Titulo</h3>
+        <button class="gca-close" @onclick="Cancelar" aria-label="Cerrar">&times;</button>
+    </div>
+    <div class="gca-body">
+        @if (!string.IsNullOrWhiteSpace(Descripcion)) { <p class="gca-txt">@Descripcion</p> }
+        <label class="gca-lbl">Motivo (obligatorio)</label>
+        <textarea class="form-control form-control-sm" rows="3" maxlength="500" @bind="_motivo" @bind:event="oninput" disabled="@_busy"></textarea>
+        @if (_error is not null) { <div class="ase-alert" style="margin-top:8px;">@_error</div> }
+    </div>
+    <div class="gca-foot">
+        <button class="btn btn-outline-secondary btn-sm" @onclick="Cancelar" disabled="@_busy">Cancelar</button>
+        <button class="btn btn-danger btn-sm" @onclick="Confirmar" disabled="@(_busy || string.IsNullOrWhiteSpace(_motivo))">@BotonTexto</button>
+    </div>
+</div>
+
+<style>
+    .gca-backdrop { position: fixed; inset: 0; background: rgba(15,23,42,.45); z-index: 1060; }
+    .gca-modal { position: fixed; top: 50%; left: 50%; transform: translate(-50%,-50%); width: 520px; max-width: 95vw; max-height: 90vh;
+        background: #fff; border-radius: 12px; box-shadow: 0 20px 60px rgba(15,23,42,.25); z-index: 1061; display: flex; flex-direction: column; }
+    .gca-h { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; border-bottom: 1px solid #e2e8f0; }
+    .gca-h h3 { margin: 0; font-size: 16px; font-weight: 700; color: #0f172a; }
+    .gca-close { background: none; border: none; font-size: 22px; line-height: 1; cursor: pointer; color: #64748b; }
+    .gca-body { padding: 16px 18px; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
+    .gca-txt { margin: 0 0 6px; font-size: 13.5px; color: #334155; }
+    .gca-lbl { font-size: 12.5px; color: #334155; font-weight: 600; }
+    .gca-foot { padding: 12px 18px; border-top: 1px solid #e2e8f0; display: flex; justify-content: flex-end; gap: 8px; }
+</style>
+
+@code {
+    [Parameter, EditorRequired] public string Titulo { get; set; } = "";
+    [Parameter] public string? Descripcion { get; set; }
+    [Parameter] public string BotonTexto { get; set; } = "Confirmar";
+    [Parameter, EditorRequired] public Func<string, Task> OnConfirmar { get; set; } = default!;
+    [Parameter] public EventCallback OnCerrar { get; set; }
+
+    private bool _busy;
+    private string _motivo = "";
+    private string? _error;
+
+    private async Task Confirmar()
+    {
+        if (string.IsNullOrWhiteSpace(_motivo)) { return; }
+        _busy = true;
+        _error = null;
+        try
+        {
+            await OnConfirmar(_motivo.Trim());
+            await OnCerrar.InvokeAsync();
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+        finally { _busy = false; }
+    }
+
+    private Task Cancelar() => _busy ? Task.CompletedTask : OnCerrar.InvokeAsync();
+}

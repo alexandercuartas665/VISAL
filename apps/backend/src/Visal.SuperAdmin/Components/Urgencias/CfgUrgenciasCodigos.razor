@@ -1,0 +1,285 @@
+@using System.Text.Json
+@using System.Text.Json.Nodes
+@using System.Text.RegularExpressions
+@using Visal.Application.Tenancy
+@using Visal.Application.Urgencias
+@inject ICodigoActivacionService Svc
+@inject IUrgenciasPolicyService Politicas
+
+@*
+    Capa 8 Ola 2B, wireframe C4 (doc 4 seccion 5.8, D17, D43): catalogo CodigoActivacionTipo (alta/edicion, nunca
+    DELETE: Activo = false; Codigo inmutable) y checklists por codigo en UrgenciasPolicy.CodigosChecklistJson de la
+    politica de la sede: {"Sepsis":[{"hito":"lactato","objetivoMin":60,"obligatorio":true}]}. Guardar un checklist
+    pasa por SaveAsync (deja la politica en Borrador si estaba Aprobada). Hitos en snake_case ASCII; solo codigos
+    activos del catalogo.
+*@
+
+<div class="ase-card">
+    <div class="ase-card-h urc-sel-h">
+        <span>Catalogo de codigos de activacion</span>
+        <button class="btn btn-primary btn-sm" @onclick="() => AbrirTipo(null)" disabled="@_busy">+ Tipo de codigo</button>
+    </div>
+    @if (_error is not null) { <div class="ase-alert" style="margin:10px 14px;">@_error</div> }
+    @if (_ok is not null) { <div class="ase-ok" style="margin:10px 14px;">@_ok</div> }
+    <table class="table table-sm urc-tbl">
+        <thead><tr><th>Orden</th><th>Codigo</th><th>Nombre</th><th>Color</th><th>Requiere episodio</th><th>Estado</th><th></th></tr></thead>
+        <tbody>
+            @foreach (var t in _tipos)
+            {
+                <tr class="@(t.Activo ? "" : "urc-ret")">
+                    <td>@t.Orden</td>
+                    <td><b>@t.Codigo</b> @if (t.EsSeed) { <span class="urc-chip">Seed</span> }</td>
+                    <td>@t.Nombre</td>
+                    <td>@if (t.Color is not null) { <span class="urc-color" style="background:@t.Color;"></span> @t.Color }</td>
+                    <td>@(t.RequiereEpisodio ? "Si" : "No")</td>
+                    <td>@(t.Activo ? "Activo" : "Inactivo")</td>
+                    <td class="urc-acc">
+                        <button class="btn btn-link btn-sm" @onclick="() => AbrirTipo(t)" disabled="@_busy">Editar</button>
+                        <button class="btn btn-link btn-sm" @onclick="() => CambiarActivo(t)" disabled="@_busy">@(t.Activo ? "Inactivar" : "Reactivar")</button>
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+
+<div class="ase-card">
+    <div class="urc-barra">
+        <span class="urc-tit">Checklists por codigo</span>
+        <label class="urc-lbl">Politica de
+            <select class="form-select form-select-sm" value="@_filtro" @onchange="OnFiltro" disabled="@_busy">
+                <option value="">Default del tenant</option>
+                @foreach (var s in Sedes) { <option value="@s.Id">@s.Nombre (@s.Codigo)</option> }
+            </select>
+        </label>
+        <label class="urc-lbl">Codigo
+            <select class="form-select form-select-sm" value="@_codigoSel" @onchange="OnCodigo">
+                @foreach (var t in _tipos.Where(t => t.Activo)) { <option value="@t.Codigo">@t.Nombre (@t.Codigo)</option> }
+            </select>
+        </label>
+    </div>
+    @if (_ckError is not null) { <div class="ase-alert" style="margin:0 14px 10px;">@_ckError</div> }
+    @if (_ckOk is not null) { <div class="ase-ok" style="margin:0 14px 10px;">@_ckOk</div> }
+    @if (_politica is not null && _filtro != "" && _politica.Origen != UrgenciasPolicyOrigen.Sede)
+    {
+        <div class="urc-aviso">La sede no tiene politica propia (usa la del tenant). Crea su fila propia en la pestana Politica para darle checklists propios (D43: p.ej. el codigo obstetrico solo en la sede que lo atiende).</div>
+        @Hitos(soloLectura: true)
+    }
+    else if (_politica is not null)
+    {
+        @Hitos(soloLectura: false)
+        <div class="urc-pie" style="padding:0 14px 12px;">
+            <button class="btn btn-outline-secondary btn-sm" @onclick="AgregarHito" disabled="@(_busy || string.IsNullOrEmpty(_codigoSel))">+ Hito</button>
+            <button class="btn btn-primary btn-sm" @onclick="GuardarChecklist" disabled="@(_busy || string.IsNullOrEmpty(_codigoSel))">Guardar checklist</button>
+        </div>
+        <small class="text-muted" style="padding:0 14px 12px;display:block;">Cambiar un checklist no altera los codigos ya activados (copian el checklist al activarse). Guardar deja la politica en Borrador si estaba aprobada.</small>
+    }
+</div>
+
+@if (_edit is not null)
+{
+    <div class="gca-backdrop" @onclick="() => _edit = null"></div>
+    <div class="gca-modal" role="dialog" aria-label="Tipo de codigo" style="width:480px;">
+        <div class="gca-h">
+            <h3>@(_edit.Id == Guid.Empty ? "Nuevo tipo de codigo" : "Editar " + _edit.Codigo)</h3>
+            <button class="gca-close" @onclick="() => _edit = null">&times;</button>
+        </div>
+        <div class="gca-body">
+            <label class="gca-lbl">Codigo (letras, numeros, - y _; no se cambia despues)</label>
+            <input class="form-control form-control-sm" maxlength="40" @bind="_edit.Codigo" disabled="@(_edit.Id != Guid.Empty)" />
+            <label class="gca-lbl">Nombre</label>
+            <input class="form-control form-control-sm" maxlength="200" @bind="_edit.Nombre" />
+            <label class="gca-lbl">Color</label>
+            <input type="color" class="form-control form-control-sm form-control-color" @bind="_edit.Color" />
+            <label class="gca-lbl">Orden</label>
+            <input type="number" class="form-control form-control-sm" @bind="_edit.Orden" />
+            <label class="ase-chk"><input type="checkbox" @bind="_edit.RequiereEpisodio" /> <span>Requiere episodio</span></label>
+            <label class="ase-chk"><input type="checkbox" @bind="_edit.Activo" /> <span>Activo</span></label>
+            @if (_editError is not null) { <div class="ase-alert" style="margin-top:8px;">@_editError</div> }
+        </div>
+        <div class="gca-foot">
+            <button class="btn btn-outline-secondary btn-sm" @onclick="() => _edit = null" disabled="@_busy">Cancelar</button>
+            <button class="btn btn-primary btn-sm" @onclick="GuardarTipo" disabled="@_busy">Guardar</button>
+        </div>
+    </div>
+}
+
+@code {
+    private static readonly Regex HitoValido = new("^[a-z0-9_]+$", RegexOptions.CultureInvariant);
+
+    [Parameter, EditorRequired] public IReadOnlyList<SucursalDto> Sedes { get; set; } = [];
+
+    private bool _busy;
+    private string? _error, _ok, _editError, _ckError, _ckOk;
+    private List<CodigoActivacionTipoDto> _tipos = [];
+    private TipoForm? _edit;
+    private string _filtro = "", _codigoSel = "";
+    private UrgenciasPolicyDto? _politica;
+    private JsonObject _checklists = new();
+    private List<HitoFila> _hitos = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        await CargarTiposAsync();
+        _codigoSel = _tipos.FirstOrDefault(t => t.Activo)?.Codigo ?? "";
+        await CargarPoliticaAsync();
+    }
+
+    private async Task CargarTiposAsync()
+    {
+        try { _tipos = (await Svc.ListarTiposAsync(soloActivos: false)).OrderBy(t => t.Orden).ThenBy(t => t.Codigo, StringComparer.Ordinal).ToList(); }
+        catch (Exception ex) { _error = ex.Message; }
+    }
+
+    private void AbrirTipo(CodigoActivacionTipoDto? t)
+    {
+        _editError = null;
+        _edit = t is null
+            ? new TipoForm { Orden = (_tipos.Count == 0 ? 0 : _tipos.Max(x => x.Orden)) + 1, Activo = true, RequiereEpisodio = true, Color = "#64748b" }
+            : new TipoForm { Id = t.Id, Codigo = t.Codigo, Nombre = t.Nombre, Color = t.Color ?? "#64748b", Activo = t.Activo, EsSeed = t.EsSeed,
+                RequiereEpisodio = t.RequiereEpisodio, Orden = t.Orden };
+    }
+
+    private async Task GuardarTipo()
+    {
+        if (_edit is null) { return; }
+        _busy = true;
+        _editError = null;
+        try
+        {
+            var g = await Svc.GuardarTipoAsync(new CodigoActivacionTipoDto(_edit.Id, _edit.Codigo, _edit.Nombre, _edit.Color, _edit.Activo, _edit.EsSeed,
+                _edit.RequiereEpisodio, _edit.Orden));
+            _edit = null;
+            _ok = $"Codigo {g.Codigo} guardado.";
+            await CargarTiposAsync();
+        }
+        catch (InvalidOperationException ex) { _editError = ex.Message; }
+        finally { _busy = false; }
+    }
+
+    private async Task CambiarActivo(CodigoActivacionTipoDto t)
+    {
+        _busy = true;
+        _error = _ok = null;
+        try
+        {
+            await Svc.GuardarTipoAsync(t with { Activo = !t.Activo });
+            _ok = $"Codigo {t.Codigo} {(t.Activo ? "inactivado (se conservan sus registros)" : "reactivado")}.";
+            await CargarTiposAsync();
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+        finally { _busy = false; }
+    }
+
+    private async Task OnFiltro(ChangeEventArgs e)
+    {
+        _filtro = e.Value?.ToString() ?? "";
+        await CargarPoliticaAsync();
+    }
+
+    private void OnCodigo(ChangeEventArgs e)
+    {
+        _codigoSel = e.Value?.ToString() ?? "";
+        _ckError = _ckOk = null;
+        LeerHitos();
+    }
+
+    private async Task CargarPoliticaAsync()
+    {
+        _ckError = _ckOk = null;
+        try
+        {
+            _politica = Guid.TryParse(_filtro, out var s) ? await Politicas.GetAsync(s) : await Politicas.GetDelTenantAsync();
+            _checklists = new JsonObject();
+            if (!string.IsNullOrWhiteSpace(_politica.CodigosChecklistJson))
+            {
+                try { _checklists = JsonNode.Parse(_politica.CodigosChecklistJson) as JsonObject ?? new JsonObject(); }
+                catch (JsonException) { _ckError = "El checklist guardado no es un JSON valido; al guardar se reemplaza el de este codigo."; }
+            }
+            LeerHitos();
+        }
+        catch (Exception ex) { _ckError = ex.Message; }
+    }
+
+    private void LeerHitos()
+    {
+        _hitos = [];
+        if (_checklists[_codigoSel] is not JsonArray arr) { return; }
+        foreach (var n in arr.OfType<JsonObject>())
+        {
+            _hitos.Add(new HitoFila
+            {
+                Hito = n["hito"] is JsonValue h && h.TryGetValue<string>(out var s) ? s : "",
+                ObjetivoMin = n["objetivoMin"] is JsonValue m && m.TryGetValue<int>(out var i) ? i : null,
+                Obligatorio = n["obligatorio"] is JsonValue o && o.TryGetValue<bool>(out var b) && b,
+            });
+        }
+    }
+
+    private void AgregarHito() => _hitos.Add(new HitoFila { Obligatorio = true });
+
+    private async Task GuardarChecklist()
+    {
+        if (_politica is null || string.IsNullOrEmpty(_codigoSel)) { return; }
+        _ckError = _ckOk = null;
+        var arr = new JsonArray();
+        var vistos = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var h in _hitos)
+        {
+            var hito = (h.Hito ?? "").Trim();
+            if (hito.Length == 0) { continue; }
+            if (!HitoValido.IsMatch(hito)) { _ckError = $"El hito \"{hito}\" debe ir en minusculas, numeros y guion bajo (p.ej. toma_lactato)."; return; }
+            if (!vistos.Add(hito)) { _ckError = $"El hito \"{hito}\" esta repetido."; return; }
+            var o = new JsonObject { ["hito"] = hito, ["obligatorio"] = h.Obligatorio };
+            if (h.ObjetivoMin is int min) { o["objetivoMin"] = min; }
+            arr.Add(o);
+        }
+        var nuevo = (JsonObject)_checklists.DeepClone();
+        if (arr.Count == 0) { nuevo.Remove(_codigoSel); } else { nuevo[_codigoSel] = arr; }
+        _busy = true;
+        try
+        {
+            Guid? sede = Guid.TryParse(_filtro, out var s) ? s : null;
+            var g = await Politicas.SaveAsync(_politica with { SucursalId = sede, CodigosChecklistJson = nuevo.Count == 0 ? null : nuevo.ToJsonString() });
+            await CargarPoliticaAsync();
+            _ckOk = $"Checklist de {_codigoSel} guardado.{(g.Estado == Visal.Domain.Enums.ProtocoloEstado.Borrador ? " La politica queda en Borrador." : "")}";
+        }
+        catch (InvalidOperationException ex) { _ckError = ex.Message; }
+        finally { _busy = false; }
+    }
+
+    private RenderFragment Hitos(bool soloLectura) =>@<table class="table table-sm urc-tbl">
+        <thead><tr><th>Hito</th><th>Objetivo (min)</th><th>Obligatorio</th><th></th></tr></thead>
+        <tbody>
+            @if (_hitos.Count == 0) { <tr><td colspan="4" class="text-muted">Sin hitos para este codigo.</td></tr> }
+            @foreach (var h in _hitos)
+            {
+                <tr>
+                    <td><input class="form-control form-control-sm" maxlength="60" @bind="h.Hito" disabled="@soloLectura" /></td>
+                    <td><input type="number" min="0" class="form-control form-control-sm" style="width:110px;" @bind="h.ObjetivoMin" disabled="@soloLectura" /></td>
+                    <td><input type="checkbox" @bind="h.Obligatorio" disabled="@soloLectura" /></td>
+                    <td>@if (!soloLectura) { <button class="btn btn-link btn-sm text-danger" @onclick="() => _hitos.Remove(h)">Quitar</button> }</td>
+                </tr>
+            }
+        </tbody>
+    </table>;
+
+    private sealed class TipoForm
+    {
+        public Guid Id { get; set; }
+        public string Codigo { get; set; } = "";
+        public string Nombre { get; set; } = "";
+        public string Color { get; set; } = "#64748b";
+        public bool Activo { get; set; }
+        public bool EsSeed { get; set; }
+        public bool RequiereEpisodio { get; set; }
+        public int Orden { get; set; }
+    }
+
+    private sealed class HitoFila
+    {
+        public string? Hito { get; set; }
+        public int? ObjetivoMin { get; set; }
+        public bool Obligatorio { get; set; }
+    }
+}

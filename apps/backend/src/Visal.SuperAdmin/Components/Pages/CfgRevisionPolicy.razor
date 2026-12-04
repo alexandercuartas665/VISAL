@@ -449,8 +449,9 @@ else if (_policy is not null)
             _bloqueo = new Dictionary<string, int>(dto.AuditoriaIaBloqueo ?? new Dictionary<string, int>(), StringComparer.OrdinalIgnoreCase);
             try
             {
-                // Formatos clinicos activos (sin las ordenes ni escalas/consentimientos).
-                var excluir = new[] { "FORMATO", "ESCALAS", "CONSENTIMIENTO" };
+                // Formatos clinicos activos (sin las ordenes ni escalas/consentimientos). IMP-06 (Capa 8 Ola 2B):
+                // tampoco los formularios de triaje; no son historias que audite la IA.
+                var excluir = new[] { "FORMATO", "ESCALAS", "CONSENTIMIENTO", Visal.Application.Urgencias.ProtocoloTriajeService.TipoFormulario };
                 _formatos = (await FormsSvc.ListAsync())
                     .Where(f => f.Activo && !string.IsNullOrWhiteSpace(f.Codigo)
                                 && !excluir.Contains((f.Tipo ?? "").Trim().ToUpperInvariant()))

@@ -1,0 +1,121 @@
+@page "/config/urgencias"
+@attribute [Authorize]
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@using Visal.Application.Tenancy
+@using Visal.Application.Urgencias
+@using Visal.SuperAdmin.Components.Urgencias
+@inject ISucursalService Sucursales
+
+@*
+    Capa 8 Ola 2B (doc 4 seccion 5.8, wireframes C1-C4): configuracion de urgencias por sede. Gate de la pagina:
+    cfg-urgencias (Owner/Admin/SuperAdmin implicito), FAIL-CLOSED via UrgenciasPermisos leido del ClaimsPrincipal del
+    servidor. cfg-urgencias edita y NO aprueba: los botones Aprobar exigen ademas urgencias.protocolo_aprobar
+    (explicito) y ser aprobador clinico del ambito y la sede (IAprobacionClinicaService; el servicio lo revalida).
+*@
+
+<PageTitle>Configuracion de urgencias - Visal</PageTitle>
+
+<div class="ase-head">
+    <div>
+        <div class="ase-eyebrow">Configuracion de la Entidad</div>
+        <h1 class="ase-title">Configuracion de urgencias</h1>
+        <small class="text-muted">Protocolos de triaje por sede, politica de urgencias y catalogo de codigos. Nada clinico se activa sin aprobacion.</small>
+    </div>
+</div>
+
+@if (_cargando)
+{
+    <div class="ase-card"><div class="ase-empty">Cargando...</div></div>
+}
+else if (_perm is null || !_perm.CfgUrgencias)
+{
+    <div class="ase-card"><div class="ase-empty">No tienes el permiso "Configuracion de urgencias" (cfg-urgencias). Pidelo al administrador de la entidad.</div></div>
+}
+else
+{
+    @if (_error is not null) { <div class="ase-alert">@_error</div> }
+    <div class="urc-tabs" role="tablist">
+        <button class="urc-tab @(_tab == "protocolos" ? "sel" : "")" role="tab" @onclick='() => _tab = "protocolos"'>Protocolos</button>
+        <button class="urc-tab @(_tab == "politica" ? "sel" : "")" role="tab" @onclick='() => _tab = "politica"'>Politica</button>
+        <button class="urc-tab @(_tab == "codigos" ? "sel" : "")" role="tab" @onclick='() => _tab = "codigos"'>Codigos</button>
+    </div>
+    @switch (_tab)
+    {
+        case "politica":
+            <CfgUrgenciasPolitica Permisos="_perm" Sedes="_sedes" />
+            break;
+        case "codigos":
+            <CfgUrgenciasCodigos Sedes="_sedes" />
+            break;
+        default:
+            <CfgUrgenciasProtocolos Permisos="_perm" Sedes="_sedes" />
+            break;
+    }
+}
+
+<style>
+    .urc-tabs { display: flex; gap: 4px; border-bottom: 2px solid #e2e8f0; margin: 4px 0 12px; }
+    .urc-tab { border: none; background: none; padding: 7px 16px; font-size: 13.5px; color: #475569; border-bottom: 2px solid transparent; margin-bottom: -2px; }
+    .urc-tab.sel { color: #1e3a8a; border-bottom-color: #1e3a8a; font-weight: 600; }
+    .urc-barra { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; padding: 10px 14px; }
+    .urc-lbl { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: #334155; margin: 0; }
+    .urc-lbl select { width: auto; min-width: 220px; }
+    .urc-tit { font-weight: 600; font-size: 13.5px; color: #0f172a; }
+    .urc-link { font-size: 12.5px; }
+    .urc-tbl td, .urc-tbl th { vertical-align: middle; font-size: 12.5px; }
+    .urc-tbl { margin: 0; }
+    .urc-sel { background: #eef2ff; }
+    .urc-ret { opacity: .55; }
+    .urc-acc { white-space: nowrap; text-align: right; }
+    .urc-apr { font-size: 11.5px; color: #475569; }
+    .urc-est { font-size: 11px; border-radius: 999px; padding: 1px 9px; background: #e2e8f0; color: #334155; white-space: nowrap; font-weight: 400; }
+    .urc-est-0 { background: #fef9c3; color: #854d0e; }
+    .urc-est-1 { background: #dbeafe; color: #1e40af; }
+    .urc-est-2 { background: #dcfce7; color: #166534; }
+    .urc-est-3 { background: #e5e7eb; color: #374151; }
+    .urc-chip { font-size: 10.5px; border: 1px solid #cbd5e1; border-radius: 999px; padding: 0 7px; margin-left: 4px; color: #475569; }
+    .urc-color { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: middle; border: 1px solid #cbd5e1; }
+    .urc-sel-h { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .urc-sel-acc { display: flex; gap: 6px; flex-wrap: wrap; }
+    .urc-aviso { margin: 8px 14px; font-size: 12.5px; color: #92400e; background: #fff7ed; border: 1px solid #fdba74; border-radius: 6px; padding: 6px 10px; }
+    .urc-aviso-ok { color: #166534; background: #f0fdf4; border-color: #86efac; }
+    .urc-banner-rojo { background: #fef2f2; border: 1px solid #fca5a5; color: #991b1b; border-radius: 8px; padding: 9px 12px; margin-bottom: 12px; font-size: 13px; }
+    .urc-fs { border: none; padding: 0; margin: 0; min-width: 0; }
+    .urc-body { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px 14px; }
+    .urc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+    .urc-grid label { display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; color: #334155; }
+    .urc-pie { display: flex; justify-content: flex-end; gap: 8px; margin: 4px 0 12px; }
+    .gca-backdrop { position: fixed; inset: 0; background: rgba(15,23,42,.45); z-index: 1060; }
+    .gca-modal { position: fixed; top: 50%; left: 50%; transform: translate(-50%,-50%); width: 520px; max-width: 95vw; max-height: 90vh;
+        background: #fff; border-radius: 12px; box-shadow: 0 20px 60px rgba(15,23,42,.25); z-index: 1061; display: flex; flex-direction: column; }
+    .gca-h { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; border-bottom: 1px solid #e2e8f0; }
+    .gca-h h3 { margin: 0; font-size: 16px; font-weight: 700; color: #0f172a; }
+    .gca-close { background: none; border: none; font-size: 22px; line-height: 1; cursor: pointer; color: #64748b; }
+    .gca-body { padding: 16px 18px; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
+    .gca-txt { margin: 0 0 6px; font-size: 13.5px; color: #334155; }
+    .gca-lbl { font-size: 12.5px; color: #334155; font-weight: 600; }
+    .gca-foot { padding: 12px 18px; border-top: 1px solid #e2e8f0; display: flex; justify-content: flex-end; gap: 8px; }
+</style>
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState>? AuthState { get; set; }
+
+    private bool _cargando = true;
+    private string? _error;
+    private string _tab = "protocolos";
+    private UrgenciasPermisos? _perm;
+    private List<SucursalDto> _sedes = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            if (AuthState is null) { return; }
+            _perm = UrgenciasPermisos.Desde((await AuthState).User);
+            if (!_perm.CfgUrgencias) { return; }
+            _sedes = (await Sucursales.ListAsync(soloActivas: true)).OrderBy(s => s.Nombre, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+        catch (Exception ex) { _error = ex.Message; }
+        finally { _cargando = false; }
+    }
+}

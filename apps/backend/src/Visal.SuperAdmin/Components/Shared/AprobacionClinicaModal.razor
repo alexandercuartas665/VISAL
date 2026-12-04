@@ -1,0 +1,102 @@
+@using Visal.Application.Common
+@inject IUploadStorage Uploads
+
+@*
+    Capa 8 Ola 2B (gobierno de aprobacion clinica, ADR-001 seccion 3; COMPARTIDO con Capa 9+): modal "Aprobar" con
+    acta. Sube el PDF a IUploadStorage (uploads/gobierno-clinico) y entrega la ruta al que llama, que invoca el
+    AprobarAsync de su servicio. El aprobador lo pone el servicio (TenantUser actual); aqui no se digita nombre ni
+    cargo. Este modal NO es el gate: el boton que lo abre se habilita con el permiso de aprobar + PuedeAprobar, y el
+    servicio vuelve a validar la fila de aprobador.
+*@
+
+<div class="gca-backdrop" @onclick="Cancelar"></div>
+<div class="gca-modal" role="dialog" aria-label="@Titulo">
+    <div class="gca-h">
+        <h3>@Titulo</h3>
+        <button class="gca-close" @onclick="Cancelar" aria-label="Cerrar">&times;</button>
+    </div>
+    <div class="gca-body">
+        <p class="gca-txt">@Descripcion</p>
+        <label class="gca-lbl">Acta de aprobacion (PDF, maximo 10 MB)</label>
+        <InputFile OnChange="OnActa" accept="application/pdf" class="form-control form-control-sm" disabled="@_busy" />
+        @if (_url is not null) { <div class="gca-ok">Acta cargada: @_nombre</div> }
+        @if (_error is not null) { <div class="ase-alert" style="margin-top:8px;">@_error</div> }
+        <small class="gca-nota">Quedas registrado como aprobador con la fecha y hora de hoy. La aprobacion se audita.</small>
+    </div>
+    <div class="gca-foot">
+        <button class="btn btn-outline-secondary btn-sm" @onclick="Cancelar" disabled="@_busy">Cancelar</button>
+        <button class="btn btn-success btn-sm" @onclick="Confirmar" disabled="@(_busy || _url is null)">Aprobar</button>
+    </div>
+</div>
+
+<style>
+    .gca-backdrop { position: fixed; inset: 0; background: rgba(15,23,42,.45); z-index: 1060; }
+    .gca-modal { position: fixed; top: 50%; left: 50%; transform: translate(-50%,-50%); width: 520px; max-width: 95vw; max-height: 90vh;
+        background: #fff; border-radius: 12px; box-shadow: 0 20px 60px rgba(15,23,42,.25); z-index: 1061; display: flex; flex-direction: column; }
+    .gca-h { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; border-bottom: 1px solid #e2e8f0; }
+    .gca-h h3 { margin: 0; font-size: 16px; font-weight: 700; color: #0f172a; }
+    .gca-close { background: none; border: none; font-size: 22px; line-height: 1; cursor: pointer; color: #64748b; }
+    .gca-body { padding: 16px 18px; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
+    .gca-txt { margin: 0 0 6px; font-size: 13.5px; color: #334155; }
+    .gca-lbl { font-size: 12.5px; color: #334155; font-weight: 600; }
+    .gca-ok { font-size: 12.5px; color: #166534; }
+    .gca-nota { color: #64748b; }
+    .gca-foot { padding: 12px 18px; border-top: 1px solid #e2e8f0; display: flex; justify-content: flex-end; gap: 8px; }
+</style>
+
+@code {
+    private const long MaxBytes = 10 * 1024 * 1024;
+
+    [Parameter, EditorRequired] public string Titulo { get; set; } = "";
+    [Parameter] public string Descripcion { get; set; } = "";
+    /// <summary>Prefijo del nombre del archivo (p.ej. "triaje-protocolo"); solo ASCII.</summary>
+    [Parameter, EditorRequired] public string Prefijo { get; set; } = "";
+    [Parameter, EditorRequired] public Guid ObjetoId { get; set; }
+    /// <summary>Recibe la ruta del acta; lanza InvalidOperationException con el mensaje para el usuario si falla.</summary>
+    [Parameter, EditorRequired] public Func<string, Task> OnAprobar { get; set; } = default!;
+    [Parameter] public EventCallback OnCerrar { get; set; }
+
+    private bool _busy;
+    private string? _url, _nombre, _error;
+
+    private async Task OnActa(InputFileChangeEventArgs e)
+    {
+        _error = null;
+        _url = null;
+        var f = e.File;
+        if (f.Size > MaxBytes) { _error = "El acta supera 10 MB."; return; }
+        _busy = true;
+        try
+        {
+            using var ms = new MemoryStream();
+            await f.OpenReadStream(MaxBytes).CopyToAsync(ms);
+            var bytes = ms.ToArray();
+            if (bytes.Length < 5 || bytes[0] != (byte)'%' || bytes[1] != (byte)'P' || bytes[2] != (byte)'D' || bytes[3] != (byte)'F')
+            {
+                _error = "El acta debe ser un PDF.";
+                return;
+            }
+            var nombre = $"acta-{Prefijo}-{ObjetoId:N}-{DateTime.UtcNow:yyyyMMddHHmmss}.pdf";
+            _url = await Uploads.GuardarAsync("gobierno-clinico", nombre, bytes);
+            _nombre = f.Name;
+        }
+        catch (Exception ex) { _error = "No se pudo cargar el acta: " + ex.Message; }
+        finally { _busy = false; }
+    }
+
+    private async Task Confirmar()
+    {
+        if (_url is null) { return; }
+        _busy = true;
+        _error = null;
+        try
+        {
+            await OnAprobar(_url);
+            await OnCerrar.InvokeAsync();
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+        finally { _busy = false; }
+    }
+
+    private Task Cancelar() => _busy ? Task.CompletedTask : OnCerrar.InvokeAsync();
+}

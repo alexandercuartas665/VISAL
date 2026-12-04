@@ -1,0 +1,357 @@
+@using System.Globalization
+@using System.Text.Json
+@using System.Text.Json.Nodes
+@using Visal.Application.GobiernoClinico
+@using Visal.Application.Tenancy
+@using Visal.Application.Urgencias
+@using Visal.Domain.Enums
+@inject IUrgenciasPolicyService Svc
+@inject IAprobacionClinicaService Aprobacion
+@inject IRolService Roles
+
+@*
+    Capa 8 Ola 2B, wireframe C3 (doc 4 seccion 5.8): politica de urgencias por sede. Resolucion sede -> tenant ->
+    defaults (IUrgenciasPolicyService.GetAsync). Una sede que hereda se ve en solo lectura con "Crear fila propia".
+    Guardar = SaveAsync (UrgenciasPolicyValidator; un cambio sobre una politica Aprobada la devuelve a Borrador).
+    Aprobar politica: permiso EXPLICITO urgencias.protocolo_aprobar Y aprobador del ambito urgencias.policy para la
+    sede; nunca por cfg-urgencias. Estado y aprobacion nunca salen del formulario.
+*@
+
+<div class="ase-card">
+    <div class="urc-barra">
+        <label class="urc-lbl">Politica de
+            <select class="form-select form-select-sm" value="@_filtro" @onchange="OnFiltro" disabled="@_busy">
+                <option value="">Default del tenant</option>
+                @foreach (var s in Sedes) { <option value="@s.Id">@s.Nombre (@s.Codigo)</option> }
+            </select>
+        </label>
+        @if (_dto is not null)
+        {
+            <span class="urc-est urc-est-@((int)_dto.Estado)">@(_dto.Origen == UrgenciasPolicyOrigen.Defaults ? "Sin guardar (valores por defecto)" : _dto.Estado.ToString())</span>
+            @if (_dto.EsSeed) { <span class="urc-chip">Seed</span> }
+            @if (Heredada) { <span class="urc-chip">Heredada @(_dto.Origen == UrgenciasPolicyOrigen.Tenant ? "del tenant" : "de los valores por defecto")</span> }
+        }
+    </div>
+    @if (_error is not null) { <div class="ase-alert" style="margin:0 14px 10px;">@_error</div> }
+    @if (_ok is not null) { <div class="ase-ok" style="margin:0 14px 10px;">@_ok</div> }
+</div>
+
+@if (_dto is not null && _f is not null)
+{
+    @if (!_dto.HabilitadoProduccion)
+    {
+        <div class="urc-banner-rojo"><b>No habilitado para produccion.</b> Urgencias funciona en modo prueba en esta sede: la politica debe estar aprobada y la sede debe tener un protocolo activo aprobado antes de habilitarla.</div>
+    }
+    @if (Heredada)
+    {
+        <div class="urc-aviso">
+            Esta sede no tiene politica propia: usa la @(_dto.Origen == UrgenciasPolicyOrigen.Tenant ? "del tenant" : "por defecto"). Se muestra en solo lectura.
+            @if (Permisos.CfgUrgencias) { <button class="btn btn-outline-primary btn-sm" style="margin-left:8px;" @onclick="CrearFilaPropia">Crear fila propia</button> }
+        </div>
+    }
+    @if (_dto.EvidenciaAprobacionUrl is not null && !Heredada)
+    {
+        <div class="urc-aviso urc-aviso-ok">Aprobada el @_dto.AprobadoEn?.ToLocalTime().ToString("yyyy-MM-dd HH:mm"). <a href="@_dto.EvidenciaAprobacionUrl" target="_blank">Ver acta</a></div>
+    }
+
+    <fieldset disabled="@(!Editable)" class="urc-fs">
+        <div class="ase-card">
+            <div class="ase-card-h">General</div>
+            <div class="urc-body">
+                <label class="ase-chk"><input type="checkbox" @bind="_f.HabilitadoProduccion" /> <span>Habilitado para produccion (requiere la politica aprobada)</span></label>
+                <label class="ase-chk"><input type="checkbox" @bind="_f.PermitirProtocoloNoAprobado" /> <span>Permitir activar protocolos no aprobados (solo en prueba; incompatible con produccion)</span></label>
+                <div class="urc-grid">
+                    <label>Intervalo del worker (seg)<input type="number" min="1" class="form-control form-control-sm" @bind="_f.WorkerIntervaloSeg" /></label>
+                    <label>Refresco del tablero (seg)<input type="number" min="1" class="form-control form-control-sm" @bind="_f.TableroRefrescoSeg" /></label>
+                </div>
+            </div>
+        </div>
+
+        <div class="ase-card">
+            <div class="ase-card-h">Constantes clinicas</div>
+            <div class="urc-body">
+                <div class="urc-grid">
+                    <label>Nivel critico maximo (este nivel y los mas urgentes)<input type="number" min="1" class="form-control form-control-sm" @bind="_f.NivelCriticoMax" /></label>
+                    <label>Critico sin ubicacion: alerta a los (min)<input type="number" min="0" class="form-control form-control-sm" @bind="_f.CriticoSinUbicacionMin" /></label>
+                    <label>Prealerta sin llegada: alerta a los (min)<input type="number" min="0" class="form-control form-control-sm" @bind="_f.PrealertaSinLlegadaMin" /></label>
+                    <label>Paciente NN prolongado (horas)<input type="number" min="0" class="form-control form-control-sm" @bind="_f.NnProlongadoHoras" /></label>
+                </div>
+                <label class="ase-chk"><input type="checkbox" @bind="_f.OrdenNivelesAscendente" /> <span>Menor numero de nivel = mas urgente</span></label>
+                <label class="ase-chk"><input type="checkbox" @bind="_f.SeguirReevaluandoEnAtencion" /> <span>Seguir exigiendo reevaluaciones cuando el paciente ya esta en atencion</span></label>
+            </div>
+        </div>
+
+        <div class="ase-card">
+            <div class="ase-card-h">Cambio de nivel y alertas</div>
+            <div class="urc-body">
+                <label class="ase-chk"><input type="checkbox" @bind="_f.OverrideRequiereSegundoUsuario" /> <span>Cambiar el nivel de triaje requiere un segundo usuario</span></label>
+                <div class="urc-grid">
+                    <label>Justificacion minima del cambio de nivel (caracteres)<input type="number" min="0" class="form-control form-control-sm" @bind="_f.OverrideMinChars" /></label>
+                    <label>Escalar alerta sin acuse a los (min)<input type="number" min="0" class="form-control form-control-sm" @bind="_f.EscalarAlertaSinAcuseMin" /></label>
+                    <label>Escalar al rol
+                        <select class="form-select form-select-sm" @bind="_f.EscalarRol">
+                            <option value="">(no escalar)</option>
+                            @foreach (var r in _roles) { <option value="@r.Id">@r.Nombre</option> }
+                        </select>
+                    </label>
+                </div>
+            </div>
+        </div>
+
+        <div class="ase-card">
+            <div class="ase-card-h">Saturacion y codigos</div>
+            <div class="urc-body">
+                <div class="urc-grid">
+                    <label>Amarilla desde (% ocupacion)<input type="number" min="0" step="1" class="form-control form-control-sm" @bind="_f.SaturacionAmarillaPct" /></label>
+                    <label>Roja desde (%)<input type="number" min="0" step="1" class="form-control form-control-sm" @bind="_f.SaturacionRojaPct" /></label>
+                    <label>Negra desde (%)<input type="number" min="0" step="1" class="form-control form-control-sm" @bind="_f.SaturacionNegraPct" /></label>
+                </div>
+                @if (!(_f.SaturacionAmarillaPct < _f.SaturacionRojaPct && _f.SaturacionRojaPct < _f.SaturacionNegraPct))
+                {
+                    <small class="text-danger">Los umbrales deben ir de menor a mayor: amarilla &lt; roja &lt; negra.</small>
+                }
+                <label class="ase-chk"><input type="checkbox" @bind="_f.SaturacionAutomatica" /> <span>Sugerir el nivel de saturacion automaticamente</span></label>
+                <label class="ase-chk"><input type="checkbox" @bind="_f.NotificarCodigosWhatsApp" /> <span>Notificar los codigos activados por WhatsApp</span></label>
+                <small class="text-muted">Los checklists de cada codigo se editan en la pestana Codigos.</small>
+            </div>
+        </div>
+
+        <div class="ase-card">
+            <div class="ase-card-h">Umbrales de indicadores</div>
+            <div class="urc-body">
+                <table class="table table-sm urc-tbl">
+                    <thead><tr><th>Indicador</th><th>Objetivo</th><th>Alerta</th><th></th></tr></thead>
+                    <tbody>
+                        @foreach (var k in _kpis)
+                        {
+                            <tr>
+                                <td><input class="form-control form-control-sm" list="urc-kpi-claves" @bind="k.Clave" /></td>
+                                <td><input type="number" step="any" class="form-control form-control-sm" @bind="k.Objetivo" /></td>
+                                <td><input type="number" step="any" class="form-control form-control-sm" @bind="k.Alerta" /></td>
+                                <td><button class="btn btn-link btn-sm text-danger" @onclick="() => _kpis.Remove(k)">Quitar</button></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+                <datalist id="urc-kpi-claves">
+                    @foreach (var c in ClavesKpi) { <option value="@c"></option> }
+                </datalist>
+                <div><button class="btn btn-outline-secondary btn-sm" @onclick="() => _kpis.Add(new KpiFila())">+ Indicador</button></div>
+            </div>
+        </div>
+    </fieldset>
+
+    <div class="urc-pie">
+        @if (PuedeAprobarFila)
+        {
+            <button class="btn btn-success btn-sm" @onclick="() => _modalAprobar = true" disabled="@(_busy || !_puedeAprobar)"
+                    title="@(_puedeAprobar ? "Aprobar esta politica" : MotivoNoAprueba())">Aprobar politica</button>
+        }
+        @if (Editable) { <button class="btn btn-primary btn-sm" @onclick="Guardar" disabled="@_busy">Guardar</button> }
+    </div>
+    @if (PuedeAprobarFila && !_puedeAprobar) { <div class="urc-aviso">@MotivoNoAprueba()</div> }
+}
+
+@if (_modalAprobar && _dto is not null)
+{
+    var d = _dto;
+    <AprobacionClinicaModal Titulo="@($"Aprobar la politica de urgencias ({d.SucursalNombre ?? "default del tenant"})")"
+                            Descripcion="Apruebas la politica de urgencias de esta sede. Adjunta el acta del comite o la direccion medica."
+                            Prefijo="urgencias-policy" ObjetoId="d.Id" OnAprobar="AprobarAsync" OnCerrar="() => _modalAprobar = false" />
+}
+
+@code {
+    private static readonly string[] ClavesKpi =
+    [
+        "llegadaTriajeP75", "triajeMedicoPorNivel", "reevalATiempo", "abandono", "ocupacionBoxP95", "horasSaturacion", "reingreso72h",
+        "azulPrimeraDescarga", "ictusPuertaAguja", "iamPuertaBalon", "sepsisBundle1h", "traumaPuertaQuirofano",
+    ];
+
+    [Parameter, EditorRequired] public UrgenciasPermisos Permisos { get; set; } = default!;
+    [Parameter, EditorRequired] public IReadOnlyList<SucursalDto> Sedes { get; set; } = [];
+
+    private string _filtro = "";
+    private bool _busy, _modalAprobar, _puedeAprobar, _filaPropiaNueva;
+    private string? _error, _ok;
+    private UrgenciasPolicyDto? _dto;
+    private Form? _f;
+    private List<KpiFila> _kpis = [];
+    private List<RolDto> _roles = [];
+
+    private Guid? SedeSel => Guid.TryParse(_filtro, out var g) ? g : null;
+
+    /// <summary>Sede sin fila propia (se ve la del tenant o los defaults), salvo que se este creando la propia.</summary>
+    private bool Heredada => SedeSel is not null && _dto?.Origen != UrgenciasPolicyOrigen.Sede && !_filaPropiaNueva;
+
+    private bool Editable => Permisos.CfgUrgencias && !Heredada;
+
+    /// <summary>Solo se aprueba una fila guardada y propia del ambito mostrado, en Borrador.</summary>
+    private bool PuedeAprobarFila => _dto is not null && !Heredada && !_filaPropiaNueva && _dto.Id != Guid.Empty
+        && _dto.Origen != UrgenciasPolicyOrigen.Defaults && _dto.Estado == ProtocoloEstado.Borrador;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try { _roles = (await Roles.ListAsync()).Where(r => r.Activo).OrderBy(r => r.Nombre, StringComparer.OrdinalIgnoreCase).ToList(); }
+        catch (Exception ex) { _error = ex.Message; }
+        await CargarAsync();
+    }
+
+    private async Task OnFiltro(ChangeEventArgs e)
+    {
+        _filtro = e.Value?.ToString() ?? "";
+        _error = _ok = null;
+        await CargarAsync();
+    }
+
+    private async Task CargarAsync()
+    {
+        _busy = true;
+        _filaPropiaNueva = false;
+        try { await Mostrar(SedeSel is Guid s ? await Svc.GetAsync(s) : await Svc.GetDelTenantAsync()); }
+        catch (Exception ex) { _error = ex.Message; }
+        finally { _busy = false; }
+    }
+
+    private async Task Mostrar(UrgenciasPolicyDto d)
+    {
+        _dto = d;
+        _f = Form.Desde(d);
+        _kpis = KpiFila.Leer(d.KpiUmbralesJson);
+        _puedeAprobar = Permisos.ProtocoloAprobar && PuedeAprobarFila
+            && await Aprobacion.PuedeAprobarUsuarioActualAsync(AmbitosAprobacion.UrgenciasPolicy, d.SucursalId);
+    }
+
+    private string MotivoNoAprueba() => !Permisos.ProtocoloAprobar
+        ? "No tienes el permiso \"Urgencias - Aprobar versiones de protocolo y politica\" (urgencias.protocolo_aprobar). Editar (cfg-urgencias) no da derecho a aprobar."
+        : $"No eres aprobador clinico de la politica de urgencias para {(_dto?.SucursalNombre ?? "el default del tenant")}.";
+
+    private void CrearFilaPropia()
+    {
+        _filaPropiaNueva = true;
+        _ok = "Ajusta los valores y guarda para crear la politica propia de la sede (parte de los valores heredados).";
+    }
+
+    private async Task Guardar()
+    {
+        if (_dto is null || _f is null) { return; }
+        _error = _ok = null;
+        string kpiJson;
+        try { kpiJson = KpiFila.Escribir(_kpis); }
+        catch (InvalidOperationException ex) { _error = ex.Message; return; }
+        _busy = true;
+        try
+        {
+            var dto = _f.Aplicar(_dto with { SucursalId = SedeSel, KpiUmbralesJson = kpiJson });
+            var guardada = await Svc.SaveAsync(dto);
+            _filaPropiaNueva = false;
+            await Mostrar(guardada);
+            _ok = guardada.Estado == ProtocoloEstado.Borrador
+                ? "Politica guardada en Borrador: necesita aprobacion para habilitar produccion."
+                : "Politica guardada.";
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+        finally { _busy = false; }
+    }
+
+    private async Task AprobarAsync(string acta)
+    {
+        if (_dto is null) { return; }
+        var aprobada = await Svc.AprobarAsync(_dto.Id, acta);   // InvalidOperationException la muestra el modal
+        await Mostrar(aprobada);
+        _ok = "Politica aprobada.";
+    }
+
+    /// <summary>Copia editable del DTO (los records no se enlazan con @bind). Estado y aprobacion no estan aqui.</summary>
+    private sealed class Form
+    {
+        public bool HabilitadoProduccion { get; set; }
+        public bool PermitirProtocoloNoAprobado { get; set; }
+        public int NivelCriticoMax { get; set; }
+        public int CriticoSinUbicacionMin { get; set; }
+        public bool OrdenNivelesAscendente { get; set; }
+        public bool OverrideRequiereSegundoUsuario { get; set; }
+        public int OverrideMinChars { get; set; }
+        public int EscalarAlertaSinAcuseMin { get; set; }
+        public string EscalarRol { get; set; } = "";
+        public int NnProlongadoHoras { get; set; }
+        public int PrealertaSinLlegadaMin { get; set; }
+        public bool SeguirReevaluandoEnAtencion { get; set; }
+        public decimal SaturacionAmarillaPct { get; set; }
+        public decimal SaturacionRojaPct { get; set; }
+        public decimal SaturacionNegraPct { get; set; }
+        public bool SaturacionAutomatica { get; set; }
+        public int WorkerIntervaloSeg { get; set; }
+        public bool NotificarCodigosWhatsApp { get; set; }
+        public int TableroRefrescoSeg { get; set; }
+
+        public static Form Desde(UrgenciasPolicyDto d) => new()
+        {
+            HabilitadoProduccion = d.HabilitadoProduccion, PermitirProtocoloNoAprobado = d.PermitirProtocoloNoAprobado,
+            NivelCriticoMax = d.NivelCriticoMax, CriticoSinUbicacionMin = d.CriticoSinUbicacionMin, OrdenNivelesAscendente = d.OrdenNivelesAscendente,
+            OverrideRequiereSegundoUsuario = d.OverrideRequiereSegundoUsuario, OverrideMinChars = d.OverrideMinChars,
+            EscalarAlertaSinAcuseMin = d.EscalarAlertaSinAcuseMin, EscalarRol = d.EscalarAlertaARolId?.ToString() ?? "",
+            NnProlongadoHoras = d.NnProlongadoHoras, PrealertaSinLlegadaMin = d.PrealertaSinLlegadaMin,
+            SeguirReevaluandoEnAtencion = d.SeguirReevaluandoEnAtencion, SaturacionAmarillaPct = d.SaturacionAmarillaPct,
+            SaturacionRojaPct = d.SaturacionRojaPct, SaturacionNegraPct = d.SaturacionNegraPct, SaturacionAutomatica = d.SaturacionAutomatica,
+            WorkerIntervaloSeg = d.WorkerIntervaloSeg, NotificarCodigosWhatsApp = d.NotificarCodigosWhatsApp, TableroRefrescoSeg = d.TableroRefrescoSeg,
+        };
+
+        public UrgenciasPolicyDto Aplicar(UrgenciasPolicyDto d) => d with
+        {
+            HabilitadoProduccion = HabilitadoProduccion, PermitirProtocoloNoAprobado = PermitirProtocoloNoAprobado, NivelCriticoMax = NivelCriticoMax,
+            CriticoSinUbicacionMin = CriticoSinUbicacionMin, OrdenNivelesAscendente = OrdenNivelesAscendente,
+            OverrideRequiereSegundoUsuario = OverrideRequiereSegundoUsuario, OverrideMinChars = OverrideMinChars,
+            EscalarAlertaSinAcuseMin = EscalarAlertaSinAcuseMin, EscalarAlertaARolId = Guid.TryParse(EscalarRol, out var r) ? r : null,
+            NnProlongadoHoras = NnProlongadoHoras, PrealertaSinLlegadaMin = PrealertaSinLlegadaMin, SeguirReevaluandoEnAtencion = SeguirReevaluandoEnAtencion,
+            SaturacionAmarillaPct = SaturacionAmarillaPct, SaturacionRojaPct = SaturacionRojaPct, SaturacionNegraPct = SaturacionNegraPct,
+            SaturacionAutomatica = SaturacionAutomatica, WorkerIntervaloSeg = WorkerIntervaloSeg, NotificarCodigosWhatsApp = NotificarCodigosWhatsApp,
+            TableroRefrescoSeg = TableroRefrescoSeg,
+        };
+    }
+
+    /// <summary>Fila del editor de KpiUmbralesJson {"clave":{"objetivo":n,"alerta":n,...}}; conserva propiedades extra de cada clave.</summary>
+    private sealed class KpiFila
+    {
+        public string Clave { get; set; } = "";
+        public decimal? Objetivo { get; set; }
+        public decimal? Alerta { get; set; }
+        public JsonObject Resto { get; init; } = new();
+
+        public static List<KpiFila> Leer(string? json)
+        {
+            var filas = new List<KpiFila>();
+            if (string.IsNullOrWhiteSpace(json)) { return filas; }
+            try
+            {
+                if (JsonNode.Parse(json) is not JsonObject raiz) { return filas; }
+                foreach (var (clave, valor) in raiz)
+                {
+                    var o = valor as JsonObject ?? new JsonObject();
+                    var resto = (JsonObject)o.DeepClone();
+                    filas.Add(new KpiFila { Clave = clave, Objetivo = Num(resto["objetivo"]), Alerta = Num(resto["alerta"]), Resto = resto });
+                }
+            }
+            catch (JsonException) { }
+            return filas;
+        }
+
+        public static string Escribir(IEnumerable<KpiFila> filas)
+        {
+            var raiz = new JsonObject();
+            foreach (var f in filas)
+            {
+                var clave = f.Clave.Trim();
+                if (clave.Length == 0) { continue; }
+                if (raiz.ContainsKey(clave)) { throw new InvalidOperationException($"El indicador \"{clave}\" esta repetido."); }
+                if (f.Objetivo is null || f.Alerta is null) { throw new InvalidOperationException($"El indicador \"{clave}\" necesita objetivo y alerta."); }
+                var o = (JsonObject)f.Resto.DeepClone();
+                o["objetivo"] = f.Objetivo.Value;
+                o["alerta"] = f.Alerta.Value;
+                raiz[clave] = o;
+            }
+            return raiz.ToJsonString();
+        }
+
+        private static decimal? Num(JsonNode? n) => n is JsonValue v && v.TryGetValue<decimal>(out var d) ? d : null;
+    }
+}

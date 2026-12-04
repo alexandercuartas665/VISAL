@@ -185,7 +185,12 @@ public sealed class EpisodioService(
             || EpisodioTransicionValidator.EsTerminal(e.Estado))
             throw new InvalidOperationException("Para cerrar, cancelar, anular o reabrir un episodio usa la accion correspondiente.");
         Validar(e, cmd.NuevoEstado);
+        var previo = e.Estado;
         e.Estado = cmd.NuevoEstado;
+        // Cada transicion operativa queda en la auditoria: de ahi sale la linea de tiempo (O2 Ola 2).
+        audit.Write(db, tenant.UserId ?? Guid.Empty, "episodio.estado", nameof(Episodio), e.Id,
+            new { Estado = previo.ToString() }, new { Estado = cmd.NuevoEstado.ToString() },
+            EpisodiosDb.Tenant(tenant), string.IsNullOrWhiteSpace(cmd.Motivo) ? null : cmd.Motivo.Trim());
         await db.SaveChangesAsync(ct);
         return await EpisodiosDb.EpisodioDtoAsync(db, e, ct);
     }
@@ -327,7 +332,7 @@ public sealed class EpisodioService(
             provisional.Activo = false;
 
             foreach (var l in listeners)
-                await l.OnPacienteReconciliadoAsync(e.Id, provisionalId, real.Id, ct);
+                await l.OnPacienteReconciliadoAsync(db, e.Id, provisionalId, real.Id, ct);
 
             audit.Write(db, actor, "episodio.reconciliar_nn", nameof(Episodio), e.Id,
                 new { PacienteId = provisionalId, e.NnTemporalId },
@@ -471,19 +476,22 @@ public sealed class EpisodioService(
             if (p.Hasta is not null) items.Add(new(p.Hasta.Value, "participante", $"Termina {p.Rol}: {nombre}", null, p.UpdatedBy));
         }
 
-        // Acciones sensibles auditadas (cerrar, cancelar, anular, reabrir, reconciliar).
+        // Cambios de estado operativos y acciones sensibles auditadas (cerrar, cancelar, anular, reabrir, reconciliar).
         var tenantId = e.TenantId;
         var logs = await db.SuperAdminAuditLogs.AsNoTracking()
             .Where(a => a.TenantId == tenantId && a.EntityName == nameof(Episodio) && a.EntityId == e.Id)
             .ToListAsync(ct);
         foreach (var a in logs)
-            items.Add(new(a.CreatedAt, "estado", TituloAccion(a.ActionName), a.Reason, a.ActorUserId));
+            items.Add(new(a.CreatedAt, "estado", TituloAccion(a.ActionName, a.NewValue), a.Reason, a.ActorUserId));
 
         return items.OrderBy(i => i.En).ToList();
     }
 
-    private static string TituloAccion(string accion) => accion switch
+    private static string TituloAccion(string accion, string? valorNuevo) => accion switch
     {
+        "episodio.estado" => EstadoAuditado(valorNuevo) is { } estado
+            ? $"Pasa a {EpisodioTransicionValidator.Nombre(estado)}"
+            : "Cambio de estado",
         "episodio.cerrar" => "Episodio cerrado",
         "episodio.cancelar" => "Episodio cancelado",
         "episodio.anular" => "Episodio anulado",
@@ -491,6 +499,22 @@ public sealed class EpisodioService(
         "episodio.reconciliar_nn" => "Identidad NN reconciliada",
         _ => accion,
     };
+
+    /// <summary>Lee el Estado del valor nuevo de una auditoria "episodio.estado" (JSON web, sin distinguir mayusculas).</summary>
+    private static EpisodioEstado? EstadoAuditado(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            foreach (var p in doc.RootElement.EnumerateObject())
+                if (string.Equals(p.Name, "Estado", StringComparison.OrdinalIgnoreCase)
+                    && Enum.TryParse<EpisodioEstado>(p.Value.GetString(), out var estado))
+                    return estado;
+        }
+        catch (System.Text.Json.JsonException) { }
+        return null;
+    }
 
     // ---------- helpers ----------
 

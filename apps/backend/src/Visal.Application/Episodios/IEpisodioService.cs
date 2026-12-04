@@ -80,9 +80,10 @@ public interface IEpisodioNumeroService
 
 /// <summary>
 /// Gancho para capas que guardan PacienteId redundante (Lab, Imagen, Farmacia, Referencia, Cuentas): se
-/// invoca dentro de la transaccion de ReconciliarNnAsync. Sin implementaciones registradas no hace nada.
+/// invoca dentro de la transaccion de ReconciliarNnAsync y recibe su contexto (D19, contrato D16: escribe
+/// con <paramref name="db"/>, no abre ni commitea). Sin implementaciones registradas no hace nada.
 /// </summary>
 public interface IReconciliacionNnListener
 {
-    Task OnPacienteReconciliadoAsync(Guid episodioId, Guid pacienteProvisionalId, Guid pacienteRealId, CancellationToken ct);
+    Task OnPacienteReconciliadoAsync(IApplicationDbContext db, Guid episodioId, Guid pacienteProvisionalId, Guid pacienteRealId, CancellationToken ct);
 }

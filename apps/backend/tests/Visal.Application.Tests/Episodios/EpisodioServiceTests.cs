@@ -281,6 +281,10 @@ public class EpisodioServiceTests
         await k.Episodios.CerrarAsync(new CerrarEpisodioCmd(e.Id, EpisodioTipoEgreso.AltaMedica, null, null, null, false), false);
         var t = await k.Episodios.GetTimelineAsync(e.Id);
         Assert.True(t.Count >= 3);
+        Assert.Contains(t, x => x.Titulo == "Pasa a Triado");
+        Assert.Contains(t, x => x.Titulo == "Pasa a En atencion");
+        using (var c = k.Nuevo())
+            Assert.Equal(2, await c.SuperAdminAuditLogs.CountAsync(x => x.EntityId == e.Id && x.ActionName == "episodio.estado"));
         Assert.Equal(t.OrderBy(x => x.En).Select(x => x.En), t.Select(x => x.En));
     }
 

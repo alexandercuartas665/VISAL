@@ -127,7 +127,7 @@ internal sealed class EpisodiosTestKit
 
     private sealed class ListenerFake(List<(Guid, Guid, Guid)> destino) : IReconciliacionNnListener
     {
-        public Task OnPacienteReconciliadoAsync(Guid episodioId, Guid pacienteProvisionalId, Guid pacienteRealId, CancellationToken ct)
+        public Task OnPacienteReconciliadoAsync(IApplicationDbContext db, Guid episodioId, Guid pacienteProvisionalId, Guid pacienteRealId, CancellationToken ct)
         {
             destino.Add((episodioId, pacienteProvisionalId, pacienteRealId));
             return Task.CompletedTask;

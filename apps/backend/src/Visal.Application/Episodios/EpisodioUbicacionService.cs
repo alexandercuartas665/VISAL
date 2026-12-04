@@ -76,6 +76,7 @@ public sealed class EpisodioUbicacionService(
             // D5: llega el paciente a su reserva; se actualiza la misma fila.
             await EpisodiosDb.BloquearLocationAsync(db, cmd.LocationId, tenantId, ct);
             var reservado = await db.Locations.FirstAsync(l => l.Id == cmd.LocationId, ct);
+            var reservadaDesde = abierta.Desde;
             abierta.EsReserva = false;
             abierta.Motivo = cmd.Motivo;
             abierta.Desde = clock.GetUtcNow();
@@ -83,6 +84,11 @@ public sealed class EpisodioUbicacionService(
             abierta.ResponsableUsuarioId = tenant.UserId;
             CambiarEstadoInterno(reservado, LocationEstado.Ocupada);
             await ActualizarCachesAsync(db, episodio, reservado, ct);
+            // La fila conserva su Id; la hora de la reserva queda en la auditoria (O1 Ola 2).
+            audit.Write(db, tenant.UserId ?? Guid.Empty, "ubicacion.ocupar_reserva", nameof(EpisodioUbicacion), abierta.Id,
+                new { ReservadaDesde = reservadaDesde, EsReserva = true },
+                new { abierta.Desde, Motivo = abierta.Motivo.ToString() },
+                tenantId, null);
             await EpisodiosDb.GuardarAsync(db, ct);
             return await DtoAsync(db, abierta, reservado, ct);
         }

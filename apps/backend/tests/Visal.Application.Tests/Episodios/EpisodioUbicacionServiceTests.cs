@@ -28,6 +28,11 @@ public class EpisodioUbicacionServiceTests
         Assert.Equal(LocationEstado.Ocupada, k.Location(a.Boxes[0]).Estado);
         using var c = k.Nuevo();
         Assert.Equal(1, await c.EpisodioUbicaciones.CountAsync(u => u.EpisodioId == e.Id));
+        var log = await c.SuperAdminAuditLogs.SingleAsync(x => x.ActionName == "ubicacion.ocupar_reserva" && x.EntityId == ocupada.Id);
+        Assert.Equal("EpisodioUbicacion", log.EntityName);
+        using var previo = System.Text.Json.JsonDocument.Parse(log.PreviousValue!);
+        Assert.Equal(EpisodiosTestKit.Ahora, previo.RootElement.GetProperty("reservadaDesde").GetDateTimeOffset());
+        Assert.True(previo.RootElement.GetProperty("esReserva").GetBoolean());
     }
 
     [Fact]

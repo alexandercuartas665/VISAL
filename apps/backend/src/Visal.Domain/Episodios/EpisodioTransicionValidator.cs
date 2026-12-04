@@ -8,9 +8,9 @@ namespace Visal.Domain.Episodios;
 /// aqui solo se decide si la transicion existe para el tipo.
 /// </summary>
 /// <remarks>
-/// Tabla exacta del doc 3 de la Fase 8.1. La decision D46 de la Capa 8 (Urgencias Arrived -> InProgress
-/// sin triaje y Arrived -> Finished por fallecido al llegar) NO esta aplicada: queda pendiente de
-/// confirmacion del usuario porque cambia este validador (doc 6 de la Fase 8.1).
+/// Urgencias incluye ademas Arrived -> InProgress (critico atendido sin triaje previo) y
+/// Arrived -> Finished (fallecido al llegar), por la decision D46 de la Capa 8 (usuario 2026-11-21),
+/// confirmada para la Fase 8.1 por el usuario el 2026-12-03.
 /// Finished -> InProgress es la reapertura (ADT A13): valida aqui, el servicio exige permiso y motivo.
 /// </remarks>
 public static class EpisodioTransicionValidator
@@ -24,6 +24,8 @@ public static class EpisodioTransicionValidator
                 (EpisodioEstado.Planned, EpisodioEstado.Cancelled),
                 (EpisodioEstado.Arrived, EpisodioEstado.Triaged),
                 (EpisodioEstado.Arrived, EpisodioEstado.Cancelled),
+                (EpisodioEstado.Arrived, EpisodioEstado.InProgress),
+                (EpisodioEstado.Arrived, EpisodioEstado.Finished),
                 (EpisodioEstado.Triaged, EpisodioEstado.InProgress),
                 (EpisodioEstado.Triaged, EpisodioEstado.Finished),
                 (EpisodioEstado.InProgress, EpisodioEstado.Finished),
@@ -92,10 +94,10 @@ public static class EpisodioTransicionValidator
         Enum.GetValues<EpisodioEstado>().Where(h => Validar(tipo, desde, h) is null).ToList();
 
     /// <summary>
-    /// Reglas de datos para pasar a Finished (doc 3 seccion 2): exige TipoEgreso y, para
-    /// Traslado/Remision, DestinoEgreso. Algunas transiciones solo admiten ciertos egresos:
-    /// Urgencias Triaged -> Finished solo Abandono; Hospitalizacion OnLeave -> Finished solo Fuga o
-    /// Abandono. Devuelve null si es valido.
+    /// Reglas de datos para pasar a Finished (doc 3 seccion 2 + D46 Capa 8): exige TipoEgreso y,
+    /// para Traslado/Remision, DestinoEgreso. Algunas transiciones solo admiten ciertos egresos:
+    /// Urgencias Triaged -> Finished solo Abandono; Urgencias Arrived -> Finished solo Fallecimiento;
+    /// Hospitalizacion OnLeave -> Finished solo Fuga o Abandono. Devuelve null si es valido.
     /// </summary>
     public static string? ValidarEgreso(EpisodioTipo tipo, EpisodioEstado desde, EpisodioTipoEgreso? tipoEgreso, string? destinoEgreso)
     {
@@ -109,6 +111,10 @@ public static class EpisodioTransicionValidator
         if (tipo == EpisodioTipo.Urgencias && desde == EpisodioEstado.Triaged
             && tipoEgreso != EpisodioTipoEgreso.Abandono)
             return "Un paciente de urgencias que no ha entrado a atencion solo puede cerrarse por abandono.";
+
+        if (tipo == EpisodioTipo.Urgencias && desde == EpisodioEstado.Arrived
+            && tipoEgreso != EpisodioTipoEgreso.Fallecimiento)
+            return "Un paciente de urgencias recien llegado solo puede cerrarse por fallecimiento al llegar.";
 
         if (tipo == EpisodioTipo.Hospitalizacion && desde == EpisodioEstado.OnLeave
             && tipoEgreso is not (EpisodioTipoEgreso.Fuga or EpisodioTipoEgreso.Abandono))

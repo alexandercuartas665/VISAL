@@ -55,6 +55,26 @@ public static class ModuloCatalogo
         new("ubicaciones.operar", "Ubicaciones - Cambiar estado operativo (limpieza, aislamiento)", "Operacion Clinica"),
         new("ubicaciones.bloquear", "Ubicaciones - Bloquear / mantenimiento / liberar", "Operacion Clinica"),
         new("ubicaciones.saltar_limpieza", "Ubicaciones - Liberar sin paso por limpieza (excepcional)", "Operacion Clinica"),
+        // Capa 8 Urgencias y Triaje (doc 3 seccion 13), grupo nuevo "Operacion Hospitalaria". Separacion de
+        // funciones (ADR-001 seccion 3): cfg-urgencias edita; urgencias.protocolo_aprobar + fila en
+        // aprobadores_clinicos aprueba. ver_casos_sensibles (D33) y autorizar_saturacion_negra (D35) son del doc 4.
+        new("urgencias", "Urgencias - Ver tablero y episodios", "Operacion Hospitalaria"),
+        new("urgencias.admitir", "Urgencias - Registrar prealerta, llegada y datos administrativos", "Operacion Hospitalaria"),
+        new("urgencias.triaje", "Urgencias - Realizar triaje y reevaluaciones", "Operacion Hospitalaria"),
+        new("urgencias.override", "Urgencias - Cambiar nivel de triaje con justificacion", "Operacion Hospitalaria"),
+        new("urgencias.ubicar", "Urgencias - Asignar y mover box", "Operacion Hospitalaria"),
+        new("urgencias.atender", "Urgencias - Abrir HC, ordenes y registrar atencion medica", "Operacion Hospitalaria"),
+        new("urgencias.codigos", "Urgencias - Activar y cancelar codigos tiempo-dependientes", "Operacion Hospitalaria"),
+        new("urgencias.saturacion", "Urgencias - Declarar nivel de saturacion", "Operacion Hospitalaria"),
+        new("urgencias.cerrar", "Urgencias - Cerrar episodio con destino", "Operacion Hospitalaria"),
+        new("urgencias.alertas", "Urgencias - Acusar y gestionar alertas", "Operacion Hospitalaria"),
+        new("urgencias.kpis", "Urgencias - Ver indicadores (incluye por profesional)", "Operacion Hospitalaria"),
+        new("urgencias.protocolo_aprobar", "Urgencias - Aprobar versiones de protocolo y politica (ademas debe ser aprobador clinico del ambito y sede)", "Operacion Hospitalaria"),
+        new("urgencias.egreso_menor_autorizar", "Urgencias - Autorizar egreso de menor sin acompanante con documento firmado", "Operacion Hospitalaria"),
+        new("urgencias.ver_casos_sensibles", "Urgencias - Ver casos sensibles (violencia y salud mental)", "Operacion Hospitalaria"),
+        new("urgencias.autorizar_saturacion_negra", "Urgencias - Autorizar: saturacion negra (codigo de Direccion Medica)", "Operacion Hospitalaria"),
+        new("cfg-urgencias", "Configuracion de urgencias (protocolos, politica por sede, catalogo de codigos; no aprueba)", "Operacion Hospitalaria"),
+        new("cfg-aprobadores-clinicos", "Configuracion de aprobadores clinicos por ambito y sede", "Operacion Hospitalaria"),
         // Autorizaciones: genera tokens de 6 chars (30 min, un solo uso) para saltar el
         // control de fecha de atencion. Solo los "usuarios de autorizacion" (y Owner/Admin
         // por bypass) ven el modulo /autorizaciones y pueden generar tokens.

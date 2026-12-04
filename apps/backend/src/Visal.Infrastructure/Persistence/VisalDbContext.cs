@@ -224,6 +224,18 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
     public DbSet<AuditLecturaHc> AuditLecturasHc => Set<AuditLecturaHc>();
     public DbSet<PoliticaAccesoClinico> PoliticasAccesoClinico => Set<PoliticaAccesoClinico>();
     public DbSet<AccesoEmergencia> AccesosEmergencia => Set<AccesoEmergencia>();
+    // Capa 8 Urgencias y Triaje (doc 3 seccion 11).
+    public DbSet<UrgenciasIngreso> UrgenciasIngresos => Set<UrgenciasIngreso>();
+    public DbSet<ProtocoloTriajeVersion> ProtocolosTriajeVersion => Set<ProtocoloTriajeVersion>();
+    public DbSet<AprobadorClinico> AprobadoresClinicos => Set<AprobadorClinico>();
+    public DbSet<Triaje> Triajes => Set<Triaje>();
+    public DbSet<SignoVital> SignosVitales => Set<SignoVital>();
+    public DbSet<ReevaluacionProgramada> ReevaluacionesProgramadas => Set<ReevaluacionProgramada>();
+    public DbSet<AlertaClinica> AlertasClinicas => Set<AlertaClinica>();
+    public DbSet<CodigoActivacion> CodigosActivacion => Set<CodigoActivacion>();
+    public DbSet<CodigoActivacionTipo> CodigoActivacionTipos => Set<CodigoActivacionTipo>();
+    public DbSet<EventoSaturacion> EventosSaturacion => Set<EventoSaturacion>();
+    public DbSet<UrgenciasPolicy> UrgenciasPolicies => Set<UrgenciasPolicy>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
@@ -289,6 +301,7 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
     {
         ConfigureEpisodiosYLocations(modelBuilder);
         ConfigurePlataformaAccesoClinico(modelBuilder);
+        ConfigureUrgencias(modelBuilder);
 
         // Ingesta de correos -> PQR (buzones IMAP por tenant + bitacora/dedup).
         modelBuilder.Entity<TenantEmailIngestConfig>(b =>
@@ -2469,6 +2482,183 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
             // Pendientes de revision.
             b.HasIndex(x => new { x.TenantId, x.Revision, x.RevisionVenceEn })
                 .HasFilter("revision = 0").HasDatabaseName("ix_accesos_emergencia_revision_pendiente");
+        });
+    }
+
+    /// <summary>
+    /// Capa 8 Urgencias y Triaje Ola 1 (doc 3 secciones 1-11): 11 tablas tenant-scoped (query filter por
+    /// ApplyTenantQueryFilters), jsonb, FKs Restrict (Episodio, ProtocoloTriajeVersion, Profesional, FormDefinition,
+    /// TenantUser, Sucursal, Rol) y los indices del doc, incluidos los UNIQUE parciales y NULLS NOT DISTINCT donde
+    /// entra sucursal_id (Postgres 15+). AlertaClinica es COMPARTIDA (Capas 9+): sin campos fuera del doc.
+    /// </summary>
+    private static void ConfigureUrgencias(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<UrgenciasIngreso>(b =>
+        {
+            b.ToTable("urgencias_ingresos");
+            b.Property(x => x.AmbulanciaEmpresa).HasMaxLength(200);
+            b.Property(x => x.AmbulanciaPlaca).HasMaxLength(20);
+            b.Property(x => x.InstitucionRemitente).HasMaxLength(300);
+            b.Property(x => x.NumeroRemision).HasMaxLength(60);
+            b.Property(x => x.PrealertaResumen).HasMaxLength(2000);
+            b.Property(x => x.AcompananteNombre).HasMaxLength(200);
+            b.Property(x => x.AcompananteParentesco).HasMaxLength(60);
+            b.Property(x => x.AcompananteTelefono).HasMaxLength(40);
+            b.Property(x => x.CustodiaEntidad).HasMaxLength(200);
+            b.Property(x => x.Circuito).HasMaxLength(60);
+            b.Property(x => x.Observaciones).HasMaxLength(2000);
+            b.HasOne(x => x.Episodio).WithMany().HasForeignKey(x => x.EpisodioId).OnDelete(DeleteBehavior.Restrict);
+            b.HasIndex(x => new { x.TenantId, x.EpisodioId }).IsUnique();
+            // Prealertas pendientes.
+            b.HasIndex(x => new { x.TenantId, x.PrealertaEn }).HasFilter("llegada_en IS NULL")
+                .HasDatabaseName("ix_urgencias_ingresos_prealertas_pendientes");
+        });
+
+        modelBuilder.Entity<ProtocoloTriajeVersion>(b =>
+        {
+            b.ToTable("protocolos_triaje_version");
+            b.Property(x => x.Codigo).HasMaxLength(40).IsRequired();
+            b.Property(x => x.Nombre).HasMaxLength(200).IsRequired();
+            b.Property(x => x.DefinicionJson).HasColumnType("jsonb").IsRequired();
+            b.Property(x => x.EvidenciaAprobacionUrl).HasMaxLength(1000);
+            b.Property(x => x.Notas).HasMaxLength(2000);
+            b.HasOne(x => x.Sucursal).WithMany().HasForeignKey(x => x.SucursalId).OnDelete(DeleteBehavior.Restrict);
+            b.HasOne(x => x.FormDefinition).WithMany().HasForeignKey(x => x.FormDefinitionId).OnDelete(DeleteBehavior.Restrict);
+            b.HasOne(x => x.AprobadoPorUsuario).WithMany().HasForeignKey(x => x.AprobadoPorUsuarioId).OnDelete(DeleteBehavior.Restrict);
+            b.HasIndex(x => new { x.TenantId, x.SucursalId, x.Codigo, x.Poblacion, x.Version }).IsUnique()
+                .AreNullsDistinct(false).HasDatabaseName("ux_protocolos_triaje_version_version");
+            // Una sola version Activo por sede y poblacion (sin importar el Codigo).
+            b.HasIndex(x => new { x.TenantId, x.SucursalId, x.Poblacion }).IsUnique().AreNullsDistinct(false)
+                .HasFilter("estado = 2").HasDatabaseName("ux_protocolos_triaje_version_activo");
+            b.HasIndex(x => new { x.TenantId, x.Estado });
+        });
+
+        modelBuilder.Entity<AprobadorClinico>(b =>
+        {
+            b.ToTable("aprobadores_clinicos");
+            b.Property(x => x.Ambito).HasMaxLength(100).IsRequired();
+            b.Property(x => x.Cargo).HasMaxLength(200);
+            b.HasOne(x => x.Sucursal).WithMany().HasForeignKey(x => x.SucursalId).OnDelete(DeleteBehavior.Restrict);
+            b.HasOne(x => x.Usuario).WithMany().HasForeignKey(x => x.UsuarioId).OnDelete(DeleteBehavior.Restrict);
+            b.HasIndex(x => new { x.TenantId, x.UsuarioId, x.Ambito, x.SucursalId }).IsUnique()
+                .AreNullsDistinct(false).HasDatabaseName("ux_aprobadores_clinicos_usuario_ambito_sede");
+            b.HasIndex(x => new { x.TenantId, x.Ambito, x.SucursalId }).HasFilter("activo")
+                .HasDatabaseName("ix_aprobadores_clinicos_activos");
+        });
+
+        modelBuilder.Entity<Triaje>(b =>
+        {
+            b.ToTable("triajes");
+            b.Property(x => x.RespuestasJson).HasColumnType("jsonb").IsRequired();
+            b.Property(x => x.ReglasDisparadasJson).HasColumnType("jsonb").IsRequired();
+            b.Property(x => x.CodigosSugeridosJson).HasColumnType("jsonb");
+            b.Property(x => x.OverrideMotivo).HasMaxLength(2000);
+            b.Property(x => x.Circuito).HasMaxLength(60);
+            b.HasOne(x => x.Episodio).WithMany().HasForeignKey(x => x.EpisodioId).OnDelete(DeleteBehavior.Restrict);
+            b.HasOne(x => x.ProtocoloVersion).WithMany().HasForeignKey(x => x.ProtocoloVersionId).OnDelete(DeleteBehavior.Restrict);
+            b.HasOne(x => x.Profesional).WithMany().HasForeignKey(x => x.ProfesionalId).OnDelete(DeleteBehavior.Restrict);
+            // El UNIQUE (tenant_id, episodio_id, secuencia) del doc tambien sirve como el INDEX de las mismas columnas.
+            b.HasIndex(x => new { x.TenantId, x.EpisodioId, x.Secuencia }).IsUnique();
+        });
+
+        modelBuilder.Entity<SignoVital>(b =>
+        {
+            b.ToTable("signos_vitales");
+            b.Property(x => x.Valor).HasPrecision(10, 2);
+            b.Property(x => x.Unidad).HasMaxLength(20).IsRequired();
+            b.Property(x => x.DispositivoId).HasMaxLength(100);
+            b.Property(x => x.AnuladoMotivo).HasMaxLength(1000);
+            b.HasOne<Episodio>().WithMany().HasForeignKey(x => x.EpisodioId).OnDelete(DeleteBehavior.Restrict);
+            b.HasIndex(x => new { x.TenantId, x.EpisodioId, x.TomadoEn }).IsDescending(false, false, true);
+        });
+
+        modelBuilder.Entity<ReevaluacionProgramada>(b =>
+        {
+            b.ToTable("reevaluaciones_programadas");
+            b.Property(x => x.CanceladaMotivo).HasMaxLength(1000);
+            b.HasOne<Episodio>().WithMany().HasForeignKey(x => x.EpisodioId).OnDelete(DeleteBehavior.Restrict);
+            // Lo que escanea el worker.
+            b.HasIndex(x => new { x.TenantId, x.Estado, x.VenceEn }).HasFilter("estado = 0")
+                .HasDatabaseName("ix_reevaluaciones_programadas_pendientes");
+            b.HasIndex(x => new { x.TenantId, x.EpisodioId });
+        });
+
+        modelBuilder.Entity<AlertaClinica>(b =>
+        {
+            b.ToTable("alertas_clinicas");
+            b.Property(x => x.Tipo).HasMaxLength(80).IsRequired();
+            b.Property(x => x.ReferenciaTipo).HasMaxLength(100);
+            b.Property(x => x.Titulo).HasMaxLength(300).IsRequired();
+            b.Property(x => x.Detalle).HasMaxLength(4000);
+            b.Property(x => x.PayloadJson).HasColumnType("jsonb");
+            b.Property(x => x.DestinatarioRol).HasMaxLength(100);
+            b.Property(x => x.AcuseNota).HasMaxLength(2000);
+            b.Property(x => x.EscaladaA).HasMaxLength(200);
+            b.Property(x => x.CerradaMotivo).HasMaxLength(1000);
+            b.HasOne<Episodio>().WithMany().HasForeignKey(x => x.EpisodioId).OnDelete(DeleteBehavior.Restrict);
+            b.HasIndex(x => new { x.TenantId, x.Modulo, x.Estado, x.Severidad, x.CreadaEn })
+                .IsDescending(false, false, false, false, true).HasDatabaseName("ix_alertas_clinicas_bandeja");
+            b.HasIndex(x => new { x.TenantId, x.EpisodioId });
+            b.HasIndex(x => new { x.TenantId, x.PacienteId });
+        });
+
+        modelBuilder.Entity<CodigoActivacionTipo>(b =>
+        {
+            b.ToTable("codigo_activacion_tipos");
+            b.Property(x => x.Codigo).HasMaxLength(40).IsRequired();
+            b.Property(x => x.Nombre).HasMaxLength(200).IsRequired();
+            b.Property(x => x.Color).HasMaxLength(20);
+            // UNIQUE (tenant_id, codigo): clave alterna, destino de la FK compuesta de codigos_activacion.
+            b.HasAlternateKey(x => new { x.TenantId, x.Codigo }).HasName("ux_codigo_activacion_tipos_codigo");
+            b.HasIndex(x => new { x.TenantId, x.Activo, x.Orden });
+        });
+
+        modelBuilder.Entity<CodigoActivacion>(b =>
+        {
+            b.ToTable("codigos_activacion");
+            b.Property(x => x.Tipo).HasMaxLength(40).IsRequired();
+            b.Property(x => x.MotivoActivacion).HasMaxLength(2000);
+            b.Property(x => x.MotivoCancelacion).HasMaxLength(2000);
+            b.Property(x => x.Resultado).HasMaxLength(2000);
+            b.Property(x => x.HitosJson).HasColumnType("jsonb").IsRequired();
+            b.Property(x => x.ChecklistJson).HasColumnType("jsonb");
+            b.HasOne<Episodio>().WithMany().HasForeignKey(x => x.EpisodioId).OnDelete(DeleteBehavior.Restrict);
+            b.HasOne<CodigoActivacionTipo>().WithMany()
+                .HasForeignKey(x => new { x.TenantId, x.Tipo }).HasPrincipalKey(t => new { t.TenantId, t.Codigo })
+                .OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_codigos_activacion_tipo");
+            b.HasIndex(x => new { x.TenantId, x.EpisodioId });
+            b.HasIndex(x => new { x.TenantId, x.UnidadLocationId, x.ActivadoEn }).IsDescending(false, false, true);
+            // Un codigo activo del mismo tipo por episodio.
+            b.HasIndex(x => new { x.TenantId, x.EpisodioId, x.Tipo }).IsUnique()
+                .HasFilter("cancelado_en IS NULL AND cerrado_en IS NULL").HasDatabaseName("ux_codigos_activacion_activo");
+        });
+
+        modelBuilder.Entity<EventoSaturacion>(b =>
+        {
+            b.ToTable("eventos_saturacion");
+            b.Property(x => x.OcupacionPctInicio).HasPrecision(5, 2);
+            b.Property(x => x.Motivo).HasMaxLength(2000);
+            b.Property(x => x.AccionesJson).HasColumnType("jsonb");
+            b.HasIndex(x => new { x.TenantId, x.UnidadLocationId, x.Inicio }).IsDescending(false, false, true);
+            // Un nivel vigente por unidad.
+            b.HasIndex(x => new { x.TenantId, x.UnidadLocationId }).IsUnique().HasFilter("fin IS NULL")
+                .HasDatabaseName("ux_eventos_saturacion_vigente");
+        });
+
+        modelBuilder.Entity<UrgenciasPolicy>(b =>
+        {
+            b.ToTable("urgencias_policies");
+            b.Property(x => x.EvidenciaAprobacionUrl).HasMaxLength(1000);
+            b.Property(x => x.KpiUmbralesJson).HasColumnType("jsonb").IsRequired();
+            b.Property(x => x.CodigosChecklistJson).HasColumnType("jsonb");
+            b.Property(x => x.SaturacionAmarillaPct).HasPrecision(5, 2);
+            b.Property(x => x.SaturacionRojaPct).HasPrecision(5, 2);
+            b.Property(x => x.SaturacionNegraPct).HasPrecision(5, 2);
+            b.HasOne(x => x.Sucursal).WithMany().HasForeignKey(x => x.SucursalId).OnDelete(DeleteBehavior.Restrict);
+            b.HasOne<TenantUser>().WithMany().HasForeignKey(x => x.AprobadoPorUsuarioId).OnDelete(DeleteBehavior.Restrict);
+            b.HasOne<Rol>().WithMany().HasForeignKey(x => x.EscalarAlertaARolId).OnDelete(DeleteBehavior.Restrict);
+            b.HasIndex(x => new { x.TenantId, x.SucursalId }).IsUnique().AreNullsDistinct(false)
+                .HasDatabaseName("ux_urgencias_policies_sede");
         });
     }
 

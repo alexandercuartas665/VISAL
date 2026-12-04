@@ -210,6 +210,18 @@ public interface IApplicationDbContext : System.IDisposable, System.IAsyncDispos
     DbSet<AuditLecturaHc> AuditLecturasHc { get; }
     DbSet<PoliticaAccesoClinico> PoliticasAccesoClinico { get; }
     DbSet<AccesoEmergencia> AccesosEmergencia { get; }
+    // Capa 8 Urgencias y Triaje (doc 3 seccion 11).
+    DbSet<UrgenciasIngreso> UrgenciasIngresos { get; }
+    DbSet<ProtocoloTriajeVersion> ProtocolosTriajeVersion { get; }
+    DbSet<AprobadorClinico> AprobadoresClinicos { get; }
+    DbSet<Triaje> Triajes { get; }
+    DbSet<SignoVital> SignosVitales { get; }
+    DbSet<ReevaluacionProgramada> ReevaluacionesProgramadas { get; }
+    DbSet<AlertaClinica> AlertasClinicas { get; }
+    DbSet<CodigoActivacion> CodigosActivacion { get; }
+    DbSet<CodigoActivacionTipo> CodigoActivacionTipos { get; }
+    DbSet<EventoSaturacion> EventosSaturacion { get; }
+    DbSet<UrgenciasPolicy> UrgenciasPolicies { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 

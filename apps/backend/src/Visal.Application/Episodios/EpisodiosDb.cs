@@ -21,6 +21,18 @@ internal static class EpisodiosDb
             throw new InvalidOperationException("Se requiere una transaccion abierta por el llamador.");
     }
 
+    /// <summary>
+    /// Auditoria de la fase con el actor del scope: sin usuario (workers como el cierre diario D15) se registra
+    /// como Sistema con actor vacio; con usuario, como Humano.
+    /// </summary>
+    internal static void Auditar(this IAuditWriter audit, IApplicationDbContext db, ITenantContext tenant, string accion,
+        string entidad, Guid? entidadId, object? previo, object? nuevo, Guid? tenantId, string? motivo = null)
+    {
+        var usuario = tenant.UserId is { } u && u != Guid.Empty ? u : (Guid?)null;
+        audit.Write(db, usuario ?? Guid.Empty, accion, entidad, entidadId, previo, nuevo, tenantId, motivo,
+            usuario is null ? Visal.Domain.Enums.AuditActorType.System : Visal.Domain.Enums.AuditActorType.Human);
+    }
+
     internal static Guid Tenant(ITenantContext tenant) =>
         tenant.TenantId ?? throw new InvalidOperationException("No hay una entidad activa.");
 

@@ -29,16 +29,16 @@ public sealed class EpisodiosDomiciliariosCierreService(
     {
         var hoy = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(clock.GetUtcNow(), Bogota).DateTime);
 
-        List<(Guid Id, DateOnly Inicio, DateOnly Final)> vencidos;
+        List<(Guid Id, DateOnly Inicio, DateOnly Final, DateTimeOffset InicioEpisodio)> vencidos;
         List<Guid> porIniciar;
         using (var db = dbFactory.Create())
         {
             var vRaw = await db.Episodios.AsNoTracking()
                 .Where(e => e.Tipo == EpisodioTipo.Domiciliario && e.Estado == EpisodioEstado.InProgress && e.Activo && e.AsignacionId != null)
-                .Join(db.Asignaciones.AsNoTracking(), e => e.AsignacionId, a => a.Id, (e, a) => new { e.Id, a.FechaInicio, a.FechaFinal })
+                .Join(db.Asignaciones.AsNoTracking(), e => e.AsignacionId, a => a.Id, (e, a) => new { e.Id, a.FechaInicio, a.FechaFinal, InicioEpisodio = e.FechaInicio })
                 .Where(x => x.FechaFinal != null && x.FechaFinal < hoy)
                 .ToListAsync(ct);
-            vencidos = vRaw.Select(x => (x.Id, x.FechaInicio, x.FechaFinal!.Value)).ToList();
+            vencidos = vRaw.Select(x => (x.Id, x.FechaInicio, x.FechaFinal!.Value, x.InicioEpisodio)).ToList();
             porIniciar = await db.Episodios.AsNoTracking()
                 .Where(e => e.Tipo == EpisodioTipo.Domiciliario && e.Estado == EpisodioEstado.Planned && e.Activo && e.AsignacionId != null)
                 .Join(db.Asignaciones.AsNoTracking(), e => e.AsignacionId, a => a.Id, (e, a) => new { e.Id, a.FechaInicio })
@@ -57,13 +57,16 @@ public sealed class EpisodiosDomiciliariosCierreService(
             }
             catch (InvalidOperationException) { errores++; }
         }
-        foreach (var (id, inicio, final) in vencidos)
+        foreach (var (id, inicio, final, inicioEpisodio) in vencidos)
         {
             try
             {
                 // Misma regla que el ETL (D9): FechaFin = fecha final contractual; si viene antes del inicio, el inicio.
+                // Un episodio abierto por la app despues de la fecha final contractual cierra en su propio inicio
+                // (si no, CerrarAsync lo rechazaria todos los dias por FechaFin anterior al inicio).
                 var fin = final < inicio ? inicio : final;
                 var fechaFin = new DateTimeOffset(fin.ToDateTime(TimeOnly.MinValue), Bogota.GetUtcOffset(fin.ToDateTime(TimeOnly.MinValue))).ToUniversalTime();
+                if (fechaFin < inicioEpisodio) fechaFin = inicioEpisodio.ToUniversalTime();
                 await episodios.CerrarAsync(new CerrarEpisodioCmd(id, EpisodioTipoEgreso.CierreContractual, null, fechaFin,
                     "Cierre contractual automatico (fecha final de la asignacion vencida)", false), false, ct);
                 cerrados++;

@@ -75,7 +75,8 @@ public sealed class EpisodiosDomiciliariosCierreWorker(
         foreach (var tenantId in tenantIds)
         {
             ct.ThrowIfCancellationRequested();
-            using var _ = TenantAmbient.Scope(tenantId, Guid.Empty, null);
+            // Sin usuario: las acciones quedan auditadas como Sistema.
+            using var _ = TenantAmbient.Scope(tenantId, null, null);
             using var scope = scopeFactory.CreateScope();
             try
             {

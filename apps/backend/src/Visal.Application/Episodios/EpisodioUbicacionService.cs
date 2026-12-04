@@ -85,7 +85,7 @@ public sealed class EpisodioUbicacionService(
             CambiarEstadoInterno(reservado, LocationEstado.Ocupada);
             await ActualizarCachesAsync(db, episodio, reservado, ct);
             // La fila conserva su Id; la hora de la reserva queda en la auditoria (O1 Ola 2).
-            audit.Write(db, tenant.UserId ?? Guid.Empty, "ubicacion.ocupar_reserva", nameof(EpisodioUbicacion), abierta.Id,
+            audit.Auditar(db, tenant, "ubicacion.ocupar_reserva", nameof(EpisodioUbicacion), abierta.Id,
                 new { ReservadaDesde = reservadaDesde, EsReserva = true },
                 new { abierta.Desde, Motivo = abierta.Motivo.ToString() },
                 tenantId, null);
@@ -103,7 +103,7 @@ public sealed class EpisodioUbicacionService(
         if (destino.Estado == LocationEstado.Disponible) CambiarEstadoInterno(destino, LocationEstado.Ocupada);
         await ActualizarCachesAsync(db, episodio, destino, ct);
         if (cmd.Motivo == UbicacionMotivo.Correccion)
-            audit.Write(db, tenant.UserId ?? Guid.Empty, "ubicacion.correccion", nameof(EpisodioUbicacion), fila.Id,
+            audit.Auditar(db, tenant, "ubicacion.correccion", nameof(EpisodioUbicacion), fila.Id,
                 null, new { episodio.Id, LocationId = destino.Id }, tenantId, cmd.Nota);
         await EpisodiosDb.GuardarAsync(db, ct);
         return await DtoAsync(db, fila, destino, ct);
@@ -140,7 +140,7 @@ public sealed class EpisodioUbicacionService(
         if (destino.Estado == LocationEstado.Disponible) CambiarEstadoInterno(destino, LocationEstado.Ocupada);
         await ActualizarCachesAsync(db, episodio, destino, ct);
         if (cmd.Motivo == UbicacionMotivo.Correccion)
-            audit.Write(db, tenant.UserId ?? Guid.Empty, "ubicacion.correccion", nameof(EpisodioUbicacion), fila.Id,
+            audit.Auditar(db, tenant, "ubicacion.correccion", nameof(EpisodioUbicacion), fila.Id,
                 new { abierta.LocationId }, new { LocationId = destino.Id }, tenantId, cmd.Nota);
         await EpisodiosDb.GuardarAsync(db, ct);
         return await DtoAsync(db, fila, destino, ct);
@@ -193,7 +193,7 @@ public sealed class EpisodioUbicacionService(
         if (saltarLimpieza)
         {
             CambiarEstadoInterno(origen, LocationEstado.Disponible, nota);
-            audit.Write(db, tenant.UserId ?? Guid.Empty, "ubicacion.saltar_limpieza", nameof(Location), origen.Id,
+            audit.Auditar(db, tenant, "ubicacion.saltar_limpieza", nameof(Location), origen.Id,
                 new { Estado = LocationEstado.Ocupada.ToString() }, new { Estado = LocationEstado.Disponible.ToString(), abierta.EpisodioId },
                 tenantId, nota);
         }

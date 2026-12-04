@@ -163,7 +163,7 @@ public sealed class LocationService(
                 var sedeNueva = padre is null ? null : await SedeDeAsync(db, padre, ct);
                 if (sedeActual?.Id != sedeNueva?.Id)
                     throw new InvalidOperationException("El nuevo padre debe pertenecer a la misma sede.");
-                audit.Write(db, tenant.UserId ?? Guid.Empty, "location.cambiar_padre", nameof(Location), l.Id,
+                audit.Auditar(db, tenant, "location.cambiar_padre", nameof(Location), l.Id,
                     new { l.ParentId }, new { cmd.ParentId }, tenantId);
             }
             var codigo = string.IsNullOrWhiteSpace(cmd.Codigo) ? null : cmd.Codigo.Trim();
@@ -229,7 +229,7 @@ public sealed class LocationService(
         if (await db.Locations.AnyAsync(h => h.ParentId == locationId && h.Activo, ct))
             throw new InvalidOperationException("La ubicacion tiene hijos activos; desactivalos primero.");
         l.Activo = false;
-        audit.Write(db, tenant.UserId ?? Guid.Empty, "location.desactivar", nameof(Location), l.Id,
+        audit.Auditar(db, tenant, "location.desactivar", nameof(Location), l.Id,
             new { Activo = true }, new { Activo = false }, tenantId, motivo.Trim());
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
@@ -290,7 +290,8 @@ public sealed class LocationService(
                 new { Estado = anterior.ToString() },
                 new { Estado = cmd.NuevoEstado.ToString(), Origen = ctx.OrigenSistema },
                 tenantId, cmd.Motivo,
-                esSistema ? Visal.Domain.Enums.AuditActorType.System : Visal.Domain.Enums.AuditActorType.Human);
+                esSistema || tenant.UserId is null || tenant.UserId == Guid.Empty
+                    ? Visal.Domain.Enums.AuditActorType.System : Visal.Domain.Enums.AuditActorType.Human);
 
         await EpisodiosDb.GuardarAsync(db, ct);
         return EpisodiosDb.ToDto(l);

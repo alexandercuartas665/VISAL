@@ -29,6 +29,7 @@ internal sealed class EpisodiosTestKit
     public EpisodioUbicacionService Ubicaciones { get; }
     public EpisodioService Episodios { get; }
     public EpisodioNumeroService Numeros { get; }
+    public EpisodiosDomiciliariosCierreService Cierre { get; }
     public List<(Guid Episodio, Guid Provisional, Guid Real)> Reconciliaciones { get; } = new();
 
     public EpisodiosTestKit(Guid tenantId, string dbName, InMemoryConsecutivoService? consecutivos = null)
@@ -46,6 +47,7 @@ internal sealed class EpisodiosTestKit
         Ubicaciones = new EpisodioUbicacionService(factory, Tenant, audit, Clock);
         Episodios = new EpisodioService(factory, Tenant, audit, Clock, Numeros, Ubicaciones,
             new IReconciliacionNnListener[] { new ListenerFake(Reconciliaciones) });
+        Cierre = new EpisodiosDomiciliariosCierreService(factory, Episodios, Clock);
     }
 
     /// <summary>Contexto nuevo sobre el mismo store (lectura fresca sin cache de tracking).</summary>

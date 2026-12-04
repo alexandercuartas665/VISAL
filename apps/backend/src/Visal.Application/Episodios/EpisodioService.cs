@@ -195,7 +195,7 @@ public sealed class EpisodioService(
         var previo = e.Estado;
         e.Estado = cmd.NuevoEstado;
         // Cada transicion operativa queda en la auditoria: de ahi sale la linea de tiempo (O2 Ola 2).
-        audit.Write(db, tenant.UserId ?? Guid.Empty, "episodio.estado", nameof(Episodio), e.Id,
+        audit.Auditar(db, tenant, "episodio.estado", nameof(Episodio), e.Id,
             new { Estado = previo.ToString() }, new { Estado = cmd.NuevoEstado.ToString() },
             EpisodiosDb.Tenant(tenant), string.IsNullOrWhiteSpace(cmd.Motivo) ? null : cmd.Motivo.Trim());
         await db.SaveChangesAsync(ct);
@@ -227,7 +227,7 @@ public sealed class EpisodioService(
         e.FechaFin = fin;
         e.TipoEgreso = cmd.TipoEgreso;
         e.DestinoEgreso = string.IsNullOrWhiteSpace(cmd.DestinoEgreso) ? null : cmd.DestinoEgreso.Trim();
-        audit.Write(db, tenant.UserId ?? Guid.Empty, "episodio.cerrar", nameof(Episodio), e.Id,
+        audit.Auditar(db, tenant, "episodio.cerrar", nameof(Episodio), e.Id,
             new { Estado = anterior.ToString() },
             new { Estado = e.Estado.ToString(), TipoEgreso = cmd.TipoEgreso.ToString(), e.DestinoEgreso, FechaFin = fin },
             tenantId, cmd.Nota);
@@ -248,7 +248,7 @@ public sealed class EpisodioService(
             await CerrarParticipantesAsync(db, e.Id, clock.GetUtcNow(), ct);
             e.Estado = EpisodioEstado.Cancelled;
             e.MotivoCancelacion = motivo;
-            audit.Write(db, tenant.UserId ?? Guid.Empty, "episodio.cancelar", nameof(Episodio), e.Id,
+            audit.Auditar(db, tenant, "episodio.cancelar", nameof(Episodio), e.Id,
                 new { Estado = anterior.ToString() }, new { Estado = e.Estado.ToString() }, tenantId, motivo);
             await db.SaveChangesAsync(ct);
             return await EpisodiosDb.EpisodioDtoAsync(db, e, ct);
@@ -269,7 +269,7 @@ public sealed class EpisodioService(
             await CerrarParticipantesAsync(db, e.Id, clock.GetUtcNow(), ct);
             e.Estado = EpisodioEstado.EnteredInError;
             e.MotivoCancelacion = motivo;
-            audit.Write(db, tenant.UserId ?? Guid.Empty, "episodio.anular", nameof(Episodio), e.Id,
+            audit.Auditar(db, tenant, "episodio.anular", nameof(Episodio), e.Id,
                 new { Estado = anterior.ToString() }, new { Estado = e.Estado.ToString() }, tenantId, motivo);
             await db.SaveChangesAsync(ct);
             return await EpisodiosDb.EpisodioDtoAsync(db, e, ct);
@@ -292,7 +292,7 @@ public sealed class EpisodioService(
             e.FechaFin = null;
             e.TipoEgreso = null;
             e.DestinoEgreso = null;
-            audit.Write(db, tenant.UserId ?? Guid.Empty, "episodio.reabrir", nameof(Episodio), e.Id,
+            audit.Auditar(db, tenant, "episodio.reabrir", nameof(Episodio), e.Id,
                 previo, new { Estado = e.Estado.ToString() }, tenantId, motivo);
             await db.SaveChangesAsync(ct);
             return await EpisodiosDb.EpisodioDtoAsync(db, e, ct);

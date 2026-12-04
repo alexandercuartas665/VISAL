@@ -80,7 +80,7 @@ public interface IEpisodioNumeroService
 
 /// <summary>
 /// Gancho para capas que guardan PacienteId redundante (Lab, Imagen, Farmacia, Referencia, Cuentas): se
-/// invoca dentro de la transaccion de ReconciliarNnAsync y recibe su contexto (D19, contrato D16: escribe
+/// invoca dentro de la transaccion de ReconciliarNnAsync y recibe su contexto (D20, contrato D16: escribe
 /// con <paramref name="db"/>, no abre ni commitea). Sin implementaciones registradas no hace nada.
 /// </summary>
 public interface IReconciliacionNnListener

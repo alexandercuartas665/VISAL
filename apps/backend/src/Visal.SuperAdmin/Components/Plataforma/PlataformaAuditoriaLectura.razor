@@ -99,6 +99,10 @@
         {
             <label class="ase-chk"><input type="checkbox" @bind="_soloSinRelacion" /> <span>Solo sin relacion asistencial</span></label>
             <label class="ase-chk"><input type="checkbox" @bind="_soloEmergencia" /> <span>Solo bajo acceso de emergencia</span></label>
+            @if (_accesoEmergenciaId is not null)
+            {
+                <span class="alr-chip">Lecturas de un acceso de emergencia <button type="button" class="btn btn-link btn-sm p-0" title="Quitar este filtro" @onclick="QuitarAccesoAsync">x</button></span>
+            }
         }
         <button class="btn btn-primary btn-sm" @onclick="BuscarAsync" disabled="@_busy">Buscar</button>
         @if (_fuente == AuditLecturaFuente.AuditLectura)
@@ -241,6 +245,7 @@ else
     .alr-f label { font-size: 11.5px; color: #475569; font-weight: 600; }
     .alr-acciones { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 6px 12px 12px; }
     .alr-scroll { overflow-x: auto; }
+    .alr-chip { display: inline-flex; align-items: center; gap: 6px; background: #fef2f2; border: 1px solid #fca5a5; color: #991b1b; border-radius: 999px; padding: 1px 10px; font-size: 12px; }
     .alr-table { font-size: 12.5px; margin: 0; }
     .alr-table .num { text-align: right; }
     .alr-table .nowrap { white-space: nowrap; }
@@ -267,6 +272,10 @@ else
     private string _usuarioId = "", _objeto = "", _accion = "", _finalidad = "", _pantalla = "", _sucursalId = "";
     private DateOnly _desde, _hasta;
     private bool _soloSinRelacion, _soloEmergencia;
+    private Guid? _accesoEmergenciaId;
+
+    /// <summary>Ola 2 recortada: llegar desde el tab Accesos de emergencia con las lecturas de un acceso.</summary>
+    [Parameter] public AccesoEmergenciaVista? AccesoEmergenciaInicial { get; set; }
 
     private Dictionary<Guid, string> _usuarios = new();
     private List<SucursalDto> _sedes = new();
@@ -282,6 +291,12 @@ else
         var hoy = DateOnly.FromDateTime(DateTimeOffset.UtcNow.ToOffset(Bogota).DateTime);
         _hasta = hoy;
         _desde = hoy.AddDays(-6);   // default 7 dias (doc 4 seccion 8.3)
+        if (AccesoEmergenciaInicial is { } ae)
+        {
+            _accesoEmergenciaId = ae.Id;
+            _desde = ae.Desde;
+            _hasta = ae.Hasta;
+        }
         try
         {
             _usuarios = (await Usuarios.ListAsync())
@@ -309,7 +324,7 @@ else
             Finalidad: int.TryParse(_finalidad, out var fi) ? (AccesoClinicoFinalidad)fi : null,
             SoloSinRelacion: _soloSinRelacion,
             SoloBajoEmergencia: _soloEmergencia,
-            AccesoEmergenciaId: null,
+            AccesoEmergenciaId: _accesoEmergenciaId,
             Pantalla: string.IsNullOrWhiteSpace(_pantalla) ? null : _pantalla.Trim(),
             Fuente: _fuente,
             SucursalId: Guid.TryParse(_sucursalId, out var s) ? s : null,
@@ -380,6 +395,12 @@ else
         await BuscarAsync();
     }
 
+    private async Task QuitarAccesoAsync()
+    {
+        _accesoEmergenciaId = null;
+        await BuscarAsync();
+    }
+
     private string CsvUrl()
     {
         var q = new List<string> { $"desde={_desde:yyyy-MM-dd}", $"hasta={_hasta:yyyy-MM-dd}" };
@@ -390,6 +411,7 @@ else
         if (int.TryParse(_finalidad, out var fi)) q.Add($"finalidad={fi}");
         if (_soloSinRelacion) q.Add("soloSinRelacion=true");
         if (_soloEmergencia) q.Add("soloEmergencia=true");
+        if (_accesoEmergenciaId is Guid ae) q.Add($"accesoEmergenciaId={ae}");
         if (!string.IsNullOrWhiteSpace(_pantalla)) q.Add("pantalla=" + Uri.EscapeDataString(_pantalla.Trim()));
         if (Guid.TryParse(_sucursalId, out var s)) q.Add($"sucursalId={s}");
         return "/admin/plataforma/auditoria-lectura/export.csv?" + string.Join('&', q);

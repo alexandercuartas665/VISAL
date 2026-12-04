@@ -1707,13 +1707,14 @@ app.MapGet("/admin/plataforma/auditoria-lectura/export.csv", (
     int? finalidad,
     bool? soloSinRelacion,
     bool? soloEmergencia,
+    Guid? accesoEmergenciaId,
     string? pantalla,
     Guid? sucursalId,
     Visal.Application.Plataforma.Acceso.IAuditLecturaConsultaService consulta,
     Visal.Application.Plataforma.Acceso.IClinicalReadAuditor auditor,
     CancellationToken ct) =>
 {
-    if (!Visal.SuperAdmin.Components.Plataforma.PlataformaPermisos.Desde(http.User).AuditoriaLectura)
+    if (!Visal.Application.Plataforma.Acceso.PlataformaPermisos.Desde(http.User).AuditoriaLectura)
     {
         return Results.Forbid();
     }
@@ -1726,7 +1727,7 @@ app.MapGet("/admin/plataforma/auditoria-lectura/export.csv", (
         Finalidad: finalidad is int f ? (Visal.Domain.Entities.AccesoClinicoFinalidad)f : null,
         SoloSinRelacion: soloSinRelacion == true,
         SoloBajoEmergencia: soloEmergencia == true,
-        AccesoEmergenciaId: null,
+        AccesoEmergenciaId: accesoEmergenciaId,
         Pantalla: string.IsNullOrWhiteSpace(pantalla) ? null : pantalla.Trim(),
         Fuente: Visal.Application.Plataforma.Acceso.AuditLecturaFuente.AuditLectura,
         SucursalId: sucursalId,
@@ -1741,9 +1742,10 @@ app.MapGet("/admin/plataforma/auditoria-lectura/export.csv", (
     var filtrosJson = System.Text.Json.JsonSerializer.Serialize(new
     {
         desde = desde.ToString("yyyy-MM-dd"), hasta = hasta.ToString("yyyy-MM-dd"), pacienteId, usuarioId, objeto, accion, finalidad,
-        soloSinRelacion = soloSinRelacion == true, soloEmergencia = soloEmergencia == true, pantalla = filtro.Pantalla, sucursalId,
+        soloSinRelacion = soloSinRelacion == true, soloEmergencia = soloEmergencia == true, accesoEmergenciaId, pantalla = filtro.Pantalla, sucursalId,
     });
-    var nombre = $"auditoria-lectura-{DateTime.Now:yyyyMMdd-HHmmss}.csv";
+    // O3 (veredicto Ola 1): hora Colombia en el nombre, no la del servidor.
+    var nombre = $"auditoria-lectura-{DateTimeOffset.UtcNow.ToOffset(bogota):yyyyMMdd-HHmmss}.csv";
     return Results.Stream(async output =>
     {
         var utf8 = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true);

@@ -9,7 +9,8 @@
     Capa 20 Ola 1 (doc 4 seccion 8.9, maqueta cfg-acceso-clinico.html): formulario de PoliticaAccesoClinico. Gate:
     Owner/Admin/SuperAdmin o permiso cfg-acceso-clinico (FAIL-CLOSED). Las secciones de segundo factor y sesiones
     se guardan desde ya pero no tienen efecto hasta que el inicio de sesion las lea (ola de MFA/sesiones). El
-    acceso de emergencia se guarda y se aplica con la Ola 2 recortada. El simulador llega con la ola de MFA.
+    acceso de emergencia se aplica desde la Ola 2 recortada (guard + tab Accesos de emergencia). El simulador llega
+    con la ola de MFA.
 *@
 
 <PageTitle>Politica de acceso clinico - Visal</PageTitle>
@@ -55,7 +56,7 @@ else if (_f is not null)
             </div>
             @if (_f.HabilitadoProduccion)
             {
-                <small class="cac-nota">Mientras no exista el acceso de emergencia (proxima ola) la plataforma no bloquea aperturas aunque esta casilla este activa.</small>
+                <small class="cac-nota">Con produccion habilitada y "Exigir relacion asistencial", quien no tenga relacion con el paciente necesita un acceso de emergencia. Por ahora se solicita en Centro de operaciones &gt; Accesos de emergencia; las historias y notas mostraran el aviso cuando se integren.</small>
             }
         </div>
     </div>
@@ -71,6 +72,7 @@ else if (_f is not null)
                 <label>Plazo para revisarlo (horas)<input type="number" min="1" class="form-control form-control-sm" @bind="_f.BreakTheGlassRevisionMaxHoras" /></label>
             </div>
             <label class="ase-chk"><input type="checkbox" @bind="_f.BreakTheGlassNotificarOwnerEmail" /> <span>Avisar al dueno por correo en cada solicitud</span></label>
+            <small class="cac-nota">El aviso sale de la cuenta de correo de la entidad (la de PQR), sin datos del paciente, y como maximo uno cada 15 minutos; el detalle esta en Centro de operaciones &gt; Accesos de emergencia.</small>
         </div>
     </div>
 

@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -7,6 +8,7 @@ using Visal.Application.Plataforma.Acceso;
 using Visal.Domain.Entities;
 using Visal.Domain.Enums;
 using Visal.Infrastructure.Persistence;
+using Visal.Infrastructure.Persistence.Interceptors;
 
 namespace Visal.Application.Tests.Plataforma;
 
@@ -28,18 +30,45 @@ internal sealed class PlataformaTestKit
     public RelacionAsistencialResolver Resolver { get; }
     public ClinicalReadAuditor Auditor { get; }
     public AuditLecturaConsultaService Consulta { get; }
+    public KitNotifier Notifier { get; } = new();
+    public AccesoEmergenciaService Accesos { get; }
+    public ClinicalAccessGuard Guard { get; }
     public TestDbContextFactory Factory { get; }
 
     public PlataformaTestKit(Guid tenantId, string dbName, Guid? usuarioId = null)
     {
-        var opts = new DbContextOptionsBuilder<VisalDbContext>().UseInMemoryDatabase(dbName).Options;
         Tenant = new KitTenant { TenantId = tenantId, UserId = usuarioId ?? Guid.NewGuid() };
+        // Mismo interceptor que la app (created_at, tenant): el rate limit del aviso al Owner lee created_at.
+        var opts = new DbContextOptionsBuilder<VisalDbContext>().UseInMemoryDatabase(dbName)
+            .ConfigureWarnings(w => w.Ignore(InMemoryEventId.TransactionIgnoredWarning))
+            .AddInterceptors(new AuditableTenantInterceptor(Tenant, TimeProvider.System)).Options;
         Db = new VisalDbContext(opts, Tenant);
         Factory = new TestDbContextFactory(Db, Tenant);
         Politicas = new PoliticaAccesoClinicoService(Factory, Tenant, Cache, new AuditWriter(Db));
         Resolver = new RelacionAsistencialResolver(Factory, Tenant, Cache);
         Auditor = new ClinicalReadAuditor(Factory, Tenant, Politicas, Resolver, Origen, NullLogger<ClinicalReadAuditor>.Instance);
         Consulta = new AuditLecturaConsultaService(Factory, Tenant);
+        Accesos = new AccesoEmergenciaService(Factory, Tenant, Politicas, new AuditWriter(Db), Origen, Notifier, NullLogger<AccesoEmergenciaService>.Instance);
+        Guard = new ClinicalAccessGuard(Resolver, Politicas, Accesos);
+    }
+
+    /// <summary>Politica con produccion habilitada y relacion asistencial exigida (lo que activa el break-the-glass).</summary>
+    public Task<PoliticaAccesoClinicoDto> PoliticaProduccionAsync(bool exigir = true, bool btg = true, bool notificar = true) =>
+        Politicas.SaveAsync(PoliticaAccesoClinicoDto.Defaults with { HabilitadoProduccion = true, ExigirRelacionAsistencial = exigir, BreakTheGlassHabilitado = btg, BreakTheGlassNotificarOwnerEmail = notificar });
+
+    /// <summary>Acceso sembrado directo (para estados que el servicio no produce de inmediato, como un vencido).</summary>
+    public AccesoEmergencia Acceso(Guid usuarioId, Guid pacienteId, DateTimeOffset venceEn, AccesoEmergenciaEstado estado = AccesoEmergenciaEstado.Activo,
+        AccesoEmergenciaRevision revision = AccesoEmergenciaRevision.Pendiente, DateTimeOffset? revisionVenceEn = null)
+    {
+        var a = new AccesoEmergencia
+        {
+            TenantId = TenantId, UsuarioId = usuarioId, PacienteId = pacienteId, Motivo = AccesoEmergenciaMotivo.Interconsulta,
+            Justificacion = "Paciente trasladado de otra sede sin asignacion", SolicitadoEn = venceEn.AddHours(-4), VenceEn = venceEn,
+            Estado = estado, Revision = revision, RevisionVenceEn = revisionVenceEn ?? venceEn.AddHours(68),
+        };
+        Db.AccesosEmergencia.Add(a);
+        Db.SaveChanges();
+        return a;
     }
 
     public VisalDbContext Nuevo() => new((DbContextOptions<VisalDbContext>)Db.GetService<IDbContextOptions>(), Tenant);
@@ -133,6 +162,16 @@ internal sealed class PlataformaTestKit
         public Guid? TenantId { get; set; }
         public Guid? UserId { get; set; }
         public Guid? SucursalId { get; set; }
+    }
+
+    internal sealed class KitNotifier : IPlataformaAlertNotifier
+    {
+        public List<PlataformaAlerta> Alertas { get; } = new();
+        public Task NotificarAsync(PlataformaAlerta alerta, CancellationToken ct = default)
+        {
+            Alertas.Add(alerta);
+            return Task.CompletedTask;
+        }
     }
 
     internal sealed class KitOrigen : IClinicalAccessOrigen

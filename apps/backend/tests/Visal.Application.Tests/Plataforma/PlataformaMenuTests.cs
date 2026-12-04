@@ -12,7 +12,7 @@ namespace Visal.Application.Tests.Plataforma;
 public sealed class PlataformaMenuTests
 {
     [Fact]
-    public void Catalogo_de_permisos_trae_solo_los_3_de_la_ola_1()
+    public void Catalogo_de_permisos_trae_los_de_las_olas_1_y_2_recortada()
     {
         var keys = ModuloCatalogo.Todos.Select(m => m.Key).ToList();
         Assert.Contains("plataforma", keys);
@@ -21,9 +21,12 @@ public sealed class PlataformaMenuTests
         Assert.Equal("Infraestructura & IA", ModuloCatalogo.Todos.Single(m => m.Key == "plataforma").Grupo);
         Assert.Equal("Infraestructura & IA", ModuloCatalogo.Todos.Single(m => m.Key == "plataforma.auditoria_lectura").Grupo);
         Assert.Equal("Configuracion de la Entidad", ModuloCatalogo.Todos.Single(m => m.Key == "cfg-acceso-clinico").Grupo);
+        // Ola 2 recortada: los 2 del acceso de emergencia.
+        Assert.Equal("Operacion Clinica", ModuloCatalogo.Todos.Single(m => m.Key == "historias.acceso_emergencia").Grupo);
+        Assert.Equal("Infraestructura & IA", ModuloCatalogo.Todos.Single(m => m.Key == "plataforma.accesos_emergencia.revisar").Grupo);
         // Los demas permisos de la capa llegan con sus olas.
-        Assert.DoesNotContain("historias.acceso_emergencia", keys);
         Assert.DoesNotContain("plataforma.sesiones", keys);
+        Assert.DoesNotContain("plataforma.integraciones", keys);
     }
 
     [Fact]

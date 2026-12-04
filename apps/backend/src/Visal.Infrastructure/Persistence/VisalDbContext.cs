@@ -223,6 +223,7 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
     // Capa 20 Ola 1 - Plataforma clinica: auditoria de lectura + politica de acceso clinico.
     public DbSet<AuditLecturaHc> AuditLecturasHc => Set<AuditLecturaHc>();
     public DbSet<PoliticaAccesoClinico> PoliticasAccesoClinico => Set<PoliticaAccesoClinico>();
+    public DbSet<AccesoEmergencia> AccesosEmergencia => Set<AccesoEmergencia>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
@@ -2449,6 +2450,25 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
             b.Property(x => x.MfaObligatoriaPermisosCsv).HasMaxLength(1000).IsRequired();
             // Singleton por tenant - una fila max por TenantId (patron RevisionPolicy).
             b.HasIndex(x => x.TenantId).IsUnique();
+        });
+
+        // Capa 20 Ola 2 recortada (doc 3 seccion 2): acceso de emergencia. 3 indices parciales del doc.
+        modelBuilder.Entity<AccesoEmergencia>(b =>
+        {
+            b.ToTable("accesos_emergencia");
+            b.Property(x => x.Justificacion).HasMaxLength(2000).IsRequired();
+            b.Property(x => x.RevocadoMotivo).HasMaxLength(1000);
+            b.Property(x => x.RevisionNota).HasMaxLength(2000);
+            b.Property(x => x.IpAddress).HasMaxLength(64);
+            // Un acceso activo por usuario-paciente.
+            b.HasIndex(x => new { x.TenantId, x.UsuarioId, x.PacienteId }).IsUnique()
+                .HasFilter("estado = 0").HasDatabaseName("ux_accesos_emergencia_activo");
+            // Vencimiento (perezoso hoy; worker de mantenimiento en una ola posterior).
+            b.HasIndex(x => new { x.TenantId, x.Estado, x.VenceEn })
+                .HasFilter("estado = 0").HasDatabaseName("ix_accesos_emergencia_vencimiento");
+            // Pendientes de revision.
+            b.HasIndex(x => new { x.TenantId, x.Revision, x.RevisionVenceEn })
+                .HasFilter("revision = 0").HasDatabaseName("ix_accesos_emergencia_revision_pendiente");
         });
     }
 

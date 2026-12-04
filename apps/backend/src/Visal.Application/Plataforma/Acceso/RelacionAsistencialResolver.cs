@@ -78,14 +78,31 @@ public sealed class RelacionAsistencialResolver(IApplicationDbContextFactory dbF
 }
 
 /// <summary>
-/// Capa 20 Ola 1: modo observacion. Siempre permite y solo informa la relacion asistencial; el bloqueo por
-/// <c>HabilitadoProduccion &amp;&amp; ExigirRelacionAsistencial</c> y el acceso de emergencia llegan con la Ola 2 recortada.
+/// Capa 20 Ola 2 recortada (doc 4 seccion 3.1, D4). Orden: modo observacion -> relacion asistencial -> acceso de
+/// emergencia vigente -> sin <c>ExigirRelacionAsistencial</c> -> RequiereAccesoEmergencia (o Denegado si el
+/// break-the-glass esta deshabilitado). Solo decide lectura; no toca permisos de escritura.
 /// </summary>
-public sealed class ClinicalAccessGuard(IRelacionAsistencialResolver resolver) : IClinicalAccessGuard
+public sealed class ClinicalAccessGuard(
+    IRelacionAsistencialResolver resolver,
+    IPoliticaAccesoClinicoService politicas,
+    IAccesoEmergenciaService accesos) : IClinicalAccessGuard
 {
+    public const string MensajeRequiere = "No tiene relacion asistencial con este paciente. Para consultarlo solicite un acceso de emergencia (queda auditado y lo revisa otra persona).";
+    public const string MensajeDenegado = "No tiene relacion asistencial con este paciente y el acceso de emergencia esta deshabilitado en la politica de acceso clinico.";
+
     public async Task<AccesoClinicoDecision> EvaluarAsync(Guid usuarioId, Guid pacienteId, ObjetoClinicoTipo objetoTipo, CancellationToken ct = default)
     {
+        var pol = await politicas.GetAsync(ct);
         var rel = await resolver.ResolverAsync(usuarioId, pacienteId, ct);
-        return new AccesoClinicoDecision(AccesoClinicoResultado.Permitido, rel.TieneRelacion, null, null);
+        var activo = await accesos.GetActivoAsync(usuarioId, pacienteId, ct);
+        if (!pol.HabilitadoProduccion || rel.TieneRelacion)
+        {
+            return new(AccesoClinicoResultado.Permitido, rel.TieneRelacion, activo?.Id, null);
+        }
+        if (activo is not null) { return new(AccesoClinicoResultado.Permitido, false, activo.Id, null); }
+        if (!pol.ExigirRelacionAsistencial) { return new(AccesoClinicoResultado.Permitido, false, null, null); }
+        return pol.BreakTheGlassHabilitado
+            ? new(AccesoClinicoResultado.RequiereAccesoEmergencia, false, null, MensajeRequiere)
+            : new(AccesoClinicoResultado.Denegado, false, null, MensajeDenegado);
     }
 }

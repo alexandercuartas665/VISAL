@@ -1,0 +1,133 @@
+@using Visal.Application.Plataforma.Acceso
+@using Visal.Application.Tenancy
+@using Visal.Domain.Entities
+@using Visal.SuperAdmin.Components.Plataforma
+@inject IAccesoEmergenciaService Accesos
+@inject IPoliticaAccesoClinicoService Politicas
+
+@*
+    Capa 20 Ola 2 recortada (doc 7 M1, doc 4 seccion 8.10): modal de acceso de emergencia (break-the-glass). Lo reusan
+    las Capas 8-16 al abrir una HC o nota cuando IClinicalAccessGuard devuelve RequiereAccesoEmergencia. Pide motivo y
+    justificacion (minimo de la politica) y muestra la duracion. El permiso historias.acceso_emergencia se valida aqui
+    y otra vez en el servidor (SolicitarAsync).
+*@
+
+@if (Visible)
+{
+    <div class="modal-backdrop fade show"></div>
+    <div class="modal fade show d-block" tabindex="-1">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header aem-head">
+                    <h5 class="modal-title">Acceso de emergencia</h5>
+                    <button type="button" class="btn-close" aria-label="Cerrar" @onclick="CerrarAsync"></button>
+                </div>
+                <div class="modal-body">
+                    @if (Paciente is not null)
+                    {
+                        <p class="aem-pac"><b>@Paciente.TipoDocumento @Paciente.NumeroDocumento</b> - @Paciente.NombreCompleto</p>
+                    }
+                    <div class="aem-aviso">
+                        @if (SinRelacion) { <text>No tiene relacion asistencial registrada con este paciente. </text> }
+                        El acceso de emergencia le permite
+                        <b>consultar</b> su historia durante @(_pol?.BreakTheGlassDuracionMin ?? 0) minutos; no le da permisos de escritura
+                        adicionales. Queda auditado (cada lectura) y otra persona lo revisa despues.
+                    </div>
+                    @if (_perm is { AccesoEmergenciaSolicitar: false })
+                    {
+                        <div class="alert alert-warning py-2 mb-0">No tiene el permiso "Solicitar acceso de emergencia". Pidalo al administrador de la entidad.</div>
+                    }
+                    else if (_pol is { BreakTheGlassHabilitado: false })
+                    {
+                        <div class="alert alert-warning py-2 mb-0">El acceso de emergencia esta deshabilitado en la politica de acceso clinico.</div>
+                    }
+                    else
+                    {
+                        <label class="form-label mb-1">Motivo</label>
+                        <select class="form-select form-select-sm mb-2" @bind="_motivo">
+                            <option value="">Seleccione...</option>
+                            @foreach (var m in Enum.GetValues<AccesoEmergenciaMotivo>())
+                            {
+                                <option value="@((int)m)">@AccesoEmergenciaEtiquetas.Motivo(m)</option>
+                            }
+                        </select>
+                        <label class="form-label mb-1">Justificacion</label>
+                        <textarea class="form-control form-control-sm" rows="4" maxlength="2000" @bind="_justificacion" @bind:event="oninput"
+                                  placeholder="Describa por que necesita consultar esta historia ahora."></textarea>
+                        <small class="@(_justificacion.Trim().Length >= Minimo ? "text-success" : "text-muted")">
+                            @_justificacion.Trim().Length / minimo @Minimo caracteres
+                        </small>
+                    }
+                    @if (_error is not null) { <div class="alert alert-danger py-2 mt-2 mb-0">@_error</div> }
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="CerrarAsync">Cancelar</button>
+                    @if (_perm is { AccesoEmergenciaSolicitar: true } && _pol is { BreakTheGlassHabilitado: true })
+                    {
+                        <button type="button" class="btn btn-danger btn-sm" disabled="@(!_listo || _busy)" @onclick="SolicitarAsync">
+                            @(_busy ? "Registrando..." : "Registrar acceso de emergencia")
+                        </button>
+                    }
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+<style>
+    .aem-head { background: #fef2f2; }
+    .aem-pac { margin-bottom: 8px; font-size: 13.5px; }
+    .aem-aviso { background: #fff7ed; border: 1px solid #fdba74; color: #7c2d12; border-radius: 6px; padding: 8px 10px; font-size: 12.5px; margin-bottom: 10px; }
+</style>
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState>? AuthState { get; set; }
+
+    [Parameter] public bool Visible { get; set; }
+    [Parameter] public PacienteBuscadorDto? Paciente { get; set; }
+    [Parameter] public Guid? EpisodioId { get; set; }
+    [Parameter] public bool SinRelacion { get; set; } = true;
+    [Parameter] public EventCallback<AccesoEmergenciaDto> OnSolicitado { get; set; }
+    [Parameter] public EventCallback OnCerrar { get; set; }
+
+    private PlataformaPermisos? _perm;
+    private PoliticaAccesoClinicoDto? _pol;
+    private string _motivo = "";
+    private string _justificacion = "";
+    private string? _error;
+    private bool _busy, _visibleAntes;
+
+    private int Minimo => _pol?.BreakTheGlassJustificacionMinChars ?? 1;
+    private bool _listo => int.TryParse(_motivo, out _) && _justificacion.Trim().Length >= Minimo;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Visible && !_visibleAntes)
+        {
+            _motivo = "";
+            _justificacion = "";
+            _error = null;
+            if (AuthState is not null) { _perm = PlataformaPermisos.Desde((await AuthState).User); }
+            _pol = await Politicas.GetAsync();
+        }
+        _visibleAntes = Visible;
+    }
+
+    private async Task SolicitarAsync()
+    {
+        if (Paciente is null || !_listo) { return; }
+        _busy = true;
+        _error = null;
+        try
+        {
+            var dto = await Accesos.SolicitarAsync(
+                new SolicitarAccesoEmergenciaCmd(Paciente.Id, EpisodioId, (AccesoEmergenciaMotivo)int.Parse(_motivo), _justificacion),
+                tienePermiso: _perm?.AccesoEmergenciaSolicitar == true);
+            await OnSolicitado.InvokeAsync(dto);
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+        finally { _busy = false; }
+    }
+
+    private Task CerrarAsync() => OnCerrar.InvokeAsync();
+}

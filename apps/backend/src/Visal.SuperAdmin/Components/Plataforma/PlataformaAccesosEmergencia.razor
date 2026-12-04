@@ -1,0 +1,309 @@
+@using Visal.Application.Plataforma.Acceso
+@using Visal.Application.Tenancy
+@using Visal.Domain.Entities
+@inject IAccesoEmergenciaService Accesos
+@inject ITenantContext Tenant
+
+@*
+    Capa 20 Ola 2 recortada (doc 4 seccion 8.4, doc 7 punto 5): tab "Accesos de emergencia".
+    - Seccion "Solicitar acceso de emergencia": solo con el permiso EXPLICITO historias.acceso_emergencia. Host
+      PROVISIONAL hasta IMP-09 / Capa 8: el host definitivo es el modal al abrir una HC o una nota.
+    - Seccion de revision: con plataforma.accesos_emergencia.revisar (Owner/Admin/SuperAdmin implicito): pendientes
+      arriba (rojo si vencio el plazo de revision), Justificado / No justificado / Requiere investigacion con nota,
+      Revocar sobre los activos, historial con filtros, enlace a las lecturas registradas bajo cada acceso.
+    - Sin permiso de revisar, el solicitante ve solo sus propios accesos (y puede revocarlos).
+    Al cargar marca los vencidos (vencimiento perezoso; el worker llega en una ola posterior).
+*@
+
+@if (Permisos.AccesoEmergenciaSolicitar)
+{
+    <div class="ase-card mb-3">
+        <div class="aep-titulo">Solicitar acceso de emergencia</div>
+        <div class="aep-provisional">
+            Pantalla provisional: mientras las historias clinicas y las notas no tengan el aviso integrado, el acceso de emergencia se
+            solicita desde aqui. Despues se pedira al abrir la historia del paciente.
+        </div>
+        <div class="aep-solicitar">
+            <PacienteBuscador PermitirAccesoEmergencia="true" Pantalla="/admin/plataforma#accesos-emergencia" OnAccesoEmergencia="SolicitadoAsync" />
+        </div>
+        @if (_okSolicitud is not null) { <div class="alert alert-success py-2 mt-2 mb-0">@_okSolicitud</div> }
+    </div>
+}
+
+<div class="ase-card">
+    <div class="aep-titulo">@(Permisos.AccesosEmergenciaRevisar ? "Accesos de emergencia" : "Mis accesos de emergencia")</div>
+    <div class="aep-filtros">
+        <div>
+            <label class="form-label mb-0">Estado</label>
+            <select class="form-select form-select-sm" @bind="_estado">
+                <option value="">Todos</option>
+                @foreach (var e in Enum.GetValues<AccesoEmergenciaEstado>()) { <option value="@((int)e)">@AccesoEmergenciaEtiquetas.Estado(e)</option> }
+            </select>
+        </div>
+        <div>
+            <label class="form-label mb-0">Revision</label>
+            <select class="form-select form-select-sm" @bind="_revision">
+                <option value="">Todas</option>
+                @foreach (var r in Enum.GetValues<AccesoEmergenciaRevision>()) { <option value="@((int)r)">@AccesoEmergenciaEtiquetas.Revision(r)</option> }
+            </select>
+        </div>
+        @if (Permisos.AccesosEmergenciaRevisar)
+        {
+            <div class="aep-pac">
+                <label class="form-label mb-0">Paciente</label>
+                <PacienteBuscador Pantalla="/admin/plataforma#accesos-emergencia" OnSeleccionado="@(p => _pacienteId = p.Id)" OnLimpiado="@(() => _pacienteId = null)" />
+            </div>
+        }
+        <button type="button" class="btn btn-primary btn-sm" disabled="@_busy" @onclick="CargarAsync">Buscar</button>
+    </div>
+
+    @if (_error is not null) { <div class="alert alert-danger py-2 mx-3">@_error</div> }
+
+    @if (_filas.Count == 0)
+    {
+        <div class="ase-empty">@(_busy ? "Cargando..." : "No hay accesos de emergencia con estos filtros.")</div>
+    }
+    else
+    {
+        <div class="aep-scroll">
+            <table class="table table-sm aep-table">
+                <thead>
+                    <tr>
+                        <th>Solicitado</th><th>Solicitante</th><th>Paciente</th><th>Motivo</th><th>Justificacion</th>
+                        <th>Vence</th><th>Estado</th><th>Revision</th><th>Lecturas</th><th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var a in _filas)
+                    {
+                        <tr class="@(a.RevisionVencida ? "aep-vencida" : "")">
+                            <td>@Local(a.SolicitadoEn)</td>
+                            <td>@a.UsuarioNombre</td>
+                            <td>@a.PacienteDocumentoEnmascarado</td>
+                            <td>@AccesoEmergenciaEtiquetas.Motivo(a.Motivo)</td>
+                            <td class="aep-just" title="@a.Justificacion">@Corto(a.Justificacion)</td>
+                            <td>@Local(a.VenceEn)</td>
+                            <td><span class="aep-estado aep-e@((int)a.Estado)">@AccesoEmergenciaEtiquetas.Estado(a.Estado)</span></td>
+                            <td>
+                                @AccesoEmergenciaEtiquetas.Revision(a.Revision)
+                                @if (a.RevisionVencida) { <div class="aep-rojo">Revision vencida (@Local(a.RevisionVenceEn))</div> }
+                                else if (a.Revision == AccesoEmergenciaRevision.Pendiente) { <div class="aep-muted">antes de @Local(a.RevisionVenceEn)</div> }
+                                @if (a.RevisadoPorNombre is not null) { <div class="aep-muted">@a.RevisadoPorNombre</div> }
+                            </td>
+                            <td>
+                                @if (Permisos.AuditoriaLectura && OnVerLecturas.HasDelegate)
+                                {
+                                    <button type="button" class="btn btn-link btn-sm p-0" title="Ver las lecturas registradas bajo este acceso" @onclick="() => VerLecturasAsync(a)">@a.LecturasRegistradas</button>
+                                }
+                                else { @a.LecturasRegistradas }
+                            </td>
+                            <td class="aep-acc">
+                                @if (Permisos.AccesosEmergenciaRevisar && a.UsuarioId != Tenant.UserId
+                                     && a.Revision is AccesoEmergenciaRevision.Pendiente or AccesoEmergenciaRevision.RequiereInvestigacion)
+                                {
+                                    <button type="button" class="btn btn-outline-primary btn-sm" @onclick="() => AbrirRevision(a)">Revisar</button>
+                                }
+                                @if (a.Vigente && (Permisos.AccesosEmergenciaRevisar || a.UsuarioId == Tenant.UserId))
+                                {
+                                    <button type="button" class="btn btn-outline-danger btn-sm" @onclick="() => AbrirRevocar(a)">Revocar</button>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        @if (_filas.Count >= AccesoEmergenciaService.MaxFilasListado)
+        {
+            <div class="aep-muted px-3 pb-2">Se muestran los primeros @AccesoEmergenciaService.MaxFilasListado. Use los filtros para acotar.</div>
+        }
+    }
+</div>
+
+@if (_revisando is not null)
+{
+    <div class="modal-backdrop fade show"></div>
+    <div class="modal fade show d-block" tabindex="-1">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header"><h5 class="modal-title">Revisar acceso de emergencia</h5>
+                    <button type="button" class="btn-close" aria-label="Cerrar" @onclick="Cerrar"></button></div>
+                <div class="modal-body">
+                    <dl class="aep-dl">
+                        <dt>Solicitante</dt><dd>@_revisando.UsuarioNombre</dd>
+                        <dt>Paciente</dt><dd>@_revisando.PacienteDocumentoEnmascarado</dd>
+                        <dt>Motivo</dt><dd>@AccesoEmergenciaEtiquetas.Motivo(_revisando.Motivo)</dd>
+                        <dt>Justificacion</dt><dd>@_revisando.Justificacion</dd>
+                        <dt>Solicitado / vence</dt><dd>@Local(_revisando.SolicitadoEn) / @Local(_revisando.VenceEn)</dd>
+                        <dt>Lecturas registradas</dt><dd>@_revisando.LecturasRegistradas</dd>
+                    </dl>
+                    <label class="form-label mb-1">Resultado</label>
+                    <select class="form-select form-select-sm mb-2" @bind="_resultado">
+                        <option value="">Seleccione...</option>
+                        <option value="@((int)AccesoEmergenciaRevision.Justificado)">Justificado</option>
+                        <option value="@((int)AccesoEmergenciaRevision.NoJustificado)">No justificado</option>
+                        <option value="@((int)AccesoEmergenciaRevision.RequiereInvestigacion)">Requiere investigacion</option>
+                    </select>
+                    <label class="form-label mb-1">Nota</label>
+                    <textarea class="form-control form-control-sm" rows="3" maxlength="2000" @bind="_nota"></textarea>
+                    @if (_errorModal is not null) { <div class="alert alert-danger py-2 mt-2 mb-0">@_errorModal</div> }
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="Cerrar">Cancelar</button>
+                    <button type="button" class="btn btn-primary btn-sm" disabled="@(_busy || !int.TryParse(_resultado, out _))" @onclick="RevisarAsync">Guardar revision</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@if (_revocando is not null)
+{
+    <div class="modal-backdrop fade show"></div>
+    <div class="modal fade show d-block" tabindex="-1">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header"><h5 class="modal-title">Revocar acceso de emergencia</h5>
+                    <button type="button" class="btn-close" aria-label="Cerrar" @onclick="Cerrar"></button></div>
+                <div class="modal-body">
+                    <p class="mb-2">@_revocando.UsuarioNombre - @_revocando.PacienteDocumentoEnmascarado - vence @Local(_revocando.VenceEn)</p>
+                    <label class="form-label mb-1">Motivo de la revocacion</label>
+                    <textarea class="form-control form-control-sm" rows="3" maxlength="1000" @bind="_motivoRevocar" @bind:event="oninput"></textarea>
+                    @if (_errorModal is not null) { <div class="alert alert-danger py-2 mt-2 mb-0">@_errorModal</div> }
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="Cerrar">Cancelar</button>
+                    <button type="button" class="btn btn-danger btn-sm" disabled="@(_busy || _motivoRevocar.Trim().Length < 5)" @onclick="RevocarAsync">Revocar</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+<style>
+    .aep-titulo { font-weight: 700; font-size: 14px; padding: 12px 14px 6px; }
+    .aep-provisional { margin: 0 14px 8px; background: #eff6ff; border: 1px solid #93c5fd; color: #1e3a8a; border-radius: 6px; padding: 7px 10px; font-size: 12.5px; }
+    .aep-solicitar { padding: 0 14px 12px; max-width: 520px; }
+    .aep-filtros { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; padding: 0 14px 12px; }
+    .aep-pac { min-width: 260px; }
+    .aep-scroll { overflow-x: auto; }
+    .aep-table { font-size: 12.5px; margin: 0; }
+    .aep-table th { white-space: nowrap; }
+    .aep-just { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .aep-vencida td { background: #fef2f2; }
+    .aep-rojo { color: #b91c1c; font-size: 11.5px; font-weight: 600; }
+    .aep-muted { color: #64748b; font-size: 11.5px; }
+    .aep-estado { border-radius: 999px; padding: 1px 8px; font-size: 11.5px; font-weight: 600; border: 1px solid #cbd5e1; }
+    .aep-e0 { background: #fef2f2; border-color: #fca5a5; color: #991b1b; }
+    .aep-e1 { background: #f1f5f9; color: #475569; }
+    .aep-e2 { background: #f8fafc; color: #334155; }
+    .aep-acc { white-space: nowrap; }
+    .aep-acc .btn { margin-right: 4px; }
+    .aep-dl { display: grid; grid-template-columns: 150px 1fr; gap: 4px 10px; font-size: 13px; }
+    .aep-dl dt { color: #64748b; font-weight: 600; }
+    .aep-dl dd { margin: 0; white-space: pre-wrap; }
+</style>
+
+@code {
+    private static readonly TimeSpan Bogota = TimeSpan.FromHours(-5);
+
+    [Parameter, EditorRequired] public PlataformaPermisos Permisos { get; set; } = default!;
+    /// <summary>El shell cambia al tab Auditoria de lectura filtrado por el acceso.</summary>
+    [Parameter] public EventCallback<AccesoEmergenciaVista> OnVerLecturas { get; set; }
+
+    private List<AccesoEmergenciaDto> _filas = new();
+    private string _estado = "", _revision = "";
+    private Guid? _pacienteId;
+    private bool _busy;
+    private string? _error, _errorModal, _okSolicitud;
+    private AccesoEmergenciaDto? _revisando, _revocando;
+    private string _resultado = "", _nota = "", _motivoRevocar = "";
+
+    protected override async Task OnInitializedAsync() => await CargarAsync();
+
+    private async Task CargarAsync()
+    {
+        _busy = true;
+        _error = null;
+        try
+        {
+            await Accesos.ExpirarVencidosAsync();
+            // Sin permiso de revisar: solo los accesos propios.
+            var usuario = Permisos.AccesosEmergenciaRevisar ? null : Tenant.UserId;
+            if (!Permisos.AccesosEmergenciaRevisar && usuario is null) { _filas = new(); return; }
+            _filas = (await Accesos.ListarAsync(new AccesoEmergenciaFiltro(
+                int.TryParse(_estado, out var e) ? (AccesoEmergenciaEstado)e : null,
+                int.TryParse(_revision, out var r) ? (AccesoEmergenciaRevision)r : null,
+                usuario, Permisos.AccesosEmergenciaRevisar ? _pacienteId : null, null, null))).ToList();
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+        finally { _busy = false; }
+    }
+
+    private async Task SolicitadoAsync(AccesoEmergenciaDto dto)
+    {
+        _okSolicitud = $"Acceso de emergencia registrado hasta {Local(dto.VenceEn)}. Queda pendiente de revision.";
+        await CargarAsync();
+    }
+
+    private void AbrirRevision(AccesoEmergenciaDto a)
+    {
+        _revisando = a;
+        _resultado = "";
+        _nota = "";
+        _errorModal = null;
+    }
+
+    private void AbrirRevocar(AccesoEmergenciaDto a)
+    {
+        _revocando = a;
+        _motivoRevocar = "";
+        _errorModal = null;
+    }
+
+    private void Cerrar()
+    {
+        _revisando = null;
+        _revocando = null;
+    }
+
+    private async Task RevisarAsync()
+    {
+        if (_revisando is null || !int.TryParse(_resultado, out var r)) { return; }
+        _busy = true;
+        try
+        {
+            await Accesos.RevisarAsync(new RevisarAccesoEmergenciaCmd(_revisando.Id, (AccesoEmergenciaRevision)r, _nota), Permisos.AccesosEmergenciaRevisar);
+            Cerrar();
+            await CargarAsync();
+        }
+        catch (InvalidOperationException ex) { _errorModal = ex.Message; }
+        finally { _busy = false; }
+    }
+
+    private async Task RevocarAsync()
+    {
+        if (_revocando is null || Tenant.UserId is not Guid uid) { return; }
+        _busy = true;
+        try
+        {
+            await Accesos.RevocarAsync(_revocando.Id, uid, _motivoRevocar, Permisos.AccesosEmergenciaRevisar);
+            Cerrar();
+            await CargarAsync();
+        }
+        catch (InvalidOperationException ex) { _errorModal = ex.Message; }
+        finally { _busy = false; }
+    }
+
+    private Task VerLecturasAsync(AccesoEmergenciaDto a)
+    {
+        var desde = DateOnly.FromDateTime(a.SolicitadoEn.ToOffset(Bogota).DateTime);
+        var fin = a.RevocadoEn is DateTimeOffset rv && rv < a.VenceEn ? rv : a.VenceEn;
+        var hasta = DateOnly.FromDateTime(fin.ToOffset(Bogota).DateTime);
+        if (hasta < desde) { hasta = desde; }
+        return OnVerLecturas.InvokeAsync(new AccesoEmergenciaVista(a.Id, desde, hasta));
+    }
+
+    private static string Local(DateTimeOffset t) => t.ToOffset(Bogota).ToString("dd/MM/yyyy HH:mm");
+    private static string Corto(string s) => s.Length <= 60 ? s : s[..60] + "...";
+}

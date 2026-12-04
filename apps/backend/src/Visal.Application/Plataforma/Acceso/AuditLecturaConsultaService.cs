@@ -173,7 +173,7 @@ public sealed class AuditLecturaConsultaService(IApplicationDbContextFactory dbF
     }
 
     /// <summary>Nombre visible de los PlatformUser (global, sin filtro de tenant: solo nombre/correo de los ids pedidos).</summary>
-    private static async Task<Dictionary<Guid, string>> NombresUsuariosAsync(IApplicationDbContext db, IEnumerable<Guid> ids, CancellationToken ct)
+    internal static async Task<Dictionary<Guid, string>> NombresUsuariosAsync(IApplicationDbContext db, IEnumerable<Guid> ids, CancellationToken ct)
     {
         var lista = ids.Distinct().ToList();
         if (lista.Count == 0) { return new(); }
@@ -182,7 +182,7 @@ public sealed class AuditLecturaConsultaService(IApplicationDbContextFactory dbF
             .ToDictionaryAsync(u => u.Id, u => u.Nombre, ct);
     }
 
-    private static string Nombre(Dictionary<Guid, string> nombres, Guid id) =>
+    internal static string Nombre(Dictionary<Guid, string> nombres, Guid id) =>
         nombres.TryGetValue(id, out var n) ? n : "(usuario " + id.ToString()[..8] + ")";
 
     /// <summary>"CC 12******": tipo + dos primeros caracteres; el resto oculto (H1: sin PHI mas alla del numero del objeto).</summary>

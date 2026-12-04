@@ -58,8 +58,11 @@ public interface IRelacionAsistencialResolver
 public sealed record RelacionAsistencialDto(bool TieneRelacion, string? Fuente);
 
 /// <summary>
-/// Decide antes de abrir un objeto clinico. Ola 1: modo observacion, siempre <see cref="AccesoClinicoResultado.Permitido"/>
-/// pero informa si habia relacion asistencial. El bloqueo (break-the-glass) llega con la Ola 2 recortada.
+/// Decide antes de abrir un objeto clinico (Ola 2 recortada, D4). Orden: modo observacion (politica no habilitada en
+/// produccion) -> Permitido; relacion asistencial -> Permitido; acceso de emergencia vigente -> Permitido con su id;
+/// sin <c>ExigirRelacionAsistencial</c> -> Permitido; si no, <see cref="AccesoClinicoResultado.RequiereAccesoEmergencia"/>
+/// (o <see cref="AccesoClinicoResultado.Denegado"/> si el break-the-glass esta deshabilitado). Solo decide LECTURA: no
+/// toca permisos de escritura.
 /// </summary>
 public interface IClinicalAccessGuard
 {
@@ -140,4 +143,64 @@ public sealed record PoliticaAccesoClinicoDto(
         p.BreakTheGlassJustificacionMinChars, p.BreakTheGlassRevisionMaxHoras, p.BreakTheGlassNotificarOwnerEmail, p.MfaObligatoriaOwnerAdmin,
         p.MfaObligatoriaPermisosCsv, p.MfaGraciaDias, p.MfaRecordarDispositivoDias, p.SesionMaxHoras, p.SesionInactividadMin,
         p.SesionesConcurrentesMax, p.LoginIntentosMax, p.LoginBloqueoMin, p.CerrarSesionesAlCambiarRol);
+}
+
+// ---------- Ola 2 recortada: acceso de emergencia (doc 4 seccion 3.1) ----------
+
+/// <summary>
+/// Break-the-glass (doc 3 seccion 2, PLA-RN-01). Reglas en servidor: permiso explicito <c>historias.acceso_emergencia</c>
+/// (lo resuelve la web y lo pasa en <c>tienePermiso</c>), <c>BreakTheGlassHabilitado</c>, justificacion minima, un activo
+/// por usuario-paciente, revisor distinto del solicitante y con <c>plataforma.accesos_emergencia.revisar</c>.
+/// Vencimiento perezoso: <c>VenceEn &lt;= ahora</c> no es vigente aunque <c>Estado</c> siga Activo; Solicitar marca los
+/// vencidos en la misma transaccion antes de insertar. <see cref="ExpirarVencidosAsync"/> queda para el worker.
+/// </summary>
+public interface IAccesoEmergenciaService
+{
+    /// <summary>Si ya hay un acceso vigente del usuario sobre el paciente lo devuelve (no crea otro).</summary>
+    Task<AccesoEmergenciaDto> SolicitarAsync(SolicitarAccesoEmergenciaCmd cmd, bool tienePermiso, CancellationToken ct = default);
+    /// <summary>Acceso vigente (Activo y VenceEn &gt; ahora) del usuario sobre el paciente, o null.</summary>
+    Task<AccesoEmergenciaDto?> GetActivoAsync(Guid usuarioId, Guid pacienteId, CancellationToken ct = default);
+    /// <summary><paramref name="usuarioId"/> = quien revoca: el propio solicitante o un revisor (<paramref name="tienePermisoRevisar"/>).</summary>
+    Task<AccesoEmergenciaDto> RevocarAsync(Guid id, Guid usuarioId, string motivo, bool tienePermisoRevisar = false, CancellationToken ct = default);
+    Task<AccesoEmergenciaDto> RevisarAsync(RevisarAccesoEmergenciaCmd cmd, bool tienePermisoRevisar, CancellationToken ct = default);
+    /// <summary>Pendientes de revision primero (por RevisionVenceEn), luego por SolicitadoEn DESC. Maximo 500.</summary>
+    Task<IReadOnlyList<AccesoEmergenciaDto>> ListarAsync(AccesoEmergenciaFiltro filtro, CancellationToken ct = default);
+    /// <summary>Marca Vencido los Activo con VenceEn &lt;= ahora del tenant actual. Devuelve cuantos.</summary>
+    Task<int> ExpirarVencidosAsync(CancellationToken ct = default);
+}
+
+public sealed record SolicitarAccesoEmergenciaCmd(Guid PacienteId, Guid? EpisodioId, AccesoEmergenciaMotivo Motivo, string Justificacion);
+
+public sealed record RevisarAccesoEmergenciaCmd(Guid AccesoId, AccesoEmergenciaRevision Revision, string? Nota);
+
+public sealed record AccesoEmergenciaFiltro(AccesoEmergenciaEstado? Estado, AccesoEmergenciaRevision? Revision, Guid? UsuarioId, Guid? PacienteId,
+    DateTimeOffset? Desde, DateTimeOffset? Hasta);
+
+/// <summary>
+/// <see cref="Estado"/> es el efectivo (Activo con VenceEn pasado se informa como Vencido). Sin nombre del paciente:
+/// solo su documento enmascarado (mismo criterio del tab Auditoria de lectura).
+/// </summary>
+public sealed record AccesoEmergenciaDto(Guid Id, Guid UsuarioId, string UsuarioNombre, Guid? ProfesionalId, Guid PacienteId,
+    string PacienteDocumentoEnmascarado, Guid? EpisodioId, AccesoEmergenciaMotivo Motivo, string Justificacion, DateTimeOffset SolicitadoEn,
+    DateTimeOffset VenceEn, AccesoEmergenciaEstado Estado, bool Vigente, DateTimeOffset? RevocadoEn, string? RevocadoPorNombre, string? RevocadoMotivo,
+    AccesoEmergenciaRevision Revision, string? RevisadoPorNombre, DateTimeOffset? RevisadoEn, string? RevisionNota, DateTimeOffset RevisionVenceEn,
+    bool RevisionVencida, int LecturasRegistradas, string? IpAddress);
+
+/// <summary>
+/// Alertas de la plataforma (doc 4 seccion 9). Hoy la Capa 20 va antes que la 8: la implementacion es correo al Owner
+/// por la cuenta de correo de la agencia; cuando llegue la Capa 8 se registra la de AlertaClinica sin tocar llamadores.
+/// Nunca lanza. Sin datos del paciente en el texto.
+/// </summary>
+public interface IPlataformaAlertNotifier
+{
+    Task NotificarAsync(PlataformaAlerta alerta, CancellationToken ct = default);
+}
+
+/// <summary><paramref name="Tipo"/>: una de <see cref="PlataformaAlertTipos"/>. Cuerpo en texto plano, sin PHI.</summary>
+public sealed record PlataformaAlerta(string Tipo, string Asunto, string Cuerpo, Guid? EntidadId);
+
+public static class PlataformaAlertTipos
+{
+    /// <summary>Acceso de emergencia solicitado (BreakTheGlassNotificarOwnerEmail).</summary>
+    public const string BtgSolicitado = "plat.btg_solicitado";
 }

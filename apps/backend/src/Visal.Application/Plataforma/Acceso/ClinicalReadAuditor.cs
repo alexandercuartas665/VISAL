@@ -47,11 +47,31 @@ public sealed class ClinicalReadAuditor(
                 AccesoEmergenciaId = cmd.AccesoEmergenciaId,
                 DetalleJson = cmd.DetalleJson,
             }, ct);
+            if (cmd.AccesoEmergenciaId is Guid aeId) { await SumarLecturaEmergenciaAsync(aeId, ct); }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             logger.LogError(ex, "Auditoria de lectura: no se pudo registrar la lectura ({ObjetoTipo}) desde {Pantalla}.", cmd.ObjetoTipo, cmd.Pantalla);
         }
+    }
+
+    /// <summary>
+    /// Ola 2 recortada: cache <c>AccesoEmergencia.LecturasRegistradas</c>. En Postgres es un UPDATE atomico
+    /// (lecturas_registradas + 1, con el filtro de tenant); EF InMemory (tests) no soporta ExecuteUpdate.
+    /// </summary>
+    private async Task SumarLecturaEmergenciaAsync(Guid accesoId, CancellationToken ct)
+    {
+        using var db = dbFactory.Create();
+        if (db.Database.IsRelational())
+        {
+            await db.AccesosEmergencia.Where(a => a.Id == accesoId)
+                .ExecuteUpdateAsync(s => s.SetProperty(a => a.LecturasRegistradas, a => a.LecturasRegistradas + 1), ct);
+            return;
+        }
+        var fila = await db.AccesosEmergencia.FirstOrDefaultAsync(a => a.Id == accesoId, ct);
+        if (fila is null) { return; }
+        fila.LecturasRegistradas++;
+        await db.SaveChangesAsync(ct);
     }
 
     public async Task RegistrarExportacionAsync(ExportacionClinicaCmd cmd, CancellationToken ct = default)

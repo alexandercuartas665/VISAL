@@ -7,9 +7,9 @@
 
 @*
     Capa 20 Ola 1 (doc 4 seccion 8.1): shell del centro de operaciones. Gate: Owner/Admin/SuperAdmin o permiso
-    "plataforma" (o el de alguno de sus tabs). FAIL-CLOSED (PlataformaPermisos). En la Ola 1 solo existe el tab
-    "Auditoria de lectura"; Salud, Integraciones, Accesos de emergencia, Copias, Contingencia, Incidentes y Sesiones
-    llegan con sus olas y se agregan aqui (no se pintan tabs vacios).
+    "plataforma" (o el de alguno de sus tabs). FAIL-CLOSED (PlataformaPermisos). Tabs construidos: "Auditoria de
+    lectura" (Ola 1) y "Accesos de emergencia" (Ola 2 recortada); Salud, Integraciones, Copias, Contingencia,
+    Incidentes y Sesiones llegan con sus olas y se agregan aqui (no se pintan tabs vacios).
 *@
 
 <PageTitle>Centro de operaciones - Visal</PageTitle>
@@ -45,13 +45,21 @@ else
     <div class="cd-tabs">
         @if (_perm.AuditoriaLectura)
         {
-            <button class="cd-tab @(_tab == "auditoria" ? "sel" : "")" @onclick="@(() => _tab = "auditoria")">Auditoria de lectura</button>
+            <button class="cd-tab @(_tab == "auditoria" ? "sel" : "")" @onclick="@(() => Ir("auditoria"))">Auditoria de lectura</button>
+        }
+        @if (_perm.AccesosEmergencia)
+        {
+            <button class="cd-tab @(_tab == "accesos-emergencia" ? "sel" : "")" @onclick="@(() => Ir("accesos-emergencia"))">Accesos de emergencia</button>
         }
     </div>
 
     @if (_tab == "auditoria" && _perm.AuditoriaLectura)
     {
-        <PlataformaAuditoriaLectura />
+        <PlataformaAuditoriaLectura @key="_auditoriaKey" AccesoEmergenciaInicial="_accesoVista" />
+    }
+    else if (_tab == "accesos-emergencia" && _perm.AccesosEmergencia)
+    {
+        <PlataformaAccesosEmergencia Permisos="_perm" OnVerLecturas="VerLecturas" />
     }
     else
     {
@@ -74,6 +82,22 @@ else
     private PlataformaPermisos? _perm;
     private PoliticaAccesoClinicoDto? _politica;
     private string _tab = "auditoria";
+    private AccesoEmergenciaVista? _accesoVista;
+    private int _auditoriaKey;
+
+    private void Ir(string tab)
+    {
+        _tab = tab;
+        _accesoVista = null;
+        _auditoriaKey++;
+    }
+
+    private void VerLecturas(AccesoEmergenciaVista vista)
+    {
+        _tab = "auditoria";
+        _accesoVista = vista;
+        _auditoriaKey++;
+    }
 
     protected override async Task OnInitializedAsync()
     {
@@ -82,6 +106,7 @@ else
             if (AuthState is null) return;
             _perm = PlataformaPermisos.Desde((await AuthState).User);
             if (!_perm.Plataforma) return;
+            if (!_perm.AuditoriaLectura && _perm.AccesosEmergencia) _tab = "accesos-emergencia";
             _politica = await Politicas.GetAsync();
         }
         finally { _cargando = false; }

@@ -33,6 +33,9 @@ public static class ModuloCatalogo
         // Permiso final: cerrar el ciclo con ArchivadoOk o Inactivacion. Se pide adicional a
         // historias.revisar. Owner/Admin del tenant y SuperAdmin lo tienen implicito.
         new("historias.revisar.aprobar_final", "Historias Clinicas - Archivar/Inactivar revision aprobada", "Operacion Clinica"),
+        // Capa 20 Ola 2 recortada (doc 3 seccion 22): solicitar acceso de emergencia (break-the-glass). EXPLICITO para
+        // todos: ni Owner/Admin ni SuperAdmin lo tienen implicito (el gate es el permiso, no el rol).
+        new("historias.acceso_emergencia", "Historias Clinicas - Solicitar acceso de emergencia (break-the-glass)", "Operacion Clinica"),
         new("notas", "Notas Medicas", "Operacion Clinica"),
         // Escape administrativo: abrir HC de una sesion aun teniendo sesiones
         // anteriores del mismo turno pendientes. Sin este permiso, el rol tiene
@@ -73,9 +76,11 @@ public static class ModuloCatalogo
         new("automatizaciones", "Automatizaciones", "Infraestructura & IA"),
         new("metricas", "Metricas", "Infraestructura & IA"),
         // Capa 20 Ola 1 (doc 3 seccion 22): centro de operaciones + tab Auditoria de lectura. Owner/Admin y SuperAdmin
-        // los tienen implicitos. Los otros 7 permisos de la capa llegan con sus olas.
+        // los tienen implicitos. Los demas permisos de la capa llegan con sus olas.
         new("plataforma", "Plataforma - Ver centro de operaciones (salud, SLOs)", "Infraestructura & IA"),
         new("plataforma.auditoria_lectura", "Plataforma - Consultar y exportar auditoria de lectura de HC", "Infraestructura & IA"),
+        // Capa 20 Ola 2 recortada: revisar/revocar accesos de emergencia. Owner/Admin y SuperAdmin implicito.
+        new("plataforma.accesos_emergencia.revisar", "Plataforma - Revisar accesos de emergencia (break-the-glass)", "Infraestructura & IA"),
         new("cfg-aseguradoras", "Entidades Aseguradoras", "Configuracion del Sistema"),
         new("cfg-profesionales", "Profesionales (catalogo)", "Configuracion del Sistema"),
         new("cfg-servicios", "Servicios", "Configuracion del Sistema"),

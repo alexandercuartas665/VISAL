@@ -4,12 +4,17 @@
 @inject IPacienteService Pacientes
 @inject IClinicalReadAuditor Auditor
 @inject ITenantContext Tenant
+@inject IClinicalAccessGuard Guard
+@inject IAccesoEmergenciaService Accesos
 
 @*
     Capa 20 Ola 1 (H9, doc 4 seccion 3.1): buscador compartido de pacientes. Lo reusan la Capa 8 y siguientes.
     Busca con IPacienteService.BuscarAsync (documento, nombres o apellidos; minimo 3 caracteres; solo activos).
     Si la politica tiene "Auditar busquedas de paciente", cada busqueda ejecutada queda en la auditoria de lectura
-    con el hash del texto (nunca el texto). El boton de acceso de emergencia llega con la Ola 2 recortada.
+    con el hash del texto (nunca el texto).
+    Ola 2 recortada: con PermitirAccesoEmergencia=true, al elegir un paciente muestra la decision de IClinicalAccessGuard
+    (relacion asistencial / acceso de emergencia vigente) y el boton "Acceso de emergencia" solo a quien tiene el permiso
+    explicito historias.acceso_emergencia. Apagado por defecto: los usos de la Ola 1 no cambian.
 *@
 
 <div class="pb-wrap">
@@ -19,6 +24,29 @@
             <span>@_sel.TipoDocumento @_sel.NumeroDocumento - @_sel.NombreCompleto</span>
             <button type="button" class="btn btn-link btn-sm pb-x" title="Quitar paciente" @onclick="LimpiarAsync">x</button>
         </div>
+        @if (PermitirAccesoEmergencia && _decision is not null)
+        {
+            <div class="pb-acceso">
+                @if (_activo is not null)
+                {
+                    <span class="pb-tag pb-tag-red">Acceso de emergencia activo hasta @_activo.VenceEn.ToOffset(TimeSpan.FromHours(-5)).ToString("dd/MM HH:mm")</span>
+                }
+                else if (_decision.TieneRelacionAsistencial)
+                {
+                    <span class="pb-tag pb-tag-ok">Tiene relacion asistencial con este paciente</span>
+                }
+                else
+                {
+                    <span class="pb-tag">Sin relacion asistencial</span>
+                    @if (_decision.Resultado == AccesoClinicoResultado.RequiereAccesoEmergencia) { <small class="pb-muted">La politica exige acceso de emergencia para consultarlo.</small> }
+                    @if (_decision.Resultado == AccesoClinicoResultado.Denegado) { <small class="pb-muted">@_decision.Mensaje</small> }
+                }
+                @if (_activo is null && _puedeSolicitar && _decision.Resultado != AccesoClinicoResultado.Denegado)
+                {
+                    <button type="button" class="btn btn-outline-danger btn-sm" @onclick="() => _modal = true">Acceso de emergencia</button>
+                }
+            </div>
+        }
     }
     else
     {
@@ -54,6 +82,11 @@
     }
 </div>
 
+@if (PermitirAccesoEmergencia)
+{
+    <AccesoEmergenciaModal Visible="_modal" Paciente="_sel" EpisodioId="EpisodioId" SinRelacion="@(_decision?.TieneRelacionAsistencial != true)" OnSolicitado="SolicitadoAsync" OnCerrar="() => _modal = false" />
+}
+
 <style>
     .pb-wrap { position: relative; min-width: 220px; }
     .pb-lista { position: absolute; z-index: 30; left: 0; right: 0; top: 100%; background: #fff; border: 1px solid #cbd5e1; border-radius: 6px; box-shadow: 0 6px 18px rgba(15,23,42,.12); max-height: 280px; overflow-y: auto; }
@@ -62,6 +95,10 @@
     .pb-muted { color: #64748b; font-size: 12px; }
     .pb-sel { display: flex; align-items: center; gap: 6px; border: 1px solid #cbd5e1; border-radius: 6px; padding: 3px 8px; font-size: 12.5px; background: #f8fafc; }
     .pb-x { padding: 0 4px; text-decoration: none; }
+    .pb-acceso { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
+    .pb-tag { background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 999px; padding: 1px 9px; font-size: 11.5px; font-weight: 600; color: #334155; }
+    .pb-tag-ok { background: #ecfdf5; border-color: #6ee7b7; color: #065f46; }
+    .pb-tag-red { background: #fef2f2; border-color: #fca5a5; color: #991b1b; }
 </style>
 
 @code {
@@ -72,6 +109,17 @@
     [Parameter] public EventCallback OnLimpiado { get; set; }
     /// <summary>Ruta de la pantalla que usa el buscador (va a la auditoria de busquedas).</summary>
     [Parameter] public string Pantalla { get; set; } = "";
+    /// <summary>Ola 2 recortada: muestra relacion asistencial y el boton de acceso de emergencia al elegir paciente.</summary>
+    [Parameter] public bool PermitirAccesoEmergencia { get; set; }
+    /// <summary>Episodio del contexto (opcional) que se guarda en el acceso de emergencia.</summary>
+    [Parameter] public Guid? EpisodioId { get; set; }
+    /// <summary>Se dispara cuando se registra (o ya existia) un acceso de emergencia sobre el paciente elegido.</summary>
+    [Parameter] public EventCallback<AccesoEmergenciaDto> OnAccesoEmergencia { get; set; }
+    [CascadingParameter] private Task<AuthenticationState>? AuthState { get; set; }
+
+    private AccesoClinicoDecision? _decision;
+    private AccesoEmergenciaDto? _activo;
+    private bool _puedeSolicitar, _modal;
 
     private string _texto = "";
     private bool _abierto, _buscando;
@@ -108,12 +156,32 @@
         _sel = p;
         _abierto = false;
         _texto = "";
+        await EvaluarAccesoAsync();
         await OnSeleccionado.InvokeAsync(p);
+    }
+
+    private async Task EvaluarAccesoAsync()
+    {
+        _decision = null;
+        _activo = null;
+        if (!PermitirAccesoEmergencia || _sel is null || Tenant.UserId is not Guid uid) { return; }
+        if (AuthState is not null) { _puedeSolicitar = Visal.Application.Plataforma.Acceso.PlataformaPermisos.Desde((await AuthState).User).AccesoEmergenciaSolicitar; }
+        _decision = await Guard.EvaluarAsync(uid, _sel.Id, Visal.Domain.Entities.ObjetoClinicoTipo.Paciente);
+        if (_decision.AccesoEmergenciaActivoId is not null) { _activo = await Accesos.GetActivoAsync(uid, _sel.Id); }
+    }
+
+    private async Task SolicitadoAsync(AccesoEmergenciaDto dto)
+    {
+        _modal = false;
+        await EvaluarAccesoAsync();
+        await OnAccesoEmergencia.InvokeAsync(dto);
     }
 
     private async Task LimpiarAsync()
     {
         _sel = null;
+        _decision = null;
+        _activo = null;
         _resultados.Clear();
         await OnLimpiado.InvokeAsync();
     }

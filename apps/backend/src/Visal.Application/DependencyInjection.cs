@@ -209,6 +209,8 @@ public static class DependencyInjection
         services.AddScoped<Plataforma.Acceso.IClinicalAccessGuard, Plataforma.Acceso.ClinicalAccessGuard>();
         services.AddScoped<Plataforma.Acceso.IClinicalReadAuditor, Plataforma.Acceso.ClinicalReadAuditor>();
         services.AddScoped<Plataforma.Acceso.IAuditLecturaConsultaService, Plataforma.Acceso.AuditLecturaConsultaService>();
+        services.AddScoped<Plataforma.Acceso.IPlataformaAlertNotifier, Plataforma.Acceso.EmailPlataformaAlertNotifier>();
+        services.AddScoped<Plataforma.Acceso.IAccesoEmergenciaService, Plataforma.Acceso.AccesoEmergenciaService>();
         // Tools MCP de solo lectura para el agente REVISOR CLINICO IA (Ola 5).
         services.AddScoped<Revision.Ia.IRevisionMcpToolsService, Revision.Ia.RevisionMcpToolsService>();
         // Orquestador del agente REVISOR CLINICO IA (Ola 5).

@@ -1,0 +1,533 @@
+using System.Text.Json.Nodes;
+using Microsoft.EntityFrameworkCore;
+using Visal.Application.Common;
+using Visal.Domain.Entities;
+using Visal.Domain.Episodios;
+
+namespace Visal.Application.Episodios;
+
+/// <summary>
+/// Ciclo de vida del Episodio (Fase 8.1 doc 3 seccion 2, doc 4 secciones 2.3, 3 y 5). Los permisos llegan
+/// como bool desde el llamador; la regla de estados la decide EpisodioTransicionValidator.
+/// </summary>
+public sealed class EpisodioService(
+    IApplicationDbContextFactory dbFactory,
+    ITenantContext tenant,
+    IAuditWriter audit,
+    TimeProvider clock,
+    IEpisodioNumeroService numeros,
+    IEpisodioUbicacionService ubicaciones,
+    IEnumerable<IReconciliacionNnListener> listeners) : IEpisodioService
+{
+    private const int MotivoMin = 5;
+
+    private async Task<T> EnTransaccion<T>(Func<IApplicationDbContext, Task<T>> accion, CancellationToken ct)
+    {
+        using var db = dbFactory.Create();
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var r = await accion(db);
+        await tx.CommitAsync(ct);
+        return r;
+    }
+
+    // ---------- abrir ----------
+
+    public Task<EpisodioDto> AbrirAsync(AbrirEpisodioCmd cmd, CancellationToken ct = default) =>
+        EnTransaccion(db => AbrirAsync(db, cmd, ct), ct);
+
+    public async Task<EpisodioDto> AbrirAsync(IApplicationDbContext db, AbrirEpisodioCmd cmd, CancellationToken ct = default)
+    {
+        EpisodiosDb.RequerirTransaccion(db);
+        ArgumentNullException.ThrowIfNull(cmd);
+        var tenantId = EpisodiosDb.Tenant(tenant);
+
+        var inicialValido = cmd.Tipo == EpisodioTipo.Domiciliario
+            ? cmd.EstadoInicial is EpisodioEstado.Planned or EpisodioEstado.InProgress
+            : cmd.EstadoInicial is EpisodioEstado.Planned or EpisodioEstado.Arrived;
+        if (!inicialValido)
+            throw new InvalidOperationException($"Un episodio de {EpisodioTransicionValidator.NombreTipo(cmd.Tipo)} no puede iniciar en estado {EpisodioTransicionValidator.Nombre(cmd.EstadoInicial)}.");
+
+        var paciente = await db.Pacientes.AsNoTracking().FirstOrDefaultAsync(p => p.Id == cmd.PacienteId, ct)
+            ?? throw new InvalidOperationException("El paciente no existe.");
+        if (!paciente.Activo)
+            throw new InvalidOperationException("El paciente esta inactivo.");
+        if (!await db.Sucursales.AnyAsync(s => s.Id == cmd.SucursalId, ct))
+            throw new InvalidOperationException("La sede del episodio no existe.");
+        if (cmd.EsNn && !string.Equals(paciente.TipoDocumento, "NN", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Un episodio NN debe abrirse sobre un paciente provisional con tipo de documento NN.");
+
+        if (cmd.EpisodioPadreId is not null)
+        {
+            var padre = await db.Episodios.AsNoTracking().FirstOrDefaultAsync(e => e.Id == cmd.EpisodioPadreId, ct)
+                ?? throw new InvalidOperationException("El episodio padre no existe.");
+            if (EpisodioTransicionValidator.EsTerminal(padre.Estado))
+                throw new InvalidOperationException("El episodio padre ya esta cerrado.");
+        }
+        if (cmd.AsignacionId is not null)
+        {
+            if (!await db.Asignaciones.AnyAsync(a => a.Id == cmd.AsignacionId, ct))
+                throw new InvalidOperationException("La asignacion no existe.");
+            if (await db.Episodios.AnyAsync(e => e.AsignacionId == cmd.AsignacionId, ct))
+                throw new InvalidOperationException("La asignacion ya tiene un episodio.");
+        }
+        await ValidarUnicoAbiertoAsync(db, cmd.PacienteId, cmd.Tipo, cmd.SucursalId, null, ct);
+
+        var datosExtra = NormalizarJsonObjeto(cmd.DatosExtraJson);
+        var ahora = clock.GetUtcNow();
+        var anio = TimeZoneInfo.ConvertTime(ahora, Bogota).Year;
+        var episodio = new Episodio
+        {
+            TenantId = tenantId,
+            PacienteId = cmd.PacienteId,
+            Tipo = cmd.Tipo,
+            Estado = cmd.EstadoInicial,
+            Prioridad = cmd.Prioridad,
+            SucursalId = cmd.SucursalId,
+            FechaInicio = ahora,
+            MotivoConsulta = string.IsNullOrWhiteSpace(cmd.MotivoConsulta) ? null : cmd.MotivoConsulta.Trim(),
+            TipoIngreso = cmd.TipoIngreso,
+            EpisodioPadreId = cmd.EpisodioPadreId,
+            AsignacionId = cmd.AsignacionId,
+            Numero = await numeros.SiguienteAsync(db, cmd.Tipo, cmd.SucursalId, anio, ct),
+            EsNn = cmd.EsNn,
+            NnTemporalId = cmd.EsNn ? paciente.NumeroDocumento : null,
+            DatosExtraJson = datosExtra,
+        };
+        db.Episodios.Add(episodio);
+        await EpisodiosDb.GuardarAsync(db, ct, "Ya existe un episodio con ese numero, esa asignacion o ese identificador NN.");
+
+        if (cmd.ProfesionalAdmisorId is not null)
+            await AgregarParticipanteAsync(db, new AgregarParticipanteCmd(episodio.Id, cmd.ProfesionalAdmisorId.Value, ParticipanteRol.Admisor, ahora), ct);
+
+        if (cmd.LocationInicialId is not null)
+        {
+            if (cmd.EstadoInicial == EpisodioEstado.Planned)
+                await ubicaciones.ReservarAsync(db, new ReservarUbicacionCmd(episodio.Id, cmd.LocationInicialId.Value, null), ct);
+            else
+                await ubicaciones.OcuparAsync(db, new OcuparUbicacionCmd(episodio.Id, cmd.LocationInicialId.Value, UbicacionMotivo.Ingreso, null), ct);
+        }
+        return await EpisodiosDb.EpisodioDtoAsync(db, episodio, ct);
+    }
+
+    private static readonly TimeZoneInfo Bogota = ResolverBogota();
+
+    private static TimeZoneInfo ResolverBogota()
+    {
+        try { return TimeZoneInfo.FindSystemTimeZoneById("America/Bogota"); }
+        catch (TimeZoneNotFoundException) { return TimeZoneInfo.FindSystemTimeZoneById("SA Pacific Standard Time"); }
+    }
+
+    /// <summary>Doc 3 seccion 2 + D14: un abierto por paciente/tipo/sede solo en tipos intrahospitalarios.</summary>
+    private static async Task ValidarUnicoAbiertoAsync(IApplicationDbContext db, Guid pacienteId, EpisodioTipo tipo, Guid sucursalId, Guid? excluirId, CancellationToken ct)
+    {
+        if (!EpisodiosDb.EsIntrahospitalario(tipo)) return;
+        var existe = await db.Episodios.AnyAsync(e => e.PacienteId == pacienteId && e.Tipo == tipo && e.SucursalId == sucursalId
+            && e.Activo && e.Id != excluirId
+            && e.Estado != EpisodioEstado.Finished && e.Estado != EpisodioEstado.Cancelled && e.Estado != EpisodioEstado.EnteredInError, ct);
+        if (existe)
+            throw new InvalidOperationException($"El paciente ya tiene un episodio de {EpisodioTransicionValidator.NombreTipo(tipo)} abierto en esta sede.");
+    }
+
+    // ---------- lecturas ----------
+
+    public async Task<EpisodioDto?> GetAsync(Guid episodioId, CancellationToken ct = default)
+    {
+        using var db = dbFactory.Create();
+        var e = await db.Episodios.AsNoTracking().FirstOrDefaultAsync(x => x.Id == episodioId, ct);
+        return e is null ? null : await EpisodiosDb.EpisodioDtoAsync(db, e, ct);
+    }
+
+    public async Task<EpisodioDto?> BuscarPorNumeroAsync(string numero, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(numero)) return null;
+        var n = numero.Trim().ToUpperInvariant();
+        using var db = dbFactory.Create();
+        var e = await db.Episodios.AsNoTracking().FirstOrDefaultAsync(x => x.Numero == n, ct);
+        return e is null ? null : await EpisodiosDb.EpisodioDtoAsync(db, e, ct);
+    }
+
+    public async Task<IReadOnlyList<EpisodioDto>> ListarPorPacienteAsync(Guid pacienteId, bool soloAbiertos = false, CancellationToken ct = default)
+    {
+        using var db = dbFactory.Create();
+        var q = db.Episodios.AsNoTracking().Where(e => e.PacienteId == pacienteId);
+        if (soloAbiertos)
+            q = q.Where(e => e.Estado != EpisodioEstado.Finished && e.Estado != EpisodioEstado.Cancelled && e.Estado != EpisodioEstado.EnteredInError);
+        return await ADtosAsync(db, await q.OrderByDescending(e => e.FechaInicio).ToListAsync(ct), ct);
+    }
+
+    public async Task<IReadOnlyList<EpisodioDto>> ListarAbiertosAsync(Guid sucursalId, EpisodioTipo? tipo, CancellationToken ct = default)
+    {
+        using var db = dbFactory.Create();
+        var q = db.Episodios.AsNoTracking().Where(e => e.SucursalId == sucursalId && e.Activo && e.FechaFin == null
+            && e.Estado != EpisodioEstado.Finished && e.Estado != EpisodioEstado.Cancelled && e.Estado != EpisodioEstado.EnteredInError);
+        if (tipo is not null) q = q.Where(e => e.Tipo == tipo);
+        return await ADtosAsync(db, await q.OrderBy(e => e.FechaInicio).ToListAsync(ct), ct);
+    }
+
+    private static async Task<IReadOnlyList<EpisodioDto>> ADtosAsync(IApplicationDbContext db, List<Episodio> lista, CancellationToken ct)
+    {
+        var res = new List<EpisodioDto>(lista.Count);
+        foreach (var e in lista) res.Add(await EpisodiosDb.EpisodioDtoAsync(db, e, ct));
+        return res;
+    }
+
+    // ---------- transiciones ----------
+
+    public Task<EpisodioDto> CambiarEstadoAsync(CambiarEstadoEpisodioCmd cmd, CancellationToken ct = default) =>
+        EnTransaccion(db => CambiarEstadoAsync(db, cmd, ct), ct);
+
+    /// <summary>Transiciones operativas (Arrived, Triaged, InProgress, OnLeave). Cerrar, cancelar, anular y reabrir tienen su metodo.</summary>
+    public async Task<EpisodioDto> CambiarEstadoAsync(IApplicationDbContext db, CambiarEstadoEpisodioCmd cmd, CancellationToken ct = default)
+    {
+        EpisodiosDb.RequerirTransaccion(db);
+        var e = await CargarAsync(db, cmd.EpisodioId, ct);
+        if (cmd.NuevoEstado is EpisodioEstado.Finished or EpisodioEstado.Cancelled or EpisodioEstado.EnteredInError
+            || EpisodioTransicionValidator.EsTerminal(e.Estado))
+            throw new InvalidOperationException("Para cerrar, cancelar, anular o reabrir un episodio usa la accion correspondiente.");
+        Validar(e, cmd.NuevoEstado);
+        e.Estado = cmd.NuevoEstado;
+        await db.SaveChangesAsync(ct);
+        return await EpisodiosDb.EpisodioDtoAsync(db, e, ct);
+    }
+
+    public Task<EpisodioDto> CerrarAsync(CerrarEpisodioCmd cmd, bool tienePermisoSaltarLimpieza, CancellationToken ct = default) =>
+        EnTransaccion(db => CerrarAsync(db, cmd, tienePermisoSaltarLimpieza, ct), ct);
+
+    public async Task<EpisodioDto> CerrarAsync(IApplicationDbContext db, CerrarEpisodioCmd cmd, bool tienePermisoSaltarLimpieza, CancellationToken ct = default)
+    {
+        EpisodiosDb.RequerirTransaccion(db);
+        var tenantId = EpisodiosDb.Tenant(tenant);
+        var e = await CargarAsync(db, cmd.EpisodioId, ct);
+        Validar(e, EpisodioEstado.Finished);
+        var errEgreso = EpisodioTransicionValidator.ValidarEgreso(e.Tipo, e.Estado, cmd.TipoEgreso, cmd.DestinoEgreso);
+        if (errEgreso is not null) throw new InvalidOperationException(errEgreso);
+        if (cmd.SaltarLimpieza && !tienePermisoSaltarLimpieza)
+            throw new InvalidOperationException("Liberar el recurso sin limpieza requiere el permiso de saltar limpieza.");
+        await ValidarSinHijosAbiertosAsync(db, e.Id, ct);
+
+        var fin = cmd.FechaFin ?? clock.GetUtcNow();
+        if (fin < e.FechaInicio)
+            throw new InvalidOperationException("La fecha de cierre no puede ser anterior al inicio del episodio.");
+        var anterior = e.Estado;
+        await LiberarSiUbicadoAsync(db, e, UbicacionMotivo.Egreso, cmd.Nota, cmd.SaltarLimpieza, tienePermisoSaltarLimpieza, ct);
+        await CerrarParticipantesAsync(db, e.Id, fin, ct);
+        e.Estado = EpisodioEstado.Finished;
+        e.FechaFin = fin;
+        e.TipoEgreso = cmd.TipoEgreso;
+        e.DestinoEgreso = string.IsNullOrWhiteSpace(cmd.DestinoEgreso) ? null : cmd.DestinoEgreso.Trim();
+        audit.Write(db, tenant.UserId ?? Guid.Empty, "episodio.cerrar", nameof(Episodio), e.Id,
+            new { Estado = anterior.ToString() },
+            new { Estado = e.Estado.ToString(), TipoEgreso = cmd.TipoEgreso.ToString(), e.DestinoEgreso, FechaFin = fin },
+            tenantId, cmd.Nota);
+        await db.SaveChangesAsync(ct);
+        return await EpisodiosDb.EpisodioDtoAsync(db, e, ct);
+    }
+
+    public Task<EpisodioDto> CancelarAsync(CancelarEpisodioCmd cmd, CancellationToken ct = default) =>
+        EnTransaccion(async db =>
+        {
+            var tenantId = EpisodiosDb.Tenant(tenant);
+            var motivo = MotivoObligatorio(cmd.Motivo, "cancelar el episodio");
+            var e = await CargarAsync(db, cmd.EpisodioId, ct);
+            Validar(e, EpisodioEstado.Cancelled);
+            await ValidarSinHijosAbiertosAsync(db, e.Id, ct);
+            var anterior = e.Estado;
+            await LiberarSiUbicadoAsync(db, e, UbicacionMotivo.Egreso, motivo, false, false, ct);
+            await CerrarParticipantesAsync(db, e.Id, clock.GetUtcNow(), ct);
+            e.Estado = EpisodioEstado.Cancelled;
+            e.MotivoCancelacion = motivo;
+            audit.Write(db, tenant.UserId ?? Guid.Empty, "episodio.cancelar", nameof(Episodio), e.Id,
+                new { Estado = anterior.ToString() }, new { Estado = e.Estado.ToString() }, tenantId, motivo);
+            await db.SaveChangesAsync(ct);
+            return await EpisodiosDb.EpisodioDtoAsync(db, e, ct);
+        }, ct);
+
+    public Task<EpisodioDto> AnularAsync(AnularEpisodioCmd cmd, bool tienePermisoAnular, CancellationToken ct = default) =>
+        EnTransaccion(async db =>
+        {
+            if (!tienePermisoAnular)
+                throw new InvalidOperationException("Anular un episodio requiere el permiso episodios.anular.");
+            var tenantId = EpisodiosDb.Tenant(tenant);
+            var motivo = MotivoObligatorio(cmd.Motivo, "anular el episodio");
+            var e = await CargarAsync(db, cmd.EpisodioId, ct);
+            Validar(e, EpisodioEstado.EnteredInError);
+            await ValidarSinHijosAbiertosAsync(db, e.Id, ct);
+            var anterior = e.Estado;
+            await LiberarSiUbicadoAsync(db, e, UbicacionMotivo.Correccion, motivo, false, false, ct);
+            await CerrarParticipantesAsync(db, e.Id, clock.GetUtcNow(), ct);
+            e.Estado = EpisodioEstado.EnteredInError;
+            e.MotivoCancelacion = motivo;
+            audit.Write(db, tenant.UserId ?? Guid.Empty, "episodio.anular", nameof(Episodio), e.Id,
+                new { Estado = anterior.ToString() }, new { Estado = e.Estado.ToString() }, tenantId, motivo);
+            await db.SaveChangesAsync(ct);
+            return await EpisodiosDb.EpisodioDtoAsync(db, e, ct);
+        }, ct);
+
+    public Task<EpisodioDto> ReabrirAsync(ReabrirEpisodioCmd cmd, bool tienePermisoReabrir, CancellationToken ct = default) =>
+        EnTransaccion(async db =>
+        {
+            if (!tienePermisoReabrir)
+                throw new InvalidOperationException("Reabrir un episodio requiere el permiso episodios.reabrir.");
+            var tenantId = EpisodiosDb.Tenant(tenant);
+            var motivo = MotivoObligatorio(cmd.Motivo, "reabrir el episodio");
+            var e = await CargarAsync(db, cmd.EpisodioId, ct);
+            if (e.Estado != EpisodioEstado.Finished)
+                throw new InvalidOperationException("Solo se puede reabrir un episodio cerrado.");
+            Validar(e, EpisodioEstado.InProgress);
+            await ValidarUnicoAbiertoAsync(db, e.PacienteId, e.Tipo, e.SucursalId, e.Id, ct);
+            var previo = new { Estado = e.Estado.ToString(), e.FechaFin, TipoEgreso = e.TipoEgreso?.ToString(), e.DestinoEgreso };
+            e.Estado = EpisodioEstado.InProgress;
+            e.FechaFin = null;
+            e.TipoEgreso = null;
+            e.DestinoEgreso = null;
+            audit.Write(db, tenant.UserId ?? Guid.Empty, "episodio.reabrir", nameof(Episodio), e.Id,
+                previo, new { Estado = e.Estado.ToString() }, tenantId, motivo);
+            await db.SaveChangesAsync(ct);
+            return await EpisodiosDb.EpisodioDtoAsync(db, e, ct);
+        }, ct);
+
+    /// <summary>
+    /// ADT A40: mueve los episodios, HC y notas del paciente provisional al real, desactiva el provisional
+    /// (nunca DELETE) e invoca los IReconciliacionNnListener en la misma transaccion. D17: doble validacion.
+    /// </summary>
+    public Task<EpisodioDto> ReconciliarNnAsync(ReconciliarNnCmd cmd, bool tienePermisoReconciliar, CancellationToken ct = default) =>
+        EnTransaccion(async db =>
+        {
+            if (!tienePermisoReconciliar)
+                throw new InvalidOperationException("Reconciliar un NN requiere el permiso episodios.reconciliar_nn.");
+            var tenantId = EpisodiosDb.Tenant(tenant);
+            var actor = tenant.UserId ?? throw new InvalidOperationException("No hay un usuario autenticado.");
+            if (cmd.ValidadorUsuarioId == Guid.Empty || cmd.ValidadorUsuarioId == actor)
+                throw new InvalidOperationException("La reconciliacion necesita la validacion de un segundo usuario distinto de quien la ejecuta.");
+            var motivo = MotivoObligatorio(cmd.Motivo, "reconciliar el paciente NN");
+            var e = await CargarAsync(db, cmd.EpisodioId, ct);
+            if (!e.EsNn) throw new InvalidOperationException("El episodio no es de un paciente sin identificar.");
+            if (e.NnReconciliadoEn is not null) throw new InvalidOperationException("El episodio ya fue reconciliado.");
+            if (e.Estado == EpisodioEstado.EnteredInError) throw new InvalidOperationException("El episodio esta anulado.");
+            var provisionalId = e.PacienteId;
+            if (cmd.PacienteRealId == provisionalId) throw new InvalidOperationException("El paciente real debe ser distinto del provisional.");
+            var real = await db.Pacientes.FirstOrDefaultAsync(p => p.Id == cmd.PacienteRealId, ct)
+                ?? throw new InvalidOperationException("El paciente real no existe.");
+            if (!real.Activo) throw new InvalidOperationException("El paciente real esta inactivo.");
+            var provisional = await db.Pacientes.FirstAsync(p => p.Id == provisionalId, ct);
+
+            var ahora = clock.GetUtcNow();
+            var episodios = await db.Episodios.Where(x => x.PacienteId == provisionalId).ToListAsync(ct);
+            foreach (var ep in episodios)
+            {
+                ep.PacienteId = real.Id;
+                ep.NnReconciliadoDesdePacienteId = provisionalId;
+                ep.NnReconciliadoEn = ahora;
+                ep.NnReconciliadoPorUsuarioId = actor;
+            }
+            var hcs = await db.HistoriasClinicas.Where(h => h.PacienteId == provisionalId).ToListAsync(ct);
+            foreach (var h in hcs) h.PacienteId = real.Id;
+            var notas = await db.NotasMedicas.Where(n => n.PacienteId == provisionalId).ToListAsync(ct);
+            foreach (var n in notas) n.PacienteId = real.Id;
+            provisional.Activo = false;
+
+            foreach (var l in listeners)
+                await l.OnPacienteReconciliadoAsync(e.Id, provisionalId, real.Id, ct);
+
+            audit.Write(db, actor, "episodio.reconciliar_nn", nameof(Episodio), e.Id,
+                new { PacienteId = provisionalId, e.NnTemporalId },
+                new { PacienteId = real.Id, ValidadorUsuarioId = cmd.ValidadorUsuarioId, Episodios = episodios.Count, Hc = hcs.Count, Notas = notas.Count },
+                tenantId, motivo);
+            await db.SaveChangesAsync(ct);
+            return await EpisodiosDb.EpisodioDtoAsync(db, e, ct);
+        }, ct);
+
+    // ---------- participantes ----------
+
+    public Task<EpisodioParticipanteDto> AgregarParticipanteAsync(AgregarParticipanteCmd cmd, CancellationToken ct = default) =>
+        EnTransaccion(db => AgregarParticipanteAsync(db, cmd, ct), ct);
+
+    public async Task<EpisodioParticipanteDto> AgregarParticipanteAsync(IApplicationDbContext db, AgregarParticipanteCmd cmd, CancellationToken ct = default)
+    {
+        EpisodiosDb.RequerirTransaccion(db);
+        var tenantId = EpisodiosDb.Tenant(tenant);
+        var e = await CargarAsync(db, cmd.EpisodioId, ct);
+        if (EpisodioTransicionValidator.EsTerminal(e.Estado))
+            throw new InvalidOperationException("El episodio esta cerrado; no admite participantes nuevos.");
+        var prof = await db.Profesionales.AsNoTracking().Where(p => p.Id == cmd.ProfesionalId).Select(p => new { p.NombreCompleto }).FirstOrDefaultAsync(ct)
+            ?? throw new InvalidOperationException("El profesional no existe.");
+        var desde = cmd.Desde ?? clock.GetUtcNow();
+
+        if (cmd.Rol == ParticipanteRol.MedicoTratante)
+        {
+            // Un solo medico tratante activo: cambiarlo cierra el anterior en la misma transaccion.
+            var activos = await db.EpisodioParticipantes
+                .Where(p => p.EpisodioId == e.Id && p.Rol == ParticipanteRol.MedicoTratante && p.Hasta == null).ToListAsync(ct);
+            foreach (var a in activos) a.Hasta = desde;
+        }
+        if (await db.EpisodioParticipantes.AnyAsync(p => p.EpisodioId == e.Id && p.ProfesionalId == cmd.ProfesionalId && p.Rol == cmd.Rol && p.Hasta == null, ct))
+            throw new InvalidOperationException("El profesional ya participa en el episodio con ese rol.");
+
+        var part = new EpisodioParticipante
+        {
+            TenantId = tenantId,
+            EpisodioId = e.Id,
+            ProfesionalId = cmd.ProfesionalId,
+            Rol = cmd.Rol,
+            Desde = desde,
+        };
+        db.EpisodioParticipantes.Add(part);
+        await EpisodiosDb.GuardarAsync(db, ct, "El profesional ya participa en el episodio con ese rol desde esa hora.");
+        return new EpisodioParticipanteDto(part.Id, part.ProfesionalId, prof.NombreCompleto, part.Rol, part.Desde, part.Hasta);
+    }
+
+    public Task CerrarParticipacionAsync(CerrarParticipacionCmd cmd, CancellationToken ct = default) =>
+        EnTransaccion(async db => { await CerrarParticipacionAsync(db, cmd, ct); return true; }, ct);
+
+    public async Task CerrarParticipacionAsync(IApplicationDbContext db, CerrarParticipacionCmd cmd, CancellationToken ct = default)
+    {
+        EpisodiosDb.RequerirTransaccion(db);
+        var p = await db.EpisodioParticipantes.FirstOrDefaultAsync(x => x.Id == cmd.ParticipanteId && x.EpisodioId == cmd.EpisodioId, ct)
+            ?? throw new InvalidOperationException("La participacion no existe.");
+        if (p.Hasta is not null) throw new InvalidOperationException("La participacion ya estaba cerrada.");
+        var hasta = cmd.Hasta ?? clock.GetUtcNow();
+        if (hasta < p.Desde) throw new InvalidOperationException("La hora de fin no puede ser anterior al inicio de la participacion.");
+        p.Hasta = hasta;
+        await db.SaveChangesAsync(ct);
+    }
+
+    public async Task<IReadOnlyList<EpisodioParticipanteDto>> ListarParticipantesAsync(Guid episodioId, bool soloActivos, CancellationToken ct = default)
+    {
+        using var db = dbFactory.Create();
+        var q = db.EpisodioParticipantes.AsNoTracking().Where(p => p.EpisodioId == episodioId);
+        if (soloActivos) q = q.Where(p => p.Hasta == null);
+        var filas = await q.OrderBy(p => p.Desde).ToListAsync(ct);
+        var ids = filas.Select(f => f.ProfesionalId).Distinct().ToList();
+        var nombres = await db.Profesionales.AsNoTracking().Where(p => ids.Contains(p.Id)).ToDictionaryAsync(p => p.Id, p => p.NombreCompleto, ct);
+        return filas.Select(f => new EpisodioParticipanteDto(f.Id, f.ProfesionalId, nombres.GetValueOrDefault(f.ProfesionalId, ""), f.Rol, f.Desde, f.Hasta)).ToList();
+    }
+
+    // ---------- datos extra ----------
+
+    public Task<EpisodioDto> ActualizarDatosExtraAsync(ActualizarDatosExtraCmd cmd, CancellationToken ct = default) =>
+        EnTransaccion(db => ActualizarDatosExtraAsync(db, cmd, ct), ct);
+
+    public async Task<EpisodioDto> ActualizarDatosExtraAsync(IApplicationDbContext db, ActualizarDatosExtraCmd cmd, CancellationToken ct = default)
+    {
+        EpisodiosDb.RequerirTransaccion(db);
+        var e = await CargarAsync(db, cmd.EpisodioId, ct);
+        var actual = JsonNode.Parse(NormalizarJsonObjeto(e.DatosExtraJson))!.AsObject();
+        var cambios = JsonNode.Parse(NormalizarJsonObjeto(cmd.DatosExtraJsonMerge))!.AsObject();
+        foreach (var (k, v) in cambios.ToList())
+        {
+            if (v is null) actual.Remove(k);
+            else actual[k] = v.DeepClone();
+        }
+        e.DatosExtraJson = actual.ToJsonString();
+        await db.SaveChangesAsync(ct);
+        return await EpisodiosDb.EpisodioDtoAsync(db, e, ct);
+    }
+
+    private static string NormalizarJsonObjeto(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return "{}";
+        try
+        {
+            var node = JsonNode.Parse(json);
+            if (node is not JsonObject) throw new InvalidOperationException("Los datos extra del episodio deben ser un objeto JSON.");
+            return node.ToJsonString();
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            throw new InvalidOperationException("Los datos extra del episodio no son un JSON valido.");
+        }
+    }
+
+    // ---------- linea de tiempo ----------
+
+    public async Task<IReadOnlyList<EpisodioTimelineItemDto>> GetTimelineAsync(Guid episodioId, CancellationToken ct = default)
+    {
+        using var db = dbFactory.Create();
+        var e = await db.Episodios.AsNoTracking().FirstOrDefaultAsync(x => x.Id == episodioId, ct);
+        if (e is null) return Array.Empty<EpisodioTimelineItemDto>();
+        var items = new List<EpisodioTimelineItemDto>
+        {
+            new(e.FechaInicio, "estado", $"Inicio del episodio {e.Numero}", e.MotivoConsulta, e.CreatedBy),
+        };
+
+        var ubic = await db.EpisodioUbicaciones.AsNoTracking().Where(u => u.EpisodioId == e.Id).ToListAsync(ct);
+        var locIds = ubic.Select(u => u.LocationId).Distinct().ToList();
+        var locs = await db.Locations.AsNoTracking().Where(l => locIds.Contains(l.Id)).ToDictionaryAsync(l => l.Id, ct);
+        foreach (var u in ubic)
+        {
+            var nombre = locs.TryGetValue(u.LocationId, out var l) ? (l.Codigo ?? l.Nombre) : "";
+            items.Add(new(u.Desde, "movimiento", u.EsReserva ? $"Reserva de {nombre}" : $"{u.Motivo}: {nombre}", u.Nota, u.ResponsableUsuarioId));
+            if (u.Hasta is not null)
+                items.Add(new(u.Hasta.Value, "movimiento", $"Sale de {nombre}", null, u.ResponsableUsuarioId));
+        }
+
+        var parts = await db.EpisodioParticipantes.AsNoTracking().Where(p => p.EpisodioId == e.Id).ToListAsync(ct);
+        var profIds = parts.Select(p => p.ProfesionalId).Distinct().ToList();
+        var profs = await db.Profesionales.AsNoTracking().Where(p => profIds.Contains(p.Id)).ToDictionaryAsync(p => p.Id, p => p.NombreCompleto, ct);
+        foreach (var p in parts)
+        {
+            var nombre = profs.GetValueOrDefault(p.ProfesionalId, "");
+            items.Add(new(p.Desde, "participante", $"{p.Rol}: {nombre}", null, p.CreatedBy));
+            if (p.Hasta is not null) items.Add(new(p.Hasta.Value, "participante", $"Termina {p.Rol}: {nombre}", null, p.UpdatedBy));
+        }
+
+        // Acciones sensibles auditadas (cerrar, cancelar, anular, reabrir, reconciliar).
+        var tenantId = e.TenantId;
+        var logs = await db.SuperAdminAuditLogs.AsNoTracking()
+            .Where(a => a.TenantId == tenantId && a.EntityName == nameof(Episodio) && a.EntityId == e.Id)
+            .ToListAsync(ct);
+        foreach (var a in logs)
+            items.Add(new(a.CreatedAt, "estado", TituloAccion(a.ActionName), a.Reason, a.ActorUserId));
+
+        return items.OrderBy(i => i.En).ToList();
+    }
+
+    private static string TituloAccion(string accion) => accion switch
+    {
+        "episodio.cerrar" => "Episodio cerrado",
+        "episodio.cancelar" => "Episodio cancelado",
+        "episodio.anular" => "Episodio anulado",
+        "episodio.reabrir" => "Episodio reabierto",
+        "episodio.reconciliar_nn" => "Identidad NN reconciliada",
+        _ => accion,
+    };
+
+    // ---------- helpers ----------
+
+    private static async Task<Episodio> CargarAsync(IApplicationDbContext db, Guid episodioId, CancellationToken ct) =>
+        await db.Episodios.FirstOrDefaultAsync(x => x.Id == episodioId, ct)
+            ?? throw new InvalidOperationException("El episodio no existe.");
+
+    private static void Validar(Episodio e, EpisodioEstado hacia)
+    {
+        var err = EpisodioTransicionValidator.Validar(e.Tipo, e.Estado, hacia);
+        if (err is not null) throw new InvalidOperationException(err);
+    }
+
+    private static string MotivoObligatorio(string? motivo, string accion)
+    {
+        if (string.IsNullOrWhiteSpace(motivo) || motivo.Trim().Length < MotivoMin)
+            throw new InvalidOperationException($"Indica el motivo para {accion} (minimo {MotivoMin} caracteres).");
+        return motivo.Trim();
+    }
+
+    private static async Task ValidarSinHijosAbiertosAsync(IApplicationDbContext db, Guid episodioId, CancellationToken ct)
+    {
+        var hijos = await db.Episodios.AnyAsync(h => h.EpisodioPadreId == episodioId && h.Activo
+            && h.Estado != EpisodioEstado.Finished && h.Estado != EpisodioEstado.Cancelled && h.Estado != EpisodioEstado.EnteredInError, ct);
+        if (hijos) throw new InvalidOperationException("El episodio tiene episodios hijos abiertos; cierralos primero.");
+    }
+
+    private async Task LiberarSiUbicadoAsync(IApplicationDbContext db, Episodio e, UbicacionMotivo motivo, string? nota,
+        bool saltarLimpieza, bool tienePermisoSaltarLimpieza, CancellationToken ct)
+    {
+        if (!await db.EpisodioUbicaciones.AnyAsync(u => u.EpisodioId == e.Id && u.Hasta == null, ct)) return;
+        await ubicaciones.LiberarAsync(db, new LiberarUbicacionCmd(e.Id, motivo, nota, saltarLimpieza), tienePermisoSaltarLimpieza, ct);
+    }
+
+    private static async Task CerrarParticipantesAsync(IApplicationDbContext db, Guid episodioId, DateTimeOffset hasta, CancellationToken ct)
+    {
+        var activos = await db.EpisodioParticipantes.Where(p => p.EpisodioId == episodioId && p.Hasta == null).ToListAsync(ct);
+        foreach (var p in activos) p.Hasta = hasta < p.Desde ? p.Desde : hasta;
+    }
+}

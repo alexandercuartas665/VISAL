@@ -191,6 +191,11 @@ public static class DependencyInjection
         services.AddScoped<Facturacion.Rips.IRipsJsonBuilder, Facturacion.Rips.RipsJsonBuilder>();
         // Revision Clinica (Capa 08) — motor del ciclo con bitacora append-only.
         services.AddScoped<Revision.IRevisionClinicaService, Revision.RevisionClinicaService>();
+        // Fase 8.1 - Episodio + Location (contexto corto por operacion + sobrecargas con db, D16).
+        services.AddScoped<Episodios.ILocationService, Episodios.LocationService>();
+        services.AddScoped<Episodios.IEpisodioNumeroService, Episodios.EpisodioNumeroService>();
+        services.AddScoped<Episodios.IEpisodioUbicacionService, Episodios.EpisodioUbicacionService>();
+        services.AddScoped<Episodios.IEpisodioService, Episodios.EpisodioService>();
         // Tablero Kanban + tab Archivo del modulo /ordenes (Ola 2).
         services.AddScoped<Revision.IRevisionKanbanService, Revision.RevisionKanbanService>();
         // Policy singleton por tenant que controla el trigger automatico (Ola 4).

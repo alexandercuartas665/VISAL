@@ -149,6 +149,42 @@ public sealed class UrgenciasEpisodioServiceTests
         Assert.Equal(EpisodioEstado.Planned, k.Episodio(pre.Episodio.Id).Estado);
     }
 
+    private const string MsgD49 = "El paciente ya tiene un episodio de urgencias abierto en esta sede.";
+
+    [Fact]
+    public async Task D49_un_solo_episodio_no_terminal_por_paciente_y_sede_en_todos_los_caminos()
+    {
+        var k = NuevoKit();
+        var (cali, popayan) = (k.Sucursal(), k.Sucursal("POP", "POPAYAN"));
+        var (unidad, _) = await k.UnidadAsync(cali);
+        var (unidadPop, _) = await k.UnidadAsync(popayan);
+
+        // Prealerta abierta (Planned) bloquea otra prealerta y la llegada directa.
+        var p1 = k.Paciente("1");
+        var pre = await k.PrealertaAsync(cali.Id, unidad, p1.Id);
+        Assert.Equal(MsgD49, (await Assert.ThrowsAsync<InvalidOperationException>(() => k.PrealertaAsync(cali.Id, unidad, p1.Id))).Message);
+        Assert.Equal(MsgD49, (await Assert.ThrowsAsync<InvalidOperationException>(() => k.LlegadaAsync(cali.Id, unidad, p1.Id))).Message);
+
+        // Llegada directa abierta (Arrived) bloquea prealerta y otra llegada directa.
+        var p2 = k.Paciente("2");
+        await k.LlegadaAsync(cali.Id, unidad, p2.Id);
+        Assert.Equal(MsgD49, (await Assert.ThrowsAsync<InvalidOperationException>(() => k.PrealertaAsync(cali.Id, unidad, p2.Id))).Message);
+        Assert.Equal(MsgD49, (await Assert.ThrowsAsync<InvalidOperationException>(() => k.LlegadaAsync(cali.Id, unidad, p2.Id))).Message);
+
+        // Identificacion de una prealerta NN: el paciente real con episodio abierto se rechaza (P1 + D49).
+        var nn = await k.PrealertaAsync(cali.Id, unidad);
+        Assert.Equal(MsgD49, (await Assert.ThrowsAsync<InvalidOperationException>(() => k.LlegadaAsync(cali.Id, unidad, p2.Id, nn.Episodio.Id))).Message);
+        Assert.Equal(EpisodioEstado.Planned, k.Episodio(nn.Episodio.Id).Estado);
+
+        // Otra sede si puede; un episodio terminal ya no cuenta; los NN provisionales no chocan entre si.
+        await k.LlegadaAsync(popayan.Id, unidadPop, p1.Id);
+        await k.Urgencias.CancelarAsync(pre.Episodio.Id, "Prealerta registrada dos veces");
+        var reabre = await k.LlegadaAsync(cali.Id, unidad, p1.Id);
+        Assert.Equal(EpisodioEstado.Arrived, reabre.Episodio.Estado);
+        await k.LlegadaAsync(cali.Id, unidad, null, esNn: true);
+        await k.LlegadaAsync(cali.Id, unidad, null, esNn: true);
+    }
+
     [Fact]
     public async Task Llegada_directa_con_paciente_y_llegada_NN()
     {

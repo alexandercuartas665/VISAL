@@ -245,6 +245,7 @@ public sealed class NavMenuConfigService : INavMenuConfigService
     private static string DefaultGroupIcon(string group) => group switch
     {
         "Operacion Clinica" => "estetoscopio",
+        "Operacion Hospitalaria" => "medidor",
         "Interoperabilidad" => "rda",
         "Facturacion" => "factura",
         "Infraestructura & IA" => "robot",

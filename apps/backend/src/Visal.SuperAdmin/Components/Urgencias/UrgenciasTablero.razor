@@ -1,0 +1,117 @@
+@using Visal.Application.Urgencias
+@using Visal.Domain.Entities
+@inject IUrgenciasEpisodioService Urg
+
+@*
+    Capa 8 Ola 3B (wireframe 1, P9): 4 columnas. Pendientes de triaje = Arrived sin box (D-3A-6); En espera (Triaged por
+    nivel) llega con la Ola 4; Observacion con la Ola 6. Box libre: "Ubicar" lista los pacientes sin box de la unidad
+    (urgencias.ubicar). Un paciente en box sin triaje lleva el chip "sin triaje" (O3 de nivel4, para que no se pierda).
+*@
+
+@if (Tablero is null)
+{
+    <div class="ase-card"><div class="ase-empty">Sin datos del tablero.</div></div>
+}
+else
+{
+    <div class="urg-cols" data-testid="urg-tablero">
+        <div class="urg-col" data-testid="urg-col-pendientes">
+            <div class="urg-col-h"><span>Pendientes de triaje</span><span>@Tablero.Contadores.PendientesTriaje</span></div>
+            @if (Tablero.PendientesTriaje.Count == 0) { <div class="urg-col-vacia">Nadie esperando triaje.</div> }
+            @foreach (var c in Tablero.PendientesTriaje)
+            {
+                var tarde = c.LlegadaEn is { } l && Ahora - l > TimeSpan.FromMinutes(10);
+                <div class="urg-card @(c.EsNn ? "urg-card-nn" : "") @(tarde ? "urg-card-tarde" : "")" @onclick="() => OnAbrir.InvokeAsync(c.EpisodioId)" data-testid="urg-card">
+                    <div class="urg-card-num">@c.Numero</div>
+                    <div class="urg-card-nom">@c.PacienteNombre</div>
+                    <div class="urg-card-pie">
+                        <span>@EdadYMecanismo(c)</span>
+                        <span class="@(tarde ? "urg-tarde" : "")" title="Desde la llegada">@(tarde ? "! " : "")@UrgenciasUi.Transcurrido(c.LlegadaEn, Ahora)</span>
+                    </div>
+                    <UrgenciasChips Card="c" />
+                </div>
+            }
+        </div>
+
+        <div class="urg-col" data-testid="urg-col-espera">
+            <div class="urg-col-h"><span>En espera</span><span>@Tablero.Contadores.EnEspera</span></div>
+            <div class="urg-col-vacia">Los pacientes triados esperando box apareceran aqui por nivel (llega con el triaje).</div>
+        </div>
+
+        <div class="urg-col" data-testid="urg-col-boxes">
+            <div class="urg-col-h"><span>En box</span><span>@Tablero.Contadores.EnBox / @Tablero.Contadores.BoxesTotal</span></div>
+            @if (Tablero.Boxes.Count == 0) { <div class="urg-col-vacia">La unidad no tiene boxes activos.</div> }
+            @if (_error is not null) { <div class="urg-err">@_error</div> }
+            <div class="urg-boxes">
+                @foreach (var b in Tablero.Boxes)
+                {
+                    <div class="urg-box urg-box-@((int)b.Estado)" data-testid="urg-box" data-box="@b.Codigo">
+                        <div class="urg-box-h"><span>@b.Codigo</span><span class="urg-chip">@UrgenciasUi.EstadoBox(b.Estado)</span></div>
+                        @if (b.Ocupante is { } o)
+                        {
+                            <div style="cursor:pointer" @onclick="() => OnAbrir.InvokeAsync(o.EpisodioId)">
+                                <div class="urg-card-nom">@o.PacienteNombre</div>
+                                <div class="urg-card-num">@o.Numero</div>
+                                <div class="urg-card-pie"><span>@Edad(o)</span><span title="Desde la llegada">@UrgenciasUi.Transcurrido(o.LlegadaEn, Ahora)</span></div>
+                                @if (o.Estado == EpisodioEstado.Arrived) { <span class="urg-chip urg-chip-alerta">sin triaje</span> }
+                                <UrgenciasChips Card="o" />
+                            </div>
+                        }
+                        else if (b.Estado == LocationEstado.Disponible && Permisos.Ubicar && SinBox.Count > 0)
+                        {
+                            <select class="form-select form-select-sm" value="" @onchange="e => UbicarAsync(b.LocationId, e)" disabled="@_ocupado" data-testid="urg-ubicar">
+                                <option value="">Ubicar paciente...</option>
+                                @foreach (var p in SinBox) { <option value="@p.EpisodioId">@p.PacienteNombre</option> }
+                            </select>
+                        }
+                        else if (b.Estado is LocationEstado.Limpieza or LocationEstado.Bloqueada or LocationEstado.Mantenimiento && b.EstadoDesde is { } desde)
+                        {
+                            <small class="text-muted">hace @UrgenciasUi.Transcurrido(desde, Ahora)@(string.IsNullOrWhiteSpace(b.EstadoMotivo) ? "" : " - " + b.EstadoMotivo)</small>
+                        }
+                    </div>
+                }
+            </div>
+        </div>
+
+        <div class="urg-col" data-testid="urg-col-observacion">
+            <div class="urg-col-h"><span>Observacion</span><span>@Tablero.Contadores.EnObservacion</span></div>
+            <div class="urg-col-vacia">Los pacientes en observacion apareceran aqui (llega con el cierre con destino).</div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public UrgenciasTableroDto? Tablero { get; set; }
+    [Parameter] public DateTimeOffset Ahora { get; set; }
+    [Parameter, EditorRequired] public UrgenciasPermisos Permisos { get; set; } = default!;
+    [Parameter] public EventCallback<Guid> OnAbrir { get; set; }
+    [Parameter] public EventCallback OnCambio { get; set; }
+
+    private string? _error;
+    private bool _ocupado;
+
+    /// <summary>Pacientes de la unidad sin box (en la Ola 3: pendientes de triaje; desde la Ola 4 tambien los triados en espera).</summary>
+    private List<UrgenciasTableroCardDto> SinBox =>
+        Tablero is null ? [] : Tablero.PendientesTriaje.Concat(Tablero.EnEspera.SelectMany(n => n.Episodios)).ToList();
+
+    /// <summary>"48 a M"; vacio si no hay edad ni sexo (NN).</summary>
+    private static string Edad(UrgenciasTableroCardDto c) =>
+        string.Join(" ", new[] { c.Edad is int e ? e + " a" : null, string.IsNullOrWhiteSpace(c.Sexo) ? null : c.Sexo![..1] }.Where(x => x is not null));
+
+    private static string EdadYMecanismo(UrgenciasTableroCardDto c) =>
+        string.Join(" - ", new[] { Edad(c), c.Mecanismo is null ? "" : UrgenciasUi.Mecanismo(c.Mecanismo) }.Where(x => x.Length > 0));
+
+    private async Task UbicarAsync(Guid boxId, ChangeEventArgs e)
+    {
+        if (!Guid.TryParse(e.Value?.ToString(), out var episodioId)) { return; }
+        _ocupado = true;
+        _error = null;
+        try
+        {
+            await Urg.UbicarAsync(new UbicarCmd(episodioId, boxId, null));
+            await OnCambio.InvokeAsync();
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; await OnCambio.InvokeAsync(); }
+        finally { _ocupado = false; }
+    }
+}

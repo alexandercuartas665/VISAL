@@ -1,0 +1,382 @@
+@using Visal.Application.Episodios
+@using Visal.Application.Tenancy
+@using Visal.Application.Urgencias
+@using Visal.Domain.Entities
+@inject IUrgenciasEpisodioService Urg
+@inject ILocationService Locations
+@inject ITenantContext Tenant
+
+@*
+    Capa 8 Ola 3B (wireframes M3 Resumen y M3.4 Ubicacion): ficha del episodio de urgencias.
+    - Resumen: datos del ingreso; "Editar datos administrativos" (urgencias.admitir, nota obligatoria, P7); cancelar
+      con motivo (urgencias.admitir, B3); reconciliacion NN en dos pasos (P4): A solicita con episodios.reconciliar_nn,
+      otro usuario B confirma con episodios.autorizar_reconciliar_nn; A o B cancelan la solicitud con motivo.
+    - Ubicacion: ubicar en box libre, mover (el origen queda en limpieza), sacar a sala de espera (urgencias.ubicar).
+      No cambia el estado del episodio (P5). Historial con EpisodioTimeline de la 8.1.
+    Terminal (egresado/cancelado/anulado): solo lectura.
+*@
+
+<div class="urg-backdrop"></div>
+<div class="urg-modal urg-modal-lg" role="dialog" data-testid="urg-episodio-modal">
+    <div class="urg-mh">
+        @if (_d is null)
+        {
+            <h3>Episodio de urgencias</h3>
+        }
+        else
+        {
+            <div>
+                <h3><span class="urg-num" data-testid="urg-ep-numero">@_d.Episodio.Numero</span> - @_d.PacienteNombre
+                    @if (_d.Episodio.EsNn) { <span class="urg-chip urg-chip-nn">NN</span> }
+                </h3>
+                <small>
+                    <span data-testid="urg-ep-estado">@UrgenciasUi.Estado(_d.Episodio.Estado)</span>
+                    - @(_d.BoxCodigo is null ? (_d.Episodio.Estado == EpisodioEstado.Planned ? "sin llegar" : "en sala de espera") : "box " + _d.BoxCodigo)
+                    - duracion @UrgenciasUi.Duracion(_d.Duracion)
+                </small>
+            </div>
+        }
+        <button class="urg-x" @onclick="() => OnCerrar.InvokeAsync()">&times;</button>
+    </div>
+    <div class="urg-mtabs">
+        <button class="urg-tab @(_tab == "resumen" ? "sel" : "")" @onclick='() => _tab = "resumen"' data-testid="urg-ep-tab-resumen">Resumen</button>
+        <button class="urg-tab @(_tab == "ubicacion" ? "sel" : "")" @onclick='() => _tab = "ubicacion"' data-testid="urg-ep-tab-ubicacion">Ubicacion</button>
+    </div>
+    <div class="urg-mb">
+        @if (_error is not null) { <div class="ase-alert" data-testid="urg-ep-error">@_error</div> }
+        @if (_ok is not null) { <div class="urg-ok">@_ok</div> }
+        @if (_d is null)
+        {
+            <div>@(_cargando ? "Cargando..." : "El episodio no existe o no es de urgencias.")</div>
+        }
+        else if (_tab == "ubicacion")
+        {
+            <div class="urg-sec" data-testid="urg-ep-ubicacion">
+                <div class="urg-sec-t">Ubicacion actual</div>
+                <dl class="urg-dl">
+                    <dt>Unidad</dt><dd>@(_d.Episodio.UnidadActualNombre ?? "-")</dd>
+                    <dt>Box</dt><dd>@(_d.BoxCodigo is null ? "Sala de espera (sin box)" : _d.BoxCodigo + " desde " + UrgenciasUi.Hora(_d.EnBoxDesde))</dd>
+                </dl>
+            </div>
+            @if (Permisos.Ubicar && !Terminal && _d.Episodio.Estado != EpisodioEstado.Planned)
+            {
+                <div class="urg-sec">
+                    <div class="urg-sec-t">@(_d.BoxCodigo is null ? "Ubicar en box" : "Mover a otro box")</div>
+                    @if (_libres.Count == 0)
+                    {
+                        <div class="text-muted">No hay boxes libres en la unidad.</div>
+                    }
+                    else
+                    {
+                        <div class="urg-grid">
+                            <label>Box libre
+                                <select class="form-select form-select-sm" @bind="_boxDestinoTxt" data-testid="urg-ep-box">
+                                    <option value="">Elige un box...</option>
+                                    @foreach (var b in _libres) { <option value="@b.Id">@(b.Codigo ?? b.Nombre)</option> }
+                                </select>
+                            </label>
+                            @if (_d.BoxCodigo is not null)
+                            {
+                                <label>Motivo del cambio
+                                    <select class="form-select form-select-sm" @bind="_motivoMover">
+                                        @foreach (var m in UrgenciasUi.MotivosMover) { <option value="@m">@UrgenciasUi.Motivo(m)</option> }
+                                    </select>
+                                </label>
+                            }
+                            <label>Nota<input class="form-control form-control-sm" @bind="_notaBox" maxlength="500" /></label>
+                        </div>
+                        <div style="margin-top:8px">
+                            @if (_d.BoxCodigo is null)
+                            {
+                                <button class="btn btn-primary btn-sm" disabled="@(_ocupado || _boxDestino is null)" @onclick="UbicarAsync" data-testid="urg-ep-ubicar">Ubicar</button>
+                            }
+                            else
+                            {
+                                <button class="btn btn-primary btn-sm" disabled="@(_ocupado || _boxDestino is null)" @onclick="MoverAsync" data-testid="urg-ep-mover">Mover</button>
+                                <small class="text-muted" style="margin-left:6px">El box actual queda en limpieza.</small>
+                            }
+                        </div>
+                    }
+                    @if (_d.BoxCodigo is not null)
+                    {
+                        <div style="margin-top:8px">
+                            <button class="btn btn-outline-secondary btn-sm" disabled="@_ocupado" @onclick="LiberarAsync" data-testid="urg-ep-liberar">Sacar a sala de espera</button>
+                        </div>
+                    }
+                </div>
+            }
+            <div class="urg-sec">
+                <div class="urg-sec-t">Historial del episodio</div>
+                <EpisodioTimeline EpisodioId="_d.Episodio.Id" @key="_version" />
+            </div>
+        }
+        else
+        {
+            <div class="urg-sec" data-testid="urg-ep-resumen">
+                <div class="urg-sec-t">
+                    <span>Paciente e ingreso</span>
+                    @if (Permisos.Admitir && !Terminal && !_editando)
+                    {
+                        <button class="btn btn-outline-primary btn-sm" @onclick="EmpezarEdicion" data-testid="urg-ep-editar">Editar datos administrativos</button>
+                    }
+                </div>
+                @if (_editando)
+                {
+                    <div class="urg-grid">
+                        <label style="grid-column: 1 / -1">Motivo de consulta<textarea class="form-control form-control-sm" rows="2" @bind="_f.Motivo" maxlength="1000"></textarea></label>
+                        <label>Mecanismo
+                            <select class="form-select form-select-sm" @bind="_f.Mecanismo">
+                                @foreach (var m in UrgenciasUi.Mecanismos) { <option value="@m">@UrgenciasUi.Mecanismo(m)</option> }
+                            </select>
+                        </label>
+                        <label>Empresa de ambulancia<input class="form-control form-control-sm" @bind="_f.AmbEmpresa" maxlength="150" /></label>
+                        <label>Placa<input class="form-control form-control-sm" @bind="_f.AmbPlaca" maxlength="20" /></label>
+                        <label>Institucion que remite<input class="form-control form-control-sm" @bind="_f.Institucion" maxlength="200" /></label>
+                        <label>Numero de remision<input class="form-control form-control-sm" @bind="_f.Remision" maxlength="50" /></label>
+                        <label>Acompanante<input class="form-control form-control-sm" @bind="_f.AcompNombre" maxlength="150" data-testid="urg-ep-f-acomp" /></label>
+                        <label>Parentesco<input class="form-control form-control-sm" @bind="_f.AcompParentesco" maxlength="50" /></label>
+                        <label>Telefono de contacto<input class="form-control form-control-sm" @bind="_f.AcompTelefono" maxlength="30" /></label>
+                        <label class="urg-check"><input type="checkbox" @bind="_f.MenorSolo" /> Menor sin acompanante</label>
+                        <label class="urg-check"><input type="checkbox" @bind="_f.Privado" /> Privado de la libertad</label>
+                        <label>Entidad de custodia<input class="form-control form-control-sm" @bind="_f.Custodia" maxlength="100" /></label>
+                        <label style="grid-column: 1 / -1">Observaciones<textarea class="form-control form-control-sm" rows="2" @bind="_f.Observaciones" maxlength="2000"></textarea></label>
+                        <label style="grid-column: 1 / -1"><span class="urg-req">Nota del cambio</span>
+                            <input class="form-control form-control-sm" @bind="_f.Nota" maxlength="500" placeholder="Por que se corrige (queda en la auditoria)" data-testid="urg-ep-f-nota" />
+                        </label>
+                    </div>
+                    <div style="display:flex; gap:6px; justify-content:flex-end; margin-top:8px">
+                        <small class="text-muted" style="margin-right:auto">La aseguradora se corrige en la ficha del paciente (Admision). La hora de llegada no se edita.</small>
+                        <button class="btn btn-light btn-sm" @onclick="() => _editando = false">Cancelar</button>
+                        <button class="btn btn-primary btn-sm" disabled="@_ocupado" @onclick="GuardarDatosAsync" data-testid="urg-ep-f-guardar">Guardar</button>
+                    </div>
+                }
+                else
+                {
+                    <dl class="urg-dl">
+                        <dt>Documento</dt><dd>@_d.TipoDocumento @_d.NumeroDocumento</dd>
+                        <dt>Edad / sexo</dt><dd>@(_d.Edad is int e ? e + " anos" : "-") @(_d.Sexo is null ? "" : "/ " + _d.Sexo)</dd>
+                        <dt>Aseguradora</dt><dd>@(_d.AseguradoraNombre ?? "-")</dd>
+                        @if (_d.Ingreso.PrealertaEn is not null)
+                        {
+                            <dt>Prealerta</dt><dd>@UrgenciasUi.FechaHora(_d.Ingreso.PrealertaEn) @(_d.Ingreso.EtaMinutos is int eta ? "- llega en " + eta + " min" : "") - @_d.Ingreso.PrealertaResumen</dd>
+                        }
+                        <dt>Llegada</dt><dd data-testid="urg-ep-llegada">@UrgenciasUi.FechaHora(_d.Ingreso.LlegadaEn)</dd>
+                        <dt>Motivo de consulta</dt><dd>@(_d.Ingreso.MotivoConsulta ?? "-")</dd>
+                        <dt>Mecanismo</dt><dd>@UrgenciasUi.Mecanismo(_d.Ingreso.MecanismoLlegada) @Extra()</dd>
+                        <dt>Acompanante</dt><dd data-testid="urg-ep-acomp">@(_d.Ingreso.AcompananteNombre ?? "-") @(_d.Ingreso.AcompananteParentesco is null ? "" : "(" + _d.Ingreso.AcompananteParentesco + ")") @_d.Ingreso.AcompananteTelefono</dd>
+                        @if (_d.Ingreso.MenorSinAcompanante || _d.Ingreso.PacientePrivadoLibertad)
+                        {
+                            <dt>Condiciones</dt>
+                            <dd>
+                                @if (_d.Ingreso.MenorSinAcompanante) { <span class="urg-chip urg-chip-alerta">menor sin acompanante</span> }
+                                @if (_d.Ingreso.PacientePrivadoLibertad) { <span class="urg-chip urg-chip-alerta">privado de libertad @_d.Ingreso.CustodiaEntidad</span> }
+                            </dd>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(_d.Ingreso.Observaciones)) { <dt>Observaciones</dt><dd>@_d.Ingreso.Observaciones</dd> }
+                    </dl>
+                }
+            </div>
+
+            @if (MuestraReconciliacion)
+            {
+                <div class="urg-sec" data-testid="urg-ep-reconciliacion">
+                    <div class="urg-sec-t">Identidad del paciente NN</div>
+                    @if (_d.ReconciliacionPendiente is { } s)
+                    {
+                        <div class="urg-aviso">
+                            Solicitud pendiente: este paciente seria <b>@s.PacienteRealNombre</b> (@s.PacienteRealDocumento).
+                            Motivo: @s.Motivo. Solicitada @UrgenciasUi.FechaHora(s.SolicitadoEn)@(EsSolicitante(s) ? " por ti" : "").
+                        </div>
+                        <div style="display:flex; gap:6px; margin-top:8px; flex-wrap:wrap">
+                            @if (Permisos.AutorizarReconciliarNn && !EsSolicitante(s))
+                            {
+                                <button class="btn btn-primary btn-sm" disabled="@_ocupado" @onclick="ConfirmarReconciliacionAsync" data-testid="urg-ep-rec-confirmar">Confirmar identidad</button>
+                            }
+                            else if (EsSolicitante(s))
+                            {
+                                <small class="text-muted" style="align-self:center">Debe confirmarla otro usuario con permiso de autorizar la reconciliacion.</small>
+                            }
+                            @if (Permisos.ReconciliarNn || Permisos.AutorizarReconciliarNn)
+                            {
+                                <button class="btn btn-outline-danger btn-sm" disabled="@_ocupado" @onclick="() => _motivoAccion = AccionCancelarSolicitud" data-testid="urg-ep-rec-cancelar">Cancelar solicitud</button>
+                            }
+                        </div>
+                    }
+                    else if (Permisos.ReconciliarNn)
+                    {
+                        <div class="urg-campo"><span class="urg-req">Paciente real</span>
+                            <PacienteBuscador Pantalla="urgencias.reconciliar_nn" EpisodioId="_d.Episodio.Id" OnSeleccionado="p => _real = p" OnLimpiado="() => _real = null" />
+                        </div>
+                        <label class="urg-campo"><span class="urg-req">Motivo</span>
+                            <input class="form-control form-control-sm" @bind="_motivoRec" maxlength="500" placeholder="Ej: lo reconoce la familia con su cedula" data-testid="urg-ep-rec-motivo" />
+                        </label>
+                        <div style="margin-top:6px">
+                            <button class="btn btn-outline-primary btn-sm" disabled="@(_ocupado || _real is null)" @onclick="SolicitarReconciliacionAsync" data-testid="urg-ep-rec-solicitar">Solicitar reconciliacion</button>
+                            <small class="text-muted" style="margin-left:6px">La confirma un segundo usuario.</small>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="text-muted">Sin permiso para reconciliar la identidad (episodios.reconciliar_nn).</div>
+                    }
+                </div>
+            }
+
+            @if (Permisos.Admitir && _d.Episodio.Estado is EpisodioEstado.Planned or EpisodioEstado.Arrived)
+            {
+                <div style="display:flex; justify-content:flex-end">
+                    <button class="btn btn-outline-danger btn-sm" disabled="@_ocupado" @onclick="() => _motivoAccion = AccionCancelar" data-testid="urg-ep-cancelar">
+                        @(_d.Episodio.Estado == EpisodioEstado.Planned ? "Cancelar prealerta" : "Cancelar episodio (se fue sin atencion)")
+                    </button>
+                </div>
+            }
+        }
+    </div>
+</div>
+
+@if (_motivoAccion is not null && _d is not null)
+{
+    <UrgenciasMotivoModal Titulo="@(_motivoAccion == AccionCancelar ? "Cancelar episodio" : "Cancelar solicitud de reconciliacion")"
+                          Texto="@($"{_d.Episodio.Numero} - {_d.PacienteNombre}")" Boton="Confirmar" Error="_errorMotivo" Ocupado="_ocupado"
+                          OnCerrar="() => { _motivoAccion = null; _errorMotivo = null; }" OnConfirmar="ConfirmarMotivoAsync" />
+}
+
+@code {
+    [Parameter, EditorRequired] public Guid EpisodioId { get; set; }
+    [Parameter, EditorRequired] public UrgenciasPermisos Permisos { get; set; } = default!;
+    [Parameter] public EventCallback OnCerrar { get; set; }
+    [Parameter] public EventCallback OnCambio { get; set; }
+
+    private const string AccionCancelar = "cancelar";
+    private const string AccionCancelarSolicitud = "cancelar-solicitud";
+
+    private bool _cargando = true;
+    private bool _ocupado;
+    private string? _error, _ok, _errorMotivo;
+    private string _tab = "resumen";
+    private UrgenciasEpisodioDto? _d;
+    private List<LocationDto> _libres = [];
+    private string _boxDestinoTxt = "";
+    private Guid? _boxDestino => Guid.TryParse(_boxDestinoTxt, out var g) ? g : null;
+    private UbicacionMotivo _motivoMover = UbicacionMotivo.Traslado;
+    private string? _notaBox;
+    private int _version;
+    private bool _editando;
+    private Form _f = new();
+    private PacienteBuscadorDto? _real;
+    private string? _motivoRec;
+    private string? _motivoAccion;
+
+    private bool Terminal => _d?.Episodio.Estado is EpisodioEstado.Finished or EpisodioEstado.Cancelled or EpisodioEstado.EnteredInError;
+    private bool MuestraReconciliacion => _d is { Episodio.EsNn: true } && !Terminal && _d.Episodio.Estado != EpisodioEstado.Planned;
+    private bool EsSolicitante(UrgenciasReconciliacionPendienteDto s) => Tenant.UserId == s.SolicitadoPorUsuarioId;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_d?.Episodio.Id == EpisodioId) { return; }
+        await CargarAsync();
+    }
+
+    private async Task CargarAsync()
+    {
+        _cargando = true;
+        try
+        {
+            _d = await Urg.GetAsync(EpisodioId);
+            _libres = _d?.Episodio.UnidadActualId is Guid u && !Terminal
+                ? (await Locations.ListarOcupablesDisponiblesAsync(u, null, _d.Sexo)).ToList()
+                : [];
+            _boxDestinoTxt = "";
+            _version++;
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+        finally { _cargando = false; }
+    }
+
+    private string Extra()
+    {
+        if (_d is null) { return ""; }
+        var i = _d.Ingreso;
+        var partes = new[] { i.AmbulanciaEmpresa, i.AmbulanciaPlaca, i.InstitucionRemitente, i.NumeroRemision }.Where(x => !string.IsNullOrWhiteSpace(x));
+        var s = string.Join(" - ", partes);
+        return s.Length == 0 ? "" : "(" + s + ")";
+    }
+
+    private async Task Ejecutar(Func<Task<UrgenciasEpisodioDto>> accion, string ok)
+    {
+        _ocupado = true;
+        _error = null;
+        _ok = null;
+        try
+        {
+            await accion();
+            await CargarAsync();
+            _ok = ok;
+            await OnCambio.InvokeAsync();
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+        finally { _ocupado = false; }
+    }
+
+    private Task UbicarAsync() => Ejecutar(() => Urg.UbicarAsync(new UbicarCmd(_d!.Episodio.Id, _boxDestino!.Value, UrgenciasUi.Vacio(_notaBox))), "Paciente ubicado.");
+    private Task MoverAsync() => Ejecutar(() => Urg.MoverAsync(new MoverBoxCmd(_d!.Episodio.Id, _boxDestino!.Value, _motivoMover, UrgenciasUi.Vacio(_notaBox))), "Paciente movido de box.");
+    private Task LiberarAsync() => Ejecutar(() => Urg.LiberarASalaAsync(_d!.Episodio.Id, UrgenciasUi.Vacio(_notaBox)), "Paciente en sala de espera; el box quedo en limpieza.");
+
+    private Task SolicitarReconciliacionAsync() =>
+        Ejecutar(async () =>
+        {
+            var r = await Urg.SolicitarReconciliacionAsync(_d!.Episodio.Id, _real!.Id, _motivoRec ?? "", Permisos.ReconciliarNn);
+            _real = null;
+            _motivoRec = null;
+            return r;
+        }, "Solicitud registrada. Debe confirmarla otro usuario.");
+
+    private Task ConfirmarReconciliacionAsync() =>
+        Ejecutar(() => Urg.ConfirmarReconciliacionAsync(_d!.Episodio.Id, Permisos.AutorizarReconciliarNn), "Identidad confirmada: el episodio quedo a nombre del paciente real.");
+
+    private async Task ConfirmarMotivoAsync(string motivo)
+    {
+        _ocupado = true;
+        _errorMotivo = null;
+        try
+        {
+            if (_motivoAccion == AccionCancelar) { await Urg.CancelarAsync(_d!.Episodio.Id, motivo); _ok = "Episodio cancelado."; }
+            else { await Urg.CancelarSolicitudReconciliacionAsync(_d!.Episodio.Id, motivo, Permisos.ReconciliarNn || Permisos.AutorizarReconciliarNn); _ok = "Solicitud cancelada."; }
+            _motivoAccion = null;
+            await CargarAsync();
+            await OnCambio.InvokeAsync();
+        }
+        catch (InvalidOperationException ex) { _errorMotivo = ex.Message; }
+        finally { _ocupado = false; }
+    }
+
+    private void EmpezarEdicion()
+    {
+        var i = _d!.Ingreso;
+        _f = new Form
+        {
+            Motivo = i.MotivoConsulta, Mecanismo = i.MecanismoLlegada, AmbEmpresa = i.AmbulanciaEmpresa, AmbPlaca = i.AmbulanciaPlaca,
+            Institucion = i.InstitucionRemitente, Remision = i.NumeroRemision, AcompNombre = i.AcompananteNombre,
+            AcompParentesco = i.AcompananteParentesco, AcompTelefono = i.AcompananteTelefono, MenorSolo = i.MenorSinAcompanante,
+            Privado = i.PacientePrivadoLibertad, Custodia = i.CustodiaEntidad, Observaciones = i.Observaciones,
+        };
+        _editando = true;
+    }
+
+    private async Task GuardarDatosAsync()
+    {
+        if ((_f.Nota ?? "").Trim().Length < 5) { _error = "Escribe la nota del cambio (minimo 5 caracteres)."; return; }
+        await Ejecutar(() => Urg.ActualizarDatosIngresoAsync(new DatosIngresoCmd(_d!.Episodio.Id, UrgenciasUi.Vacio(_f.Motivo), _f.Mecanismo,
+            UrgenciasUi.Vacio(_f.AmbEmpresa), UrgenciasUi.Vacio(_f.AmbPlaca), UrgenciasUi.Vacio(_f.Institucion), UrgenciasUi.Vacio(_f.Remision),
+            UrgenciasUi.Vacio(_f.AcompNombre), UrgenciasUi.Vacio(_f.AcompParentesco), UrgenciasUi.Vacio(_f.AcompTelefono), _f.MenorSolo, _f.Privado,
+            UrgenciasUi.Vacio(_f.Custodia), UrgenciasUi.Vacio(_f.Observaciones), _f.Nota!.Trim())), "Datos actualizados.");
+        if (_error is null) { _editando = false; }
+    }
+
+    private sealed class Form
+    {
+        public string? Motivo, AmbEmpresa, AmbPlaca, Institucion, Remision, AcompNombre, AcompParentesco, AcompTelefono, Custodia, Observaciones, Nota;
+        public MecanismoLlegada Mecanismo;
+        public bool MenorSolo, Privado;
+    }
+}

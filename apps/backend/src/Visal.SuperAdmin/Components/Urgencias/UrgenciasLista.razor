@@ -1,0 +1,124 @@
+@using Visal.Application.Plataforma.Acceso
+@using Visal.Application.Urgencias
+@using Visal.Domain.Entities
+@inject IUrgenciasEpisodioService Urg
+
+@*
+    Capa 8 Ola 3B (wireframe 2): grid de episodios de urgencias de la sede con filtros y paginacion de 50.
+    SoloAbiertos=false por defecto en esta pantalla; Desde/Hasta por defecto hoy-90 dias..hoy (hora de Colombia).
+    Nivel queda vacio hasta la Ola 4; el CSV (ExportarEpisodiosCsvAsync) llega con la Ola 7.
+*@
+
+<div class="ase-card" data-testid="urg-lista">
+    <div class="urg-filtros">
+        <label>Buscar<input class="form-control form-control-sm" placeholder="Numero, NN, nombre o documento" @bind="_texto" @bind:event="oninput"
+                            @onkeydown="TeclaAsync" data-testid="urg-lista-texto" style="min-width:240px" /></label>
+        <label>Estado
+            <select class="form-select form-select-sm" @bind="_estado">
+                <option value="">Todos</option>
+                @foreach (var e in Estados) { <option value="@e">@UrgenciasUi.Estado(e)</option> }
+            </select>
+        </label>
+        <label>Unidad
+            <select class="form-select form-select-sm" @bind="_alcance">
+                <option value="unidad">Esta unidad</option>
+                <option value="sede">Toda la sede</option>
+            </select>
+        </label>
+        <label>Desde<input type="date" class="form-control form-control-sm" @bind="_desde" /></label>
+        <label>Hasta<input type="date" class="form-control form-control-sm" @bind="_hasta" /></label>
+        <label class="urg-check"><input type="checkbox" @bind="_soloAbiertos" /> Solo abiertos</label>
+        <button class="btn btn-primary btn-sm" @onclick="() => BuscarAsync(1)" data-testid="urg-lista-buscar">Buscar</button>
+    </div>
+    @if (_error is not null) { <div class="ase-alert">@_error</div> }
+    @if (_pagina is null)
+    {
+        <div class="ase-empty">Cargando...</div>
+    }
+    else if (_pagina.Items.Count == 0)
+    {
+        <div class="ase-empty">No hay episodios con estos filtros.</div>
+    }
+    else
+    {
+        <table class="table table-sm table-hover urg-tbl">
+            <thead><tr><th>Numero</th><th>Paciente</th><th>Documento</th><th>Estado</th><th>Nivel</th><th>Llegada</th><th>Box</th><th>Motivo</th><th>Duracion</th></tr></thead>
+            <tbody>
+                @foreach (var x in _pagina.Items)
+                {
+                    <tr class="clic" @onclick="() => OnAbrir.InvokeAsync(x.Episodio.Id)" data-testid="urg-lista-fila">
+                        <td class="urg-num">@x.Episodio.Numero</td>
+                        <td>@x.PacienteNombre @if (x.Episodio.EsNn) { <span class="urg-chip urg-chip-nn">NN</span> }</td>
+                        <td>@x.TipoDocumento @x.NumeroDocumento</td>
+                        <td>@UrgenciasUi.Estado(x.Episodio.Estado)</td>
+                        <td></td>
+                        <td>@UrgenciasUi.FechaHora(x.Ingreso.LlegadaEn ?? x.Ingreso.PrealertaEn)</td>
+                        <td>@x.BoxCodigo</td>
+                        <td>@x.Ingreso.MotivoConsulta</td>
+                        <td>@UrgenciasUi.Duracion(x.Duracion)</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+        <div class="urg-pag">
+            <span>@_pagina.Total episodio(s)</span>
+            <span>
+                <button class="btn btn-light btn-sm" disabled="@(_numPagina <= 1)" @onclick="() => BuscarAsync(_numPagina - 1)">Anterior</button>
+                Pagina @_numPagina de @Paginas
+                <button class="btn btn-light btn-sm" disabled="@(_numPagina >= Paginas)" @onclick="() => BuscarAsync(_numPagina + 1)">Siguiente</button>
+            </span>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Guid SucursalId { get; set; }
+    [Parameter, EditorRequired] public Guid UnidadId { get; set; }
+    [Parameter] public EventCallback<Guid> OnAbrir { get; set; }
+
+    private const int Tamano = 50;
+    private static readonly EpisodioEstado[] Estados =
+        [EpisodioEstado.Planned, EpisodioEstado.Arrived, EpisodioEstado.Triaged, EpisodioEstado.InProgress, EpisodioEstado.Finished, EpisodioEstado.Cancelled];
+
+    private string? _texto;
+    private string _estado = "";
+    private string _alcance = "unidad";
+    private bool _soloAbiertos;
+    private DateOnly _desde = DateOnly.FromDateTime(UrgenciasUi.ABogota(DateTimeOffset.UtcNow).Date).AddDays(-90);
+    private DateOnly _hasta = DateOnly.FromDateTime(UrgenciasUi.ABogota(DateTimeOffset.UtcNow).Date);
+    private int _numPagina = 1;
+    private PaginaDto<UrgenciasEpisodioDto>? _pagina;
+    private string? _error;
+
+    private int Paginas => _pagina is null ? 1 : Math.Max(1, (int)Math.Ceiling(_pagina.Total / (double)Tamano));
+
+    private (Guid, Guid)? _cargado;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_cargado == (SucursalId, UnidadId)) { return; }   // el refresco del tablero no reinicia la busqueda
+        _cargado = (SucursalId, UnidadId);
+        await BuscarAsync(1);
+    }
+
+    private async Task TeclaAsync(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") { await BuscarAsync(1); }
+    }
+
+    private async Task BuscarAsync(int pagina)
+    {
+        _error = null;
+        try
+        {
+            var bog = TimeSpan.FromHours(-5);
+            var estados = Enum.TryParse<EpisodioEstado>(_estado, out var est) ? new[] { est } : null;
+            var filtro = new UrgenciasFiltro(SucursalId, _alcance == "unidad" ? UnidadId : null, estados, null, null,
+                new DateTimeOffset(_desde.ToDateTime(TimeOnly.MinValue), bog), new DateTimeOffset(_hasta.ToDateTime(TimeOnly.MaxValue), bog),
+                UrgenciasUi.Vacio(_texto), _soloAbiertos, pagina, Tamano);
+            _pagina = await Urg.ListarAsync(filtro);
+            _numPagina = pagina;
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+    }
+}

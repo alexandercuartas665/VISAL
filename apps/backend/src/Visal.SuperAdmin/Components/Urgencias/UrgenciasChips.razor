@@ -1,0 +1,15 @@
+@using Visal.Application.Urgencias
+
+@* Capa 8 Ola 3B (P6): chips de la tarjeta. Las alertas clinicas llegan con la Ola 4. *@
+@if (Card.EsNn || Card.MenorSinAcompanante || Card.PacientePrivadoLibertad)
+{
+    <div style="display:flex; gap:4px; flex-wrap:wrap; margin-top:3px">
+        @if (Card.EsNn) { <span class="urg-chip urg-chip-nn">NN</span> }
+        @if (Card.MenorSinAcompanante) { <span class="urg-chip urg-chip-alerta">menor sin acompanante</span> }
+        @if (Card.PacientePrivadoLibertad) { <span class="urg-chip urg-chip-alerta">privado de libertad</span> }
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public UrgenciasTableroCardDto Card { get; set; } = default!;
+}

@@ -1,0 +1,307 @@
+@page "/urgencias"
+@attribute [Authorize]
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@implements IDisposable
+@using Visal.Application.Episodios
+@using Visal.Application.Tenancy
+@using Visal.Application.Urgencias
+@using Visal.Domain.Entities
+@using Visal.SuperAdmin.Components.Urgencias
+@inject ISucursalService Sucursales
+@inject ILocationService Locations
+@inject IUrgenciasTableroService TableroSvc
+@inject ITenantContext Tenant
+
+@*
+    Capa 8 Ola 3B (doc 4 secciones 5.1-5.4, wireframes 0, 1, 2, 3, M1, M2, M3 Resumen y M3.4): operacion de urgencias
+    por unidad. Gate de la pagina: urgencias (Ver), FAIL-CLOSED via UrgenciasPermisos leido del ClaimsPrincipal del
+    servidor (B5). Prealerta, llegada, datos y cancelar = urgencias.admitir; box = urgencias.ubicar; reconciliacion NN
+    = episodios.reconciliar_nn / episodios.autorizar_reconciliar_nn (dos usuarios, lo impone el servicio).
+    El tablero se refresca cada 30 s. Triaje, alertas, codigos, saturacion y KPIs llegan en las Olas 4-7.
+*@
+
+<PageTitle>Urgencias - Visal</PageTitle>
+
+<div class="ase-head urg-head">
+    <div>
+        <div class="ase-eyebrow">Operacion Hospitalaria</div>
+        <h1 class="ase-title">Urgencias</h1>
+    </div>
+    @if (_perm is { Ver: true } && !_cargando)
+    {
+        <div class="urg-head-acc">
+            @if (_sedes.Count > 1)
+            {
+                <label class="urg-lbl">Sede
+                    <select class="form-select form-select-sm" value="@_sedeId" @onchange="CambiarSedeAsync" data-testid="urg-sede">
+                        @foreach (var s in _sedes) { <option value="@s.Id">@s.Nombre</option> }
+                    </select>
+                </label>
+            }
+            @if (_unidades.Count > 1)
+            {
+                <label class="urg-lbl">Unidad
+                    <select class="form-select form-select-sm" value="@_unidadId" @onchange="CambiarUnidadAsync" data-testid="urg-unidad">
+                        @foreach (var u in _unidades) { <option value="@u.Id">@u.Nombre</option> }
+                    </select>
+                </label>
+            }
+            @if (_perm.Admitir && _unidadId is not null)
+            {
+                <button class="btn btn-primary btn-sm" @onclick="() => AbrirLlegada(null)" data-testid="urg-btn-llegada">+ Llegada</button>
+                <button class="btn btn-outline-primary btn-sm" @onclick="() => _prealertaAbierta = true" data-testid="urg-btn-prealerta">+ Prealerta</button>
+            }
+        </div>
+    }
+</div>
+
+@if (_cargando)
+{
+    <div class="ase-card"><div class="ase-empty">Cargando...</div></div>
+}
+else if (_perm is null || !_perm.Ver)
+{
+    <div class="ase-card"><div class="ase-empty">No tienes el permiso "Urgencias" (urgencias). Pidelo al administrador de la entidad.</div></div>
+}
+else if (_unidadId is null)
+{
+    <div class="ase-card"><div class="ase-empty">
+        La sede no tiene una unidad de urgencias activa. Creala en Ubicaciones fisicas (nivel Unidad, servicio Urgencias) con sus boxes.
+    </div></div>
+}
+else
+{
+    @if (_error is not null) { <div class="ase-alert">@_error</div> }
+    @if (_tablero is { HabilitadoProduccion: false })
+    {
+        <div class="urg-banner-rojo" data-testid="urg-banner-no-produccion">
+            Urgencias no esta habilitado para produccion en esta sede: la politica de la sede no esta aprobada para operar.
+            Los registros quedan guardados, pero el triaje y las alertas automaticas no estan activos.
+            @if (_perm.CfgUrgencias) { <a href="config/urgencias">Ir a la politica</a> }
+        </div>
+    }
+
+    <div class="urg-tabs" role="tablist">
+        <button class="urg-tab @(_tab == "tablero" ? "sel" : "")" role="tab" @onclick='() => _tab = "tablero"' data-testid="urg-tab-tablero">Tablero</button>
+        <button class="urg-tab @(_tab == "lista" ? "sel" : "")" role="tab" @onclick='() => _tab = "lista"' data-testid="urg-tab-lista">Lista</button>
+        <button class="urg-tab @(_tab == "prealertas" ? "sel" : "")" role="tab" @onclick='() => _tab = "prealertas"' data-testid="urg-tab-prealertas">
+            Prealertas @if (_tablero is { Prealertas.Count: > 0 }) { <span class="urg-badge">@_tablero.Prealertas.Count</span> }
+        </button>
+        <span class="urg-tab-info">@(_tablero is null ? "" : "Actualizado " + UrgenciasUi.Hora(_tablero.GeneradoEn))</span>
+    </div>
+
+    @switch (_tab)
+    {
+        case "lista":
+            <UrgenciasLista SucursalId="_sedeId!.Value" UnidadId="_unidadId.Value" OnAbrir="AbrirEpisodio" />
+            break;
+        case "prealertas":
+            <UrgenciasPrealertas Tablero="_tablero" Ahora="_ahora" Permisos="_perm" OnAbrir="AbrirEpisodio"
+                                 OnLlego="id => AbrirLlegada(id)" OnCambio="RecargarAsync" />
+            break;
+        default:
+            <UrgenciasTablero Tablero="_tablero" Ahora="_ahora" Permisos="_perm" OnAbrir="AbrirEpisodio" OnCambio="RecargarAsync" />
+            break;
+    }
+}
+
+@if (_llegadaAbierta && _sedeId is Guid sl && _unidadId is Guid ul)
+{
+    <UrgenciasLlegadaModal SucursalId="sl" UnidadId="ul" PrealertaId="_llegadaPrealertaId" AdmisorProfesionalId="_admisorId"
+                           OnCerrar="() => _llegadaAbierta = false" OnGuardado="LlegadaGuardadaAsync" />
+}
+@if (_prealertaAbierta && _sedeId is Guid sp && _unidadId is Guid up)
+{
+    <UrgenciasPrealertaModal SucursalId="sp" UnidadId="up" OnCerrar="() => _prealertaAbierta = false" OnGuardado="PrealertaGuardadaAsync" />
+}
+@if (_episodioId is Guid eid && _perm is not null)
+{
+    <UrgenciasEpisodioModal EpisodioId="eid" Permisos="_perm" OnCerrar="() => _episodioId = null" OnCambio="RecargarAsync" />
+}
+
+<style>
+    .urg-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
+    .urg-head-acc { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; }
+    .urg-lbl { display: flex; flex-direction: column; gap: 2px; font-size: 11.5px; color: #475569; margin: 0; }
+    .urg-lbl select { min-width: 180px; }
+    .urg-tabs { display: flex; gap: 4px; border-bottom: 2px solid #e2e8f0; margin: 4px 0 12px; align-items: center; }
+    .urg-tab { border: none; background: none; padding: 7px 16px; font-size: 13.5px; color: #475569; border-bottom: 2px solid transparent; margin-bottom: -2px; }
+    .urg-tab.sel { color: #1e3a8a; border-bottom-color: #1e3a8a; font-weight: 600; }
+    .urg-tab-info { margin-left: auto; font-size: 11.5px; color: #94a3b8; }
+    .urg-badge { background: #1e3a8a; color: #fff; border-radius: 999px; font-size: 10.5px; padding: 0 7px; margin-left: 4px; }
+    .urg-banner-rojo { background: #fef2f2; border: 1px solid #fca5a5; color: #991b1b; border-radius: 8px; padding: 9px 12px; margin-bottom: 12px; font-size: 13px; }
+    .urg-cols { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(220px, 1fr) minmax(320px, 2fr) minmax(200px, 1fr); gap: 12px; align-items: start; }
+    @@media (max-width: 1200px) { .urg-cols { grid-template-columns: 1fr 1fr; } }
+    @@media (max-width: 700px) { .urg-cols { grid-template-columns: 1fr; } }
+    .urg-col { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 8px; min-height: 120px; }
+    .urg-col-h { display: flex; justify-content: space-between; font-size: 12.5px; font-weight: 600; color: #334155; margin: 2px 4px 8px; }
+    .urg-col-vacia { font-size: 12px; color: #94a3b8; padding: 10px 4px; }
+    .urg-card { background: #fff; border: 1px solid #e2e8f0; border-left: 4px solid #94a3b8; border-radius: 8px; padding: 7px 9px; margin-bottom: 7px; cursor: pointer; font-size: 12.5px; }
+    .urg-card:hover { border-color: #93c5fd; }
+    .urg-card-nn { border-left-color: #a855f7; }
+    .urg-card-tarde { border-left-color: #dc2626; }
+    .urg-card-num { font-family: ui-monospace, monospace; font-size: 11px; color: #475569; }
+    .urg-card-nom { font-weight: 600; color: #0f172a; }
+    .urg-card-pie { display: flex; justify-content: space-between; gap: 6px; color: #64748b; font-size: 11.5px; margin-top: 2px; flex-wrap: wrap; }
+    .urg-chip { font-size: 10.5px; border: 1px solid #cbd5e1; border-radius: 999px; padding: 0 7px; color: #475569; white-space: nowrap; }
+    .urg-chip-alerta { border-color: #fca5a5; color: #991b1b; background: #fef2f2; }
+    .urg-chip-nn { border-color: #d8b4fe; color: #6b21a8; background: #faf5ff; }
+    .urg-boxes { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 7px; }
+    .urg-box { background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 7px 9px; font-size: 12px; min-height: 88px; display: flex; flex-direction: column; gap: 4px; }
+    .urg-box-h { display: flex; justify-content: space-between; align-items: center; font-weight: 600; color: #0f172a; }
+    .urg-box-0 { border-top: 3px solid #22c55e; }
+    .urg-box-2 { border-top: 3px solid #2563eb; }
+    .urg-box-3 { border-top: 3px solid #f59e0b; }
+    .urg-box-1 { border-top: 3px solid #a855f7; }
+    .urg-box-5, .urg-box-6 { border-top: 3px solid #64748b; opacity: .7; }
+    .urg-box select { font-size: 11.5px; }
+    .urg-tbl td, .urg-tbl th { vertical-align: middle; font-size: 12.5px; }
+    .urg-tbl tr.clic { cursor: pointer; }
+    .urg-num { font-family: ui-monospace, monospace; font-size: 12px; white-space: nowrap; }
+    .urg-tarde { color: #b91c1c; font-weight: 600; }
+    .urg-filtros { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end; padding: 10px 14px; }
+    .urg-filtros label { display: flex; flex-direction: column; gap: 2px; font-size: 11.5px; color: #475569; margin: 0; }
+    .urg-pag { display: flex; justify-content: space-between; align-items: center; padding: 8px 14px; font-size: 12.5px; color: #475569; }
+    .urg-backdrop { position: fixed; inset: 0; background: rgba(15,23,42,.45); z-index: 1060; }
+    .urg-modal { position: fixed; top: 50%; left: 50%; transform: translate(-50%,-50%); width: 640px; max-width: 96vw; max-height: 92vh;
+        background: #fff; border-radius: 12px; box-shadow: 0 20px 60px rgba(15,23,42,.25); z-index: 1061; display: flex; flex-direction: column; }
+    .urg-modal-lg { width: 900px; }
+    .urg-modal-sm { width: 460px; z-index: 1071; }
+    .urg-backdrop-sm { z-index: 1070; }
+    .urg-mh { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 14px 18px; border-bottom: 1px solid #e2e8f0; }
+    .urg-mh h3 { margin: 0; font-size: 16px; font-weight: 700; color: #0f172a; }
+    .urg-mh small { color: #64748b; }
+    .urg-x { background: none; border: none; font-size: 22px; line-height: 1; cursor: pointer; color: #64748b; }
+    .urg-mb { padding: 14px 18px; overflow: auto; display: flex; flex-direction: column; gap: 10px; }
+    .urg-mf { padding: 12px 18px; border-top: 1px solid #e2e8f0; display: flex; justify-content: flex-end; gap: 8px; align-items: center; }
+    .urg-mf .urg-err { margin-right: auto; }
+    .urg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px 12px; }
+    .urg-grid label, .urg-campo { display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; color: #334155; margin: 0; }
+    .urg-check { display: flex !important; flex-direction: row !important; align-items: center; gap: 6px; }
+    .urg-req::after { content: " *"; color: #b91c1c; }
+    .urg-err { color: #b91c1c; font-size: 12.5px; }
+    .urg-ok { color: #166534; font-size: 12.5px; }
+    .urg-sec { border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 12px; }
+    .urg-sec-t { font-weight: 600; font-size: 13px; color: #0f172a; margin-bottom: 6px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .urg-dl { display: grid; grid-template-columns: 170px 1fr; gap: 3px 10px; font-size: 12.5px; margin: 0; }
+    .urg-dl dt { color: #64748b; font-weight: 400; }
+    .urg-dl dd { margin: 0; color: #0f172a; }
+    .urg-mtabs { display: flex; gap: 4px; border-bottom: 1px solid #e2e8f0; padding: 0 18px; }
+    .urg-aviso { font-size: 12.5px; color: #92400e; background: #fff7ed; border: 1px solid #fdba74; border-radius: 6px; padding: 6px 10px; }
+</style>
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState>? AuthState { get; set; }
+
+    private bool _cargando = true;
+    private string? _error;
+    private string _tab = "tablero";
+    private UrgenciasPermisos? _perm;
+    private Guid? _admisorId;
+    private List<SucursalDto> _sedes = [];
+    private Guid? _sedeId;
+    private List<LocationDto> _unidades = [];
+    private Guid? _unidadId;
+    private UrgenciasTableroDto? _tablero;
+    private DateTimeOffset _ahora = DateTimeOffset.UtcNow;
+    private Timer? _timer;
+    private bool _llegadaAbierta;
+    private Guid? _llegadaPrealertaId;
+    private bool _prealertaAbierta;
+    private Guid? _episodioId;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            if (AuthState is null) { return; }
+            var user = (await AuthState).User;
+            _perm = UrgenciasPermisos.Desde(user);
+            if (!_perm.Ver) { return; }
+            _admisorId = Guid.TryParse(user.FindFirst("profesional_id")?.Value, out var p) ? p : null;
+            _sedes = (await Sucursales.ListAsync(soloActivas: true)).OrderBy(s => s.Nombre, StringComparer.OrdinalIgnoreCase).ToList();
+            _sedeId = _sedes.FirstOrDefault(s => s.Id == Tenant.SucursalId)?.Id ?? _sedes.FirstOrDefault()?.Id;
+            await CargarUnidadesAsync();
+            await RecargarAsync();
+            _timer = new Timer(_ => _ = InvokeAsync(TickAsync), null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
+        }
+        catch (Exception ex) { _error = ex.Message; }
+        finally { _cargando = false; }
+    }
+
+    private async Task CargarUnidadesAsync()
+    {
+        _unidades = [];
+        _unidadId = null;
+        if (_sedeId is not Guid sede) { return; }
+        var arbol = await Locations.GetArbolAsync(sede);
+        void Recorrer(IEnumerable<LocationArbolDto> nodos)
+        {
+            foreach (var n in nodos)
+            {
+                if (n.Nodo.Nivel == LocationNivel.Unidad && n.Nodo.Servicio == LocationServicio.Urgencias && n.Nodo.Activo) { _unidades.Add(n.Nodo); }
+                Recorrer(n.Hijos);
+            }
+        }
+        Recorrer(arbol);
+        _unidades = _unidades.OrderBy(u => u.Orden).ThenBy(u => u.Nombre).ToList();
+        _unidadId = _unidades.FirstOrDefault()?.Id;
+    }
+
+    private async Task RecargarAsync()
+    {
+        _ahora = DateTimeOffset.UtcNow;
+        if (_unidadId is not Guid u) { _tablero = null; return; }
+        try
+        {
+            _tablero = await TableroSvc.GetTableroAsync(u);
+            _ahora = _tablero.GeneradoEn;
+            _error = null;
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+    }
+
+    private async Task TickAsync()
+    {
+        if (_cargando || _perm is not { Ver: true }) { return; }
+        try { await RecargarAsync(); } catch (Exception ex) { _error = ex.Message; }
+        StateHasChanged();
+    }
+
+    private async Task CambiarSedeAsync(ChangeEventArgs e)
+    {
+        _sedeId = Guid.TryParse(e.Value?.ToString(), out var g) ? g : null;
+        await CargarUnidadesAsync();
+        await RecargarAsync();
+    }
+
+    private async Task CambiarUnidadAsync(ChangeEventArgs e)
+    {
+        _unidadId = Guid.TryParse(e.Value?.ToString(), out var g) ? g : null;
+        await RecargarAsync();
+    }
+
+    private void AbrirLlegada(Guid? prealertaId)
+    {
+        _llegadaPrealertaId = prealertaId;
+        _llegadaAbierta = true;
+    }
+
+    private void AbrirEpisodio(Guid id) => _episodioId = id;
+
+    private async Task LlegadaGuardadaAsync(UrgenciasEpisodioDto d)
+    {
+        _llegadaAbierta = false;
+        await RecargarAsync();
+        _episodioId = d.Episodio.Id;   // M1 -> abre M3 en Resumen
+    }
+
+    private async Task PrealertaGuardadaAsync(UrgenciasEpisodioDto d)
+    {
+        _prealertaAbierta = false;
+        _tab = "prealertas";
+        await RecargarAsync();
+    }
+
+    public void Dispose() => _timer?.Dispose();
+}

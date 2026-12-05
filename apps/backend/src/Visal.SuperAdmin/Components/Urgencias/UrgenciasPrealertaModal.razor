@@ -1,0 +1,89 @@
+@using Visal.Application.Tenancy
+@using Visal.Application.Urgencias
+@using Visal.Domain.Entities
+@inject IUrgenciasEpisodioService Urg
+
+@*
+    Capa 8 Ola 3B (wireframe M2, P8): prealerta de ambulancia o remision. Sin paciente identificado se crea el NN
+    provisional desde ya (decision P8 aprobada; el wireframe lo dejaba para la llegada): asi la prealerta tiene numero
+    y tarjeta, y al llegar se identifica (P1) o sigue NN.
+*@
+
+<div class="urg-backdrop"></div>
+<div class="urg-modal" role="dialog" data-testid="urg-prealerta-modal">
+    <div class="urg-mh"><h3>Nueva prealerta</h3><button class="urg-x" @onclick="() => OnCerrar.InvokeAsync()">&times;</button></div>
+    <div class="urg-mb">
+        <label class="urg-check"><input type="checkbox" @bind="_esNn" data-testid="urg-prealerta-nn" /> Paciente sin identificar (NN)</label>
+        @if (_esNn)
+        {
+            <label class="urg-campo"><span>Descripcion del paciente NN</span>
+                <input class="form-control form-control-sm" @bind="_nnDescripcion" maxlength="76" placeholder="Ej: mujer joven, chaqueta roja" data-testid="urg-prealerta-nn-desc" />
+            </label>
+        }
+        else
+        {
+            <div class="urg-campo"><span class="urg-req">Paciente</span>
+                <PacienteBuscador Pantalla="urgencias.prealerta" OnSeleccionado="p => _paciente = p" OnLimpiado="() => _paciente = null" />
+            </div>
+        }
+        <label class="urg-campo"><span class="urg-req">Resumen de la prealerta</span>
+            <textarea class="form-control form-control-sm" rows="2" @bind="_resumen" maxlength="500" placeholder="Ej: politraumatizado en moto, consciente" data-testid="urg-prealerta-resumen"></textarea>
+        </label>
+        <div class="urg-grid">
+            <label>Llega en (minutos)<input type="number" min="0" max="600" class="form-control form-control-sm" @bind="_eta" data-testid="urg-prealerta-eta" /></label>
+            <label>Mecanismo
+                <select class="form-select form-select-sm" @bind="_mecanismo">
+                    @foreach (var m in UrgenciasUi.Mecanismos.Where(m => m != MecanismoLlegada.Espontaneo)) { <option value="@m">@UrgenciasUi.Mecanismo(m)</option> }
+                </select>
+            </label>
+            @if (UrgenciasUi.EsAmbulancia(_mecanismo))
+            {
+                <label>Empresa de ambulancia<input class="form-control form-control-sm" @bind="_ambEmpresa" maxlength="150" /></label>
+                <label>Placa<input class="form-control form-control-sm" @bind="_ambPlaca" maxlength="20" data-testid="urg-prealerta-placa" /></label>
+            }
+            @if (_mecanismo == MecanismoLlegada.Remitido)
+            {
+                <label>Institucion que remite<input class="form-control form-control-sm" @bind="_institucion" maxlength="200" /></label>
+            }
+        </div>
+    </div>
+    <div class="urg-mf">
+        @if (_error is not null) { <span class="urg-err" data-testid="urg-prealerta-error">@_error</span> }
+        <button class="btn btn-light btn-sm" @onclick="() => OnCerrar.InvokeAsync()">Cerrar</button>
+        <button class="btn btn-primary btn-sm" disabled="@_ocupado" @onclick="GuardarAsync" data-testid="urg-prealerta-guardar">Crear prealerta</button>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Guid SucursalId { get; set; }
+    [Parameter, EditorRequired] public Guid UnidadId { get; set; }
+    [Parameter] public EventCallback OnCerrar { get; set; }
+    [Parameter] public EventCallback<UrgenciasEpisodioDto> OnGuardado { get; set; }
+
+    private bool _ocupado;
+    private string? _error;
+    private bool _esNn;
+    private PacienteBuscadorDto? _paciente;
+    private string? _nnDescripcion, _resumen, _ambEmpresa, _ambPlaca, _institucion;
+    private int? _eta = 15;
+    private MecanismoLlegada _mecanismo = MecanismoLlegada.AmbulanciaBasica;
+
+    private async Task GuardarAsync()
+    {
+        _error = null;
+        if (string.IsNullOrWhiteSpace(_resumen)) { _error = "Escribe el resumen de la prealerta."; return; }
+        if (!_esNn && _paciente is null) { _error = "Busca y elige el paciente, o marca NN."; return; }
+        if (_eta is < 0 or > 600) { _error = "El tiempo de llegada debe estar entre 0 y 600 minutos."; return; }
+        _ocupado = true;
+        try
+        {
+            var amb = UrgenciasUi.EsAmbulancia(_mecanismo);
+            var d = await Urg.PrealertarAsync(new PrealertaCmd(SucursalId, UnidadId, _esNn ? null : _paciente!.Id, _esNn, _resumen!.Trim(), _eta,
+                _mecanismo, amb ? UrgenciasUi.Vacio(_ambEmpresa) : null, amb ? UrgenciasUi.Vacio(_ambPlaca) : null,
+                _mecanismo == MecanismoLlegada.Remitido ? UrgenciasUi.Vacio(_institucion) : null, _esNn ? UrgenciasUi.Vacio(_nnDescripcion) : null));
+            await OnGuardado.InvokeAsync(d);
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+        finally { _ocupado = false; }
+    }
+}

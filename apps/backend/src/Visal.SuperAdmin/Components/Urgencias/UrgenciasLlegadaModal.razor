@@ -1,0 +1,172 @@
+@using Visal.Application.Tenancy
+@using Visal.Application.Urgencias
+@using Visal.Domain.Entities
+@inject IUrgenciasEpisodioService Urg
+
+@*
+    Capa 8 Ola 3B (wireframe M1, P1, P3, P8): llegada directa o confirmacion de una prealerta. Paciente con el
+    buscador compartido de la Capa 20, o NN (el servicio crea el paciente provisional NN-<yyyy>-<nnnnn>). Si la
+    prealerta es NN y llega identificado, al elegir el paciente el episodio pasa al paciente real (P1). La hora de
+    llegada no puede ser futura ni anterior a la prealerta (P3; el servicio lo revalida). Admisor = profesional del
+    usuario (claim profesional_id), si lo tiene.
+*@
+
+<div class="urg-backdrop"></div>
+<div class="urg-modal" role="dialog" data-testid="urg-llegada-modal">
+    <div class="urg-mh">
+        <div>
+            <h3>@(_pre is null ? "Registrar llegada" : "Llegada de prealerta")</h3>
+            @if (_pre is not null) { <small>@_pre.Episodio.Numero - prealerta @UrgenciasUi.Hora(_pre.Ingreso.PrealertaEn) - @_pre.Ingreso.PrealertaResumen</small> }
+        </div>
+        <button class="urg-x" @onclick="() => OnCerrar.InvokeAsync()">&times;</button>
+    </div>
+    <div class="urg-mb">
+        @if (_cargando)
+        {
+            <div>Cargando...</div>
+        }
+        else
+        {
+            @if (_pre is { Episodio.EsNn: false })
+            {
+                <div class="urg-sec"><b>Paciente:</b> @_pre.PacienteNombre (@_pre.TipoDocumento @_pre.NumeroDocumento)</div>
+            }
+            else
+            {
+                @if (_pre is null)
+                {
+                    <label class="urg-check"><input type="checkbox" @bind="_esNn" data-testid="urg-llegada-nn" /> Paciente sin identificar (NN)</label>
+                }
+                else
+                {
+                    <div class="urg-aviso">La prealerta es NN (@_pre.PacienteNombre). Si el paciente llega identificado, buscalo y el episodio pasa a su nombre; si no, deja el buscador vacio y sigue como NN.</div>
+                }
+                @if (_esNn && _pre is null)
+                {
+                    <label class="urg-campo"><span>Descripcion del paciente NN</span>
+                        <input class="form-control form-control-sm" @bind="_nnDescripcion" maxlength="76" placeholder="Ej: hombre de unos 40 anos, camisa azul" data-testid="urg-llegada-nn-desc" />
+                    </label>
+                }
+                else
+                {
+                    <div class="urg-campo"><span class="@(_pre is null ? "urg-req" : "")">Paciente</span>
+                        <PacienteBuscador Pantalla="urgencias.llegada" OnSeleccionado="p => _paciente = p" OnLimpiado="() => _paciente = null" />
+                    </div>
+                }
+            }
+
+            <label class="urg-campo"><span class="urg-req">Motivo de consulta</span>
+                <textarea class="form-control form-control-sm" rows="2" @bind="_motivo" maxlength="1000" data-testid="urg-llegada-motivo"></textarea>
+            </label>
+            <div class="urg-grid">
+                <label><span class="urg-req">Hora de llegada</span>
+                    <input type="datetime-local" class="form-control form-control-sm" @bind="_llegadaEn" data-testid="urg-llegada-hora" />
+                </label>
+                <label>Mecanismo de llegada
+                    <select class="form-select form-select-sm" @bind="_mecanismo">
+                        @foreach (var m in UrgenciasUi.Mecanismos) { <option value="@m">@UrgenciasUi.Mecanismo(m)</option> }
+                    </select>
+                </label>
+                @if (UrgenciasUi.EsAmbulancia(_mecanismo))
+                {
+                    <label>Empresa de ambulancia<input class="form-control form-control-sm" @bind="_ambEmpresa" maxlength="150" /></label>
+                    <label>Placa<input class="form-control form-control-sm" @bind="_ambPlaca" maxlength="20" /></label>
+                }
+                @if (_mecanismo == MecanismoLlegada.Remitido)
+                {
+                    <label>Institucion que remite<input class="form-control form-control-sm" @bind="_institucion" maxlength="200" /></label>
+                    <label>Numero de remision<input class="form-control form-control-sm" @bind="_remision" maxlength="50" /></label>
+                }
+            </div>
+            <div class="urg-sec">
+                <div class="urg-sec-t">Acompanante</div>
+                <div class="urg-grid">
+                    <label>Nombre<input class="form-control form-control-sm" @bind="_acompNombre" maxlength="150" /></label>
+                    <label>Parentesco<input class="form-control form-control-sm" @bind="_acompParentesco" maxlength="50" /></label>
+                    <label>Telefono<input class="form-control form-control-sm" @bind="_acompTelefono" maxlength="30" /></label>
+                </div>
+                <div class="urg-grid" style="margin-top:6px">
+                    <label class="urg-check"><input type="checkbox" @bind="_menorSolo" /> Menor sin acompanante</label>
+                    <label class="urg-check"><input type="checkbox" @bind="_privado" /> Privado de la libertad</label>
+                    @if (_privado) { <label>Entidad de custodia<input class="form-control form-control-sm" @bind="_custodia" maxlength="100" placeholder="Ej: INPEC" /></label> }
+                </div>
+            </div>
+            @if (AdmisorProfesionalId is null)
+            {
+                <small class="text-muted">Tu usuario no esta vinculado a un profesional: la llegada queda sin admisor registrado.</small>
+            }
+        }
+    </div>
+    <div class="urg-mf">
+        @if (_error is not null) { <span class="urg-err" data-testid="urg-llegada-error">@_error</span> }
+        <button class="btn btn-light btn-sm" @onclick="() => OnCerrar.InvokeAsync()">Cerrar</button>
+        <button class="btn btn-primary btn-sm" disabled="@(_ocupado || _cargando)" @onclick="GuardarAsync" data-testid="urg-llegada-guardar">Registrar llegada</button>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Guid SucursalId { get; set; }
+    [Parameter, EditorRequired] public Guid UnidadId { get; set; }
+    [Parameter] public Guid? PrealertaId { get; set; }
+    [Parameter] public Guid? AdmisorProfesionalId { get; set; }
+    [Parameter] public EventCallback OnCerrar { get; set; }
+    [Parameter] public EventCallback<UrgenciasEpisodioDto> OnGuardado { get; set; }
+
+    private bool _cargando = true;
+    private bool _ocupado;
+    private string? _error;
+    private UrgenciasEpisodioDto? _pre;
+    private PacienteBuscadorDto? _paciente;
+    private bool _esNn;
+    private string? _nnDescripcion;
+    private string? _motivo;
+    private DateTime _llegadaEn = UrgenciasUi.ABogota(DateTimeOffset.UtcNow).DateTime;
+    private MecanismoLlegada _mecanismo = MecanismoLlegada.Espontaneo;
+    private string? _ambEmpresa, _ambPlaca, _institucion, _remision, _acompNombre, _acompParentesco, _acompTelefono, _custodia;
+    private bool _menorSolo, _privado;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            if (PrealertaId is Guid id)
+            {
+                _pre = await Urg.GetAsync(id) ?? throw new InvalidOperationException("La prealerta ya no existe.");
+                if (_pre.Episodio.Estado != EpisodioEstado.Planned) { _error = "La prealerta ya fue atendida o cancelada."; }
+                _mecanismo = _pre.Ingreso.MecanismoLlegada;
+                _ambEmpresa = _pre.Ingreso.AmbulanciaEmpresa;
+                _ambPlaca = _pre.Ingreso.AmbulanciaPlaca;
+                _institucion = _pre.Ingreso.InstitucionRemitente;
+                _motivo = _pre.Ingreso.PrealertaResumen;
+            }
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+        finally { _cargando = false; }
+    }
+
+    private async Task GuardarAsync()
+    {
+        _error = null;
+        if ((_motivo ?? "").Trim().Length < 3) { _error = "Escribe el motivo de consulta (minimo 3 caracteres)."; return; }
+        var esNn = _pre is null ? _esNn : _pre.Episodio.EsNn && _paciente is null;
+        if (_pre is null && !esNn && _paciente is null) { _error = "Busca y elige el paciente, o marca NN."; return; }
+        _ocupado = true;
+        try
+        {
+            var llegada = new DateTimeOffset(DateTime.SpecifyKind(_llegadaEn, DateTimeKind.Unspecified), TimeSpan.FromHours(-5));
+            Guid? pacienteId = _pre is { Episodio.EsNn: false } ? _pre.PacienteId : _paciente?.Id;
+            var cmd = new LlegadaCmd(_pre?.Episodio.Id, SucursalId, UnidadId, pacienteId, esNn, esNn ? UrgenciasUi.Vacio(_nnDescripcion) : null,
+                _motivo!.Trim(), _mecanismo, llegada, UrgenciasUi.Vacio(_acompNombre), UrgenciasUi.Vacio(_acompParentesco),
+                UrgenciasUi.Vacio(_acompTelefono), _menorSolo, _privado, AdmisorProfesionalId,
+                _privado ? UrgenciasUi.Vacio(_custodia) : null,
+                UrgenciasUi.EsAmbulancia(_mecanismo) ? UrgenciasUi.Vacio(_ambEmpresa) : null,
+                UrgenciasUi.EsAmbulancia(_mecanismo) ? UrgenciasUi.Vacio(_ambPlaca) : null,
+                _mecanismo == MecanismoLlegada.Remitido ? UrgenciasUi.Vacio(_institucion) : null,
+                _mecanismo == MecanismoLlegada.Remitido ? UrgenciasUi.Vacio(_remision) : null);
+            var d = await Urg.RegistrarLlegadaAsync(cmd);
+            await OnGuardado.InvokeAsync(d);
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+        finally { _ocupado = false; }
+    }
+}

@@ -1,0 +1,88 @@
+@using Visal.Application.Urgencias
+@using Visal.Domain.Entities
+@inject IUrgenciasEpisodioService Urg
+
+@*
+    Capa 8 Ola 3B (wireframe 3): prealertas de la unidad (Planned) por hora de prealerta. "Faltan" = PrealertaEn +
+    EtaMinutos - ahora; negativo = retrasada. Llego abre M1 con la prealerta; Cancelar pide motivo (B3). Ambos con
+    urgencias.admitir. La alerta "prealerta sin llegada" la crea el worker de la Ola 4.
+*@
+
+@if (Tablero is null)
+{
+    <div class="ase-card"><div class="ase-empty">Sin datos.</div></div>
+}
+else
+{
+    <div class="ase-card" data-testid="urg-prealertas">
+        @if (Tablero.Prealertas.Count == 0)
+        {
+            <div class="ase-empty">No hay prealertas pendientes en esta unidad.</div>
+        }
+        else
+        {
+            <table class="table table-sm urg-tbl">
+                <thead><tr><th>Numero</th><th>Paciente</th><th>Resumen</th><th>Mecanismo</th><th>Placa</th><th>Prealerta</th><th>Faltan</th><th></th></tr></thead>
+                <tbody>
+                    @foreach (var c in Tablero.Prealertas)
+                    {
+                        var faltan = Faltan(c);
+                        <tr class="clic" data-testid="urg-prealerta-fila">
+                            <td class="urg-num" @onclick="() => OnAbrir.InvokeAsync(c.EpisodioId)">@c.Numero</td>
+                            <td @onclick="() => OnAbrir.InvokeAsync(c.EpisodioId)">@c.PacienteNombre <UrgenciasChips Card="c" /></td>
+                            <td>@c.PrealertaResumen</td>
+                            <td>@UrgenciasUi.Mecanismo(c.Mecanismo)</td>
+                            <td>@c.AmbulanciaPlaca</td>
+                            <td>@UrgenciasUi.Hora(c.PrealertaEn)</td>
+                            <td class="@(faltan is < 0 ? "urg-tarde" : "")">@(faltan is int f ? (f < 0 ? $"! {-f} min tarde" : $"{f} min") : "-")</td>
+                            <td style="white-space:nowrap; text-align:right">
+                                @if (Permisos.Admitir)
+                                {
+                                    <button class="btn btn-primary btn-sm" @onclick="() => OnLlego.InvokeAsync(c.EpisodioId)" data-testid="urg-llego">Llego</button>
+                                    <button class="btn btn-outline-danger btn-sm" @onclick="() => _cancelar = c" data-testid="urg-cancelar-prealerta">Cancelar</button>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+    </div>
+}
+
+@if (_cancelar is { } cp)
+{
+    <UrgenciasMotivoModal Titulo="Cancelar prealerta" Texto="@($"{cp.Numero} - {cp.PacienteNombre}")" Boton="Cancelar prealerta"
+                          Error="_errorCancelar" Ocupado="_ocupado" OnCerrar="() => { _cancelar = null; _errorCancelar = null; }" OnConfirmar="CancelarAsync" />
+}
+
+@code {
+    [Parameter] public UrgenciasTableroDto? Tablero { get; set; }
+    [Parameter] public DateTimeOffset Ahora { get; set; }
+    [Parameter, EditorRequired] public UrgenciasPermisos Permisos { get; set; } = default!;
+    [Parameter] public EventCallback<Guid> OnAbrir { get; set; }
+    [Parameter] public EventCallback<Guid> OnLlego { get; set; }
+    [Parameter] public EventCallback OnCambio { get; set; }
+
+    private string? _errorCancelar;
+    private bool _ocupado;
+    private UrgenciasTableroCardDto? _cancelar;
+
+    private int? Faltan(UrgenciasTableroCardDto c) =>
+        c.PrealertaEn is { } p && c.EtaMinutos is int eta ? (int)Math.Floor((p.AddMinutes(eta) - Ahora).TotalMinutes) : null;
+
+    private async Task CancelarAsync(string motivo)
+    {
+        if (_cancelar is null) { return; }
+        _ocupado = true;
+        _errorCancelar = null;
+        try
+        {
+            await Urg.CancelarAsync(_cancelar.EpisodioId, motivo);
+            _cancelar = null;
+            await OnCambio.InvokeAsync();
+        }
+        catch (InvalidOperationException ex) { _errorCancelar = ex.Message; }
+        finally { _ocupado = false; }
+    }
+}

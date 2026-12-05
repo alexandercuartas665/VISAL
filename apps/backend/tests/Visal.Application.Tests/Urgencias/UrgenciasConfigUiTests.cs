@@ -104,7 +104,10 @@ public sealed class UrgenciasConfigUiTests
         Assert.Equal(("config/urgencias", "cfg-urgencias", "Configuracion de la Entidad"), (cfg.Href, cfg.Permission, cfg.Group));
         var apr = Assert.Single(NavMenuCatalog.Items, i => i.Key == "cfg-aprobadores-clinicos");
         Assert.Equal(("config/aprobadores-clinicos", "cfg-aprobadores-clinicos", "Configuracion de la Entidad"), (apr.Href, apr.Permission, apr.Group));
-        Assert.DoesNotContain(NavMenuCatalog.Items, i => i.Key == "urgencias");   // la pagina /urgencias llega con la Ola 3
+        var urg = Assert.Single(NavMenuCatalog.Items, i => i.Key == "urgencias");   // Ola 3B (IMP-13, B8)
+        Assert.Equal(("urgencias", "urgencias", "Operacion Hospitalaria", NavGate.Permission), (urg.Href, urg.Permission, urg.Group, urg.Gate));
+        Assert.Contains("Operacion Hospitalaria", NavMenuCatalog.DefaultGroups);
+        Assert.Contains(ModuloCatalogo.Todos, m => m.Key == "urgencias");
         Assert.Contains(ModuloCatalogo.Todos, m => m.Key == "cfg-urgencias");
         Assert.Contains(ModuloCatalogo.Todos, m => m.Key == "cfg-aprobadores-clinicos");
     }

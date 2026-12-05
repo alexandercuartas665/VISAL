@@ -1,0 +1,32 @@
+@* Capa 8 Ola 3B: pide un motivo obligatorio (cancelar, cancelar solicitud de reconciliacion). La regla la revalida el servicio. *@
+
+<div class="urg-backdrop urg-backdrop-sm"></div>
+<div class="urg-modal urg-modal-sm" role="dialog" data-testid="urg-motivo-modal">
+    <div class="urg-mh"><h3>@Titulo</h3><button class="urg-x" @onclick="() => OnCerrar.InvokeAsync()">&times;</button></div>
+    <div class="urg-mb">
+        @if (!string.IsNullOrWhiteSpace(Texto)) { <div>@Texto</div> }
+        <label class="urg-campo"><span class="urg-req">Motivo</span>
+            <textarea class="form-control form-control-sm" rows="3" @bind="_motivo" @bind:event="oninput" maxlength="500" data-testid="urg-motivo"></textarea>
+            <small class="text-muted">Minimo @Minimo caracteres.</small>
+        </label>
+    </div>
+    <div class="urg-mf">
+        @if (Error is not null) { <span class="urg-err">@Error</span> }
+        <button class="btn btn-light btn-sm" @onclick="() => OnCerrar.InvokeAsync()">Volver</button>
+        <button class="btn btn-danger btn-sm" disabled="@(Ocupado || (_motivo ?? "").Trim().Length < Minimo)"
+                @onclick="() => OnConfirmar.InvokeAsync(_motivo!.Trim())" data-testid="urg-motivo-ok">@Boton</button>
+    </div>
+</div>
+
+@code {
+    [Parameter] public string Titulo { get; set; } = "Motivo";
+    [Parameter] public string? Texto { get; set; }
+    [Parameter] public string Boton { get; set; } = "Confirmar";
+    [Parameter] public int Minimo { get; set; } = 5;
+    [Parameter] public string? Error { get; set; }
+    [Parameter] public bool Ocupado { get; set; }
+    [Parameter] public EventCallback OnCerrar { get; set; }
+    [Parameter] public EventCallback<string> OnConfirmar { get; set; }
+
+    private string? _motivo;
+}

@@ -43,6 +43,7 @@ public static class NavMenuCatalog
     public static readonly string[] DefaultGroups =
     {
         "Operacion Clinica",
+        "Operacion Hospitalaria",
         "Interoperabilidad",
         "Facturacion",
         "Infraestructura & IA",
@@ -73,6 +74,11 @@ public static class NavMenuCatalog
         new("reportes-constructor", "Constructor de Reportes", "reportes/constructor", "tabla", "reportes-constructor", "Operacion Clinica"),
         new("tableros", "Tableros", "tableros", "kanban", null, "Operacion Clinica"),
         new("formularios", "Formularios", "formularios", "documento", "formularios", "Operacion Clinica"),
+
+        // ===== Operacion Hospitalaria =====
+        // Capa 8 Ola 3B (IMP-13, ampliacion B8): tablero y episodios de urgencias. Grupo nuevo; para los tenants con menu
+        // personalizado NavMenuConfigService lo crea solo al encontrar el item fuera de su config guardada.
+        new("urgencias", "Urgencias", "urgencias", "corazon", "urgencias", "Operacion Hospitalaria"),
 
         // ===== Interoperabilidad =====
         new("interoperabilidad-rda", "Consola RDA", "interoperabilidad/rda", "rda", "interoperabilidad.rda", "Interoperabilidad"),

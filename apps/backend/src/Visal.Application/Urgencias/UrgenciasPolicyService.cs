@@ -104,7 +104,11 @@ public sealed class UrgenciasPolicyService(
             fila.AprobadoEn = null;
             fila.EvidenciaAprobacionUrl = null;
         }
-        var errores = UrgenciasPolicyValidator.Validar(fila);
+        var errores = UrgenciasPolicyValidator.Validar(fila).ToList();
+        if (fila.HabilitadoProduccion && !await HayProtocoloActivoAprobadoAsync(db, fila.SucursalId, ct))
+        {
+            errores.Add(ErrorProduccionSinProtocolo);
+        }
         if (errores.Count > 0) { throw new InvalidOperationException(string.Join(" ", errores)); }
 
         audit.Write(db, actor, "urgencias.policy.guardar", nameof(UrgenciasPolicy), fila.Id, antes,
@@ -120,8 +124,14 @@ public sealed class UrgenciasPolicyService(
         Guid? sucursalId;
         using (var db = dbFactory.Create())
         {
-            sucursalId = (await db.UrgenciasPolicies.AsNoTracking().Where(p => p.Id == policyId).Select(p => new { p.SucursalId }).FirstOrDefaultAsync(ct)
-                ?? throw new InvalidOperationException("La politica de urgencias no existe.")).SucursalId;
+            var actual = await db.UrgenciasPolicies.AsNoTracking().Where(p => p.Id == policyId)
+                .Select(p => new { p.SucursalId, p.HabilitadoProduccion }).FirstOrDefaultAsync(ct)
+                ?? throw new InvalidOperationException("La politica de urgencias no existe.");
+            sucursalId = actual.SucursalId;
+            if (actual.HabilitadoProduccion && !await HayProtocoloActivoAprobadoAsync(db, sucursalId, ct))
+            {
+                throw new InvalidOperationException(ErrorProduccionSinProtocolo);
+            }
         }
         await aprobacion.AprobarAsync(AmbitosAprobacion.UrgenciasPolicy, policyId, sucursalId, evidenciaUrl, ct);
         Invalidar(tid);
@@ -132,6 +142,19 @@ public sealed class UrgenciasPolicyService(
             .FirstAsync(ct);
         return UrgenciasPolicyDto.Desde(fila.Fila, fila.SucursalNombre, Origen(fila.Fila));
     }
+
+    public const string ErrorProduccionSinProtocolo =
+        "No se puede habilitar produccion: la sede no tiene un protocolo de triaje Activo y aprobado (propio de la sede o del tenant).";
+
+    /// <summary>
+    /// Ajuste 2C (doc 3 seccion 9, H-2B-1): HabilitadoProduccion exige al menos un ProtocoloTriajeVersion Activo con
+    /// AprobadoEn resoluble para la sede (SucursalId = la sede o NULL del tenant). Para la fila del tenant
+    /// (sucursalId null) solo cuentan los protocolos del tenant. El query filter del DbContext acota al tenant.
+    /// </summary>
+    private static Task<bool> HayProtocoloActivoAprobadoAsync(IApplicationDbContext db, Guid? sucursalId, CancellationToken ct) =>
+        db.ProtocolosTriajeVersion.AsNoTracking().AnyAsync(p =>
+            p.Estado == ProtocoloEstado.Activo && p.AprobadoEn != null
+            && (p.SucursalId == null || p.SucursalId == sucursalId), ct);
 
     private static UrgenciasPolicyOrigen Origen(UrgenciasPolicy p) => p.SucursalId is null ? UrgenciasPolicyOrigen.Tenant : UrgenciasPolicyOrigen.Sede;
 

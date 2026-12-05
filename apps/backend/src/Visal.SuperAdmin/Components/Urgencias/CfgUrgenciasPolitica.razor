@@ -5,6 +5,7 @@
 @using Visal.Application.Tenancy
 @using Visal.Application.Urgencias
 @using Visal.Domain.Enums
+@using Visal.Domain.Urgencias
 @inject IUrgenciasPolicyService Svc
 @inject IAprobacionClinicaService Aprobacion
 @inject IRolService Roles
@@ -58,7 +59,7 @@
         <div class="ase-card">
             <div class="ase-card-h">General</div>
             <div class="urc-body">
-                <label class="ase-chk"><input type="checkbox" @bind="_f.HabilitadoProduccion" /> <span>Habilitado para produccion (requiere la politica aprobada)</span></label>
+                <label class="ase-chk"><input type="checkbox" @bind="_f.HabilitadoProduccion" /> <span>Habilitado para produccion (requiere la politica aprobada y un protocolo de triaje activo y aprobado en la sede)</span></label>
                 <label class="ase-chk"><input type="checkbox" @bind="_f.PermitirProtocoloNoAprobado" /> <span>Permitir activar protocolos no aprobados (solo en prueba; incompatible con produccion)</span></label>
                 <div class="urc-grid">
                     <label>Intervalo del worker (seg)<input type="number" min="1" class="form-control form-control-sm" @bind="_f.WorkerIntervaloSeg" /></label>
@@ -104,11 +105,12 @@
                 <div class="urc-grid">
                     <label>Amarilla desde (% ocupacion)<input type="number" min="0" step="1" class="form-control form-control-sm" @bind="_f.SaturacionAmarillaPct" /></label>
                     <label>Roja desde (%)<input type="number" min="0" step="1" class="form-control form-control-sm" @bind="_f.SaturacionRojaPct" /></label>
-                    <label>Negra desde (%)<input type="number" min="0" step="1" class="form-control form-control-sm" @bind="_f.SaturacionNegraPct" /></label>
+                    <label>Negra desde (%)<input type="number" min="0" max="100" step="1" class="form-control form-control-sm" @bind="_f.SaturacionNegraPct" /></label>
                 </div>
-                @if (!(_f.SaturacionAmarillaPct < _f.SaturacionRojaPct && _f.SaturacionRojaPct < _f.SaturacionNegraPct))
+                @* Ajuste 2C: la regla la aplica el servicio al guardar; aqui solo se adelanta el mismo texto del validador. *@
+                @if (UrgenciasPolicyValidator.ValidarUmbralesSaturacion(_f.SaturacionAmarillaPct, _f.SaturacionRojaPct, _f.SaturacionNegraPct) is string errSat)
                 {
-                    <small class="text-danger">Los umbrales deben ir de menor a mayor: amarilla &lt; roja &lt; negra.</small>
+                    <small class="text-danger">@errSat</small>
                 }
                 <label class="ase-chk"><input type="checkbox" @bind="_f.SaturacionAutomatica" /> <span>Sugerir el nivel de saturacion automaticamente</span></label>
                 <label class="ase-chk"><input type="checkbox" @bind="_f.NotificarCodigosWhatsApp" /> <span>Notificar los codigos activados por WhatsApp</span></label>
@@ -149,6 +151,8 @@
         }
         @if (Editable) { <button class="btn btn-primary btn-sm" @onclick="Guardar" disabled="@_busy">Guardar</button> }
     </div>
+    @* Ajuste 2C: el error del servicio (validador + regla de protocolo) tambien junto a los botones, no solo arriba. *@
+    @if (_error is not null) { <div class="ase-alert" style="margin:0 14px 10px;">@_error</div> }
     @if (PuedeAprobarFila && !_puedeAprobar) { <div class="urc-aviso">@MotivoNoAprueba()</div> }
 }
 

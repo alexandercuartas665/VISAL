@@ -40,6 +40,36 @@ public sealed class UrgenciasPolicyValidatorTests
     }
 
     [Theory]
+    [InlineData(70, 85, 95)]
+    [InlineData(1, 2, 100)]
+    [InlineData(0.5, 50.25, 99.99)]
+    public void Umbrales_de_saturacion_en_orden_son_validos(decimal amarilla, decimal roja, decimal negra)
+    {
+        Assert.Empty(UrgenciasPolicyValidator.Validar(new UrgenciasPolicy
+        {
+            SaturacionAmarillaPct = amarilla, SaturacionRojaPct = roja, SaturacionNegraPct = negra,
+        }));
+    }
+
+    [Theory]
+    [InlineData(0, 85, 95)]      // amarilla no positiva
+    [InlineData(-5, 85, 95)]
+    [InlineData(85, 85, 95)]     // amarilla = roja
+    [InlineData(90, 85, 95)]     // amarilla > roja
+    [InlineData(70, 95, 95)]     // roja = negra
+    [InlineData(70, 96, 95)]     // roja > negra
+    [InlineData(70, 85, 100.01)] // negra > 100
+    [InlineData(95, 85, 70)]     // invertidos
+    public void Umbrales_de_saturacion_fuera_de_orden_se_rechazan(decimal amarilla, decimal roja, decimal negra)
+    {
+        var e = UrgenciasPolicyValidator.Validar(new UrgenciasPolicy
+        {
+            SaturacionAmarillaPct = amarilla, SaturacionRojaPct = roja, SaturacionNegraPct = negra,
+        });
+        Assert.Contains(e, x => x.Contains("umbrales de saturacion"));
+    }
+
+    [Theory]
     [InlineData("")]
     [InlineData("{}")]
     [InlineData("""{"llegadaTriajeP75Min":{"objetivo":10,"alerta":15},"azulPrimeraDescargaMin":{"objetivo":2,"alerta":4.5}}""")]

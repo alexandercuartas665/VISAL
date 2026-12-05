@@ -105,15 +105,26 @@ internal sealed class UrgenciasConfigTestKit
 
     /// <summary>Version sembrada directo (para estados que el servicio no produce en un paso).</summary>
     public Guid Version(Guid form, Guid? sucursalId, ProtocoloEstado estado, string codigo = "SET", int version = 1,
-        PoblacionTriaje poblacion = PoblacionTriaje.General, bool esSeed = false)
+        PoblacionTriaje poblacion = PoblacionTriaje.General, bool esSeed = false, bool aprobado = false)
     {
         using var db = Nuevo();
         var p = new ProtocoloTriajeVersion
         {
             TenantId = Tenant.TenantId!.Value, SucursalId = sucursalId, Codigo = codigo, Version = version, Nombre = codigo + " v" + version,
             Poblacion = poblacion, FormDefinitionId = form, DefinicionJson = Definicion, Estado = estado, EsSeed = esSeed,
+            AprobadoEn = aprobado ? Ahora : null,
         };
         db.ProtocolosTriajeVersion.Add(p);
+        db.SaveChanges();
+        return p.Id;
+    }
+
+    /// <summary>Politica Borrador sembrada directo (p. ej. con HabilitadoProduccion, que SaveAsync no deja en Borrador).</summary>
+    public Guid PoliticaSembrada(Guid? sucursalId, bool produccion)
+    {
+        using var db = Nuevo();
+        var p = new UrgenciasPolicy { TenantId = Tenant.TenantId!.Value, SucursalId = sucursalId, HabilitadoProduccion = produccion };
+        db.UrgenciasPolicies.Add(p);
         db.SaveChanges();
         return p.Id;
     }

@@ -6,8 +6,10 @@ namespace Visal.Domain.Urgencias;
 
 /// <summary>
 /// Capa 8 doc 3 seccion 9: validador puro de <see cref="UrgenciasPolicy"/>. Rechaza PermitirProtocoloNoAprobado junto
-/// con HabilitadoProduccion; HabilitadoProduccion con Estado menor que Aprobado; y un KpiUmbralesJson que no sea un
-/// objeto cuyas claves tengan "objetivo" y "alerta" numericos. Mensajes en espanol para la UI.
+/// con HabilitadoProduccion; HabilitadoProduccion con Estado menor que Aprobado; umbrales de saturacion fuera de orden
+/// (ajuste 2C); y un KpiUmbralesJson que no sea un objeto cuyas claves tengan "objetivo" y "alerta" numericos. La regla
+/// "produccion exige protocolo Activo aprobado en la sede" necesita BD y vive en UrgenciasPolicyService.
+/// Mensajes en espanol para la UI.
 /// </summary>
 public static class UrgenciasPolicyValidator
 {
@@ -23,9 +25,19 @@ public static class UrgenciasPolicyValidator
         {
             errores.Add("Para habilitar produccion la politica debe estar aprobada.");
         }
+        var umbrales = ValidarUmbralesSaturacion(policy.SaturacionAmarillaPct, policy.SaturacionRojaPct, policy.SaturacionNegraPct);
+        if (umbrales is not null) { errores.Add(umbrales); }
         errores.AddRange(ValidarKpiUmbrales(policy.KpiUmbralesJson));
         return errores;
     }
+
+    /// <summary>
+    /// Ajuste 2C (doc 3 seccion 9, H-2B-1; wireframe C3): 0 &lt; amarilla &lt; roja &lt; negra &lt;= 100. Null = valido.
+    /// </summary>
+    public static string? ValidarUmbralesSaturacion(decimal amarillaPct, decimal rojaPct, decimal negraPct) =>
+        0 < amarillaPct && amarillaPct < rojaPct && rojaPct < negraPct && negraPct <= 100
+            ? null
+            : "Los umbrales de saturacion deben cumplir 0 < Amarilla < Roja < Negra <= 100 (en porcentaje).";
 
     /// <summary>Errores de KpiUmbralesJson: {"indicador":{"objetivo":n,"alerta":n}, ...}. Vacio = valido.</summary>
     public static IReadOnlyList<string> ValidarKpiUmbrales(string? json)

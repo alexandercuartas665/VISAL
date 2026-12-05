@@ -1,0 +1,405 @@
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Visal.Application.AlertasClinicas;
+using Visal.Application.Common;
+using Visal.Application.Episodios;
+using Visal.Domain.Entities;
+using Visal.Domain.Enums;
+using Visal.Domain.Episodios;
+using Visal.Domain.Urgencias;
+
+namespace Visal.Application.Urgencias;
+
+/// <summary>
+/// Capa 8 Ola 4A (doc 3 secciones 3-5, doc 4 secciones 2-3, C4-C8, C11, C18). Una transaccion por accion con las
+/// sobrecargas db de la 8.1 (estado y participante); la 8.1 no se modifica (B7). Ninguna constante clinica: niveles,
+/// tiempos y cadencias salen del protocolo; orden de niveles, minimos de override y la regla de no aprobado, de la
+/// politica de la sede de la unidad.
+/// </summary>
+public sealed class TriajeService(
+    IApplicationDbContextFactory dbFactory,
+    ITenantContext tenant,
+    IAuditWriter audit,
+    TimeProvider clock,
+    IEpisodioService episodios,
+    IProtocoloTriajeService protocolos,
+    IUrgenciasPolicyService politicas,
+    IAlertaClinicaService alertas) : ITriajeService
+{
+    public const string MsgOverrideSegundoUsuario =
+        "La politica de la sede exige doble validacion del cambio de nivel: se hace con el codigo del modulo Autorizaciones, que aun no esta disponible. Pide al administrador revisar la politica.";
+    public const string MotivoReprogramada = "Reprogramada por override";
+    private static readonly TimeSpan ToleranciaReloj = TimeSpan.FromMinutes(1);
+    private const int MotivoAnularMin = 5;
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    // ---------- registrar (inicial / reevaluacion) ----------
+
+    public async Task<TriajeDto> RegistrarAsync(RegistrarTriajeCmd cmd, bool tienePermisoTriaje, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(cmd);
+        if (!tienePermisoTriaje) throw new InvalidOperationException("Registrar el triaje requiere el permiso urgencias.triaje.");
+        if (cmd.Tipo == TriajeTipo.Override) throw new InvalidOperationException("El cambio de nivel se registra con la opcion de override.");
+        var respuestas = string.IsNullOrWhiteSpace(cmd.RespuestasJson) ? "{}" : cmd.RespuestasJson;
+
+        using var db = dbFactory.Create();
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var tenantId = EpisodiosDb.Tenant(tenant);
+        var e = await EpisodioAsync(db, cmd.EpisodioId, ct);
+        var previos = await db.Triajes.Where(t => t.EpisodioId == e.Id).OrderByDescending(t => t.Secuencia)
+            .Select(t => new { t.Id, t.Secuencia, t.OcurridoEn }).ToListAsync(ct);
+        var vigente = previos.FirstOrDefault();
+        var sede = await SedeAsync(db, e, ct);
+        var politica = await politicas.GetAsync(sede, ct);
+
+        if (cmd.Tipo == TriajeTipo.Inicial)
+        {
+            if (vigente is not null) throw new InvalidOperationException("El paciente ya tiene triaje: registra una reevaluacion.");
+            if (e.Estado != EpisodioEstado.Arrived) throw new InvalidOperationException(EstadoNoTriable(e.Estado));
+        }
+        else
+        {
+            if (vigente is null) throw new InvalidOperationException("El paciente aun no tiene triaje inicial.");
+            var permitido = e.Estado == EpisodioEstado.Triaged || (e.Estado == EpisodioEstado.InProgress && politica.SeguirReevaluandoEnAtencion);
+            if (!permitido) throw new InvalidOperationException(EstadoNoTriable(e.Estado));
+        }
+
+        var version = await VersionValidaAsync(db, cmd.ProtocoloVersionId, sede, politica, ct);
+        var eval = TriajeRuleEngine.Evaluar(version.DefinicionJson, respuestas, politica.OrdenNivelesAscendente);
+        if (eval.CamposFaltantes.Count > 0)
+            throw new InvalidOperationException("Faltan campos obligatorios del triaje: " + string.Join(", ", eval.CamposFaltantes) + ".");
+
+        var ahora = clock.GetUtcNow();
+        var ocurrido = (cmd.OcurridoEn ?? ahora).ToUniversalTime();
+        var ingreso = await db.UrgenciasIngresos.AsNoTracking().FirstOrDefaultAsync(i => i.EpisodioId == e.Id, ct);
+        ValidarHora(ocurrido, ahora, ingreso?.LlegadaEn, "del triaje");
+        if (vigente is not null && ocurrido < vigente.OcurridoEn)
+            throw new InvalidOperationException("La hora de la reevaluacion no puede ser anterior al triaje previo.");
+        await ValidarProfesionalAsync(db, cmd.ProfesionalId, ct);
+
+        var t = new Triaje
+        {
+            TenantId = tenantId,
+            EpisodioId = e.Id,
+            ProtocoloVersionId = version.Id,
+            Secuencia = (vigente?.Secuencia ?? 0) + 1,
+            TriajePrevioId = vigente?.Id,
+            Tipo = cmd.Tipo,
+            RespuestasJson = respuestas,
+            NivelCalculado = eval.Nivel,
+            ReglasDisparadasJson = JsonSerializer.Serialize(eval.Reglas, Json),
+            NivelFinal = eval.Nivel,
+            ProfesionalId = cmd.ProfesionalId,
+            OcurridoEn = ocurrido,
+            TiempoObjetivoMin = eval.TiempoObjetivoMin,
+            Circuito = eval.Circuito,
+            CodigosSugeridosJson = eval.CodigosSugeridos.Count == 0 ? null : JsonSerializer.Serialize(eval.CodigosSugeridos, Json),
+        };
+        db.Triajes.Add(t);
+
+        // Signos extraidos (doc 5 Ola 4): mapaSignos del protocolo o nombres estandar; EVA 0 cuenta (C11).
+        foreach (var (tipo, valor) in ProtocoloDefinicion.ExtraerSignos(version.DefinicionJson, respuestas))
+            db.SignosVitales.Add(new SignoVital
+            {
+                TenantId = tenantId, EpisodioId = e.Id, TriajeId = t.Id, Tipo = tipo, Valor = valor, Unidad = ProtocoloDefinicion.Unidad(tipo)!,
+                TomadoEn = ocurrido, Fuente = SignoVitalFuente.Manual, ProfesionalId = cmd.ProfesionalId,
+            });
+
+        // La reevaluacion pendiente se cumple con este triaje; una ya vencida queda Vencida pero registra con que se cumplio.
+        var abiertas = await db.ReevaluacionesProgramadas.Where(r => r.EpisodioId == e.Id
+            && (r.Estado == ReevaluacionEstado.Pendiente || (r.Estado == ReevaluacionEstado.Vencida && r.CumplidaConTriajeId == null))).ToListAsync(ct);
+        foreach (var r in abiertas)
+        {
+            if (r.Estado == ReevaluacionEstado.Pendiente) r.Estado = ReevaluacionEstado.Cumplida;
+            r.CumplidaConTriajeId = t.Id;
+            r.CumplidaEn = ocurrido;
+        }
+        Programar(db, tenantId, e.Id, t.Id, ocurrido, eval.ReevaluacionCadaMin);
+        await UrgenciasAlertas.CerrarAsync(alertas, db, e.Id, "Reevaluacion registrada", ct, UrgenciasAlertaTipos.ReevaluacionVencida);
+
+        if (cmd.Tipo == TriajeTipo.Inicial)
+        {
+            await episodios.CambiarEstadoAsync(db, new CambiarEstadoEpisodioCmd(e.Id, EpisodioEstado.Triaged, "Triaje inicial"), ct);
+            await episodios.AgregarParticipanteAsync(db, new AgregarParticipanteCmd(e.Id, cmd.ProfesionalId, ParticipanteRol.Triador, ocurrido), ct);
+        }
+        audit.Auditar(db, tenant, cmd.Tipo == TriajeTipo.Inicial ? "urgencias.triaje.registrar" : "urgencias.triaje.reevaluar", nameof(Triaje), t.Id,
+            vigente is null ? null : new { TriajePrevioId = vigente.Id },
+            new { t.EpisodioId, t.Secuencia, Protocolo = version.Codigo, version.Version, t.NivelCalculado, t.NivelFinal, t.OcurridoEn,
+                Reglas = eval.Reglas.Select(r => r.Id).ToList() }, tenantId);
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return (await GetAsync(t.Id, ct))!;
+    }
+
+    // ---------- override ----------
+
+    public async Task<TriajeDto> OverrideAsync(OverrideTriajeCmd cmd, bool tienePermisoOverride, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(cmd);
+        if (!tienePermisoOverride) throw new InvalidOperationException("Cambiar el nivel de triaje requiere el permiso urgencias.override.");
+
+        using var db = dbFactory.Create();
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var tenantId = EpisodiosDb.Tenant(tenant);
+        var e = await EpisodioAsync(db, cmd.EpisodioId, ct);
+        var sede = await SedeAsync(db, e, ct);
+        var politica = await politicas.GetAsync(sede, ct);
+        if (politica.OverrideRequiereSegundoUsuario) throw new InvalidOperationException(MsgOverrideSegundoUsuario);   // C6
+        var motivo = (cmd.Motivo ?? "").Trim();
+        if (motivo.Length < politica.OverrideMinChars)
+            throw new InvalidOperationException($"Justifica el cambio de nivel (minimo {politica.OverrideMinChars} caracteres).");
+        if (motivo.Length > 2000) throw new InvalidOperationException("La justificacion admite maximo 2000 caracteres.");
+        if (e.Estado is not (EpisodioEstado.Triaged or EpisodioEstado.InProgress)) throw new InvalidOperationException(EstadoNoTriable(e.Estado));
+        var vigente = await db.Triajes.AsNoTracking().Where(t => t.EpisodioId == e.Id).OrderByDescending(t => t.Secuencia).FirstOrDefaultAsync(ct)
+            ?? throw new InvalidOperationException("El paciente aun no tiene triaje.");
+        var definicion = await db.ProtocolosTriajeVersion.AsNoTracking().Where(p => p.Id == vigente.ProtocoloVersionId)
+            .Select(p => p.DefinicionJson).FirstAsync(ct);
+        var nivel = ProtocoloDefinicion.NivelDe(definicion, cmd.NivelFinal)
+            ?? throw new InvalidOperationException("El nivel elegido no existe en el protocolo del triaje.");
+        if (cmd.NivelFinal == vigente.NivelFinal) throw new InvalidOperationException("El nivel elegido es igual al vigente.");
+        await ValidarProfesionalAsync(db, cmd.ProfesionalId, ct);
+        var ahora = clock.GetUtcNow();
+
+        var t = new Triaje
+        {
+            TenantId = tenantId,
+            EpisodioId = e.Id,
+            ProtocoloVersionId = vigente.ProtocoloVersionId,
+            Secuencia = vigente.Secuencia + 1,
+            TriajePrevioId = vigente.Id,
+            Tipo = TriajeTipo.Override,
+            RespuestasJson = vigente.RespuestasJson,          // URG-RN-02: se copian las respuestas
+            NivelCalculado = vigente.NivelCalculado,          // y lo que dijo el motor
+            ReglasDisparadasJson = vigente.ReglasDisparadasJson,
+            NivelFinal = cmd.NivelFinal,
+            EsOverride = true,
+            OverrideMotivo = motivo,
+            OverrideAutorizadoPorUsuarioId = cmd.AutorizadoPorUsuarioId,
+            ProfesionalId = cmd.ProfesionalId,
+            OcurridoEn = ahora,
+            TiempoObjetivoMin = nivel.TiempoObjetivoMin,
+            Circuito = nivel.Circuito,
+            CodigosSugeridosJson = vigente.CodigosSugeridosJson,
+        };
+        db.Triajes.Add(t);
+
+        // C7: el override no es una reevaluacion clinica: la pendiente se cancela y se reprograma con el NivelFinal.
+        var pendientes = await db.ReevaluacionesProgramadas.Where(r => r.EpisodioId == e.Id && r.Estado == ReevaluacionEstado.Pendiente).ToListAsync(ct);
+        foreach (var r in pendientes)
+        {
+            r.Estado = ReevaluacionEstado.Cancelada;
+            r.CanceladaMotivo = MotivoReprogramada;
+        }
+        Programar(db, tenantId, e.Id, t.Id, ahora, nivel.ReevaluacionCadaMin);
+
+        audit.Auditar(db, tenant, "urgencias.triaje.override", nameof(Triaje), t.Id,
+            new { vigente.NivelCalculado, vigente.NivelFinal, TriajePrevioId = vigente.Id },
+            new { t.NivelCalculado, t.NivelFinal, Motivo = motivo, t.Secuencia, t.EpisodioId }, tenantId, motivo);
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return (await GetAsync(t.Id, ct))!;
+    }
+
+    // ---------- lecturas ----------
+
+    public async Task<IReadOnlyList<TriajeDto>> ListarPorEpisodioAsync(Guid episodioId, CancellationToken ct = default)
+    {
+        using var db = dbFactory.Create();
+        return await DtosAsync(db, db.Triajes.AsNoTracking().Where(t => t.EpisodioId == episodioId).OrderByDescending(t => t.Secuencia), ct);
+    }
+
+    public async Task<TriajeDto?> GetVigenteAsync(Guid episodioId, CancellationToken ct = default)
+    {
+        using var db = dbFactory.Create();
+        return (await DtosAsync(db, db.Triajes.AsNoTracking().Where(t => t.EpisodioId == episodioId).OrderByDescending(t => t.Secuencia).Take(1), ct))
+            .FirstOrDefault();
+    }
+
+    private async Task<TriajeDto?> GetAsync(Guid triajeId, CancellationToken ct)
+    {
+        using var db = dbFactory.Create();
+        return (await DtosAsync(db, db.Triajes.AsNoTracking().Where(t => t.Id == triajeId), ct)).FirstOrDefault();
+    }
+
+    public async Task<TriajeEvaluacion> PrevisualizarAsync(Guid protocoloVersionId, string respuestasJson, bool tienePermisoTriaje, CancellationToken ct = default)
+    {
+        if (!tienePermisoTriaje) throw new InvalidOperationException("Ver el nivel calculado requiere el permiso urgencias.triaje.");
+        using var db = dbFactory.Create();
+        var v = await db.ProtocolosTriajeVersion.AsNoTracking().Where(p => p.Id == protocoloVersionId)
+            .Select(p => new { p.DefinicionJson, p.SucursalId }).FirstOrDefaultAsync(ct)
+            ?? throw new InvalidOperationException("El protocolo no existe.");
+        var politica = v.SucursalId is Guid s ? await politicas.GetAsync(s, ct) : await politicas.GetDelTenantAsync(ct);
+        return TriajeRuleEngine.Evaluar(v.DefinicionJson, string.IsNullOrWhiteSpace(respuestasJson) ? "{}" : respuestasJson, politica.OrdenNivelesAscendente);
+    }
+
+    public async Task<IReadOnlyList<ProtocoloTriajeVersionDto>> ProtocolosDisponiblesAsync(Guid episodioId, CancellationToken ct = default)
+    {
+        Guid sede;
+        using (var db = dbFactory.Create())
+        {
+            var e = await EpisodioAsync(db, episodioId, ct);
+            sede = await SedeAsync(db, e, ct);
+        }
+        var r = new List<ProtocoloTriajeVersionDto>();
+        foreach (var pob in Enum.GetValues<PoblacionTriaje>())
+        {
+            var v = await protocolos.ResolverActivoAsync(sede, pob, ct);
+            // Solo la version propia de la poblacion (si cae a General, General ya esta en la lista).
+            if (v is not null && v.Poblacion == pob && r.All(x => x.Id != v.Id)) r.Add(v);
+        }
+        return r;
+    }
+
+    // ---------- signos sueltos ----------
+
+    public async Task<IReadOnlyList<SignoVitalDto>> ListarSignosAsync(Guid episodioId, CancellationToken ct = default)
+    {
+        using var db = dbFactory.Create();
+        var filas = await db.SignosVitales.AsNoTracking().Where(s => s.EpisodioId == episodioId)
+            .OrderByDescending(s => s.TomadoEn).ThenBy(s => s.Tipo).ToListAsync(ct);
+        var profIds = filas.Where(s => s.ProfesionalId != null).Select(s => s.ProfesionalId!.Value).Distinct().ToList();
+        var nombres = profIds.Count == 0 ? new Dictionary<Guid, string>()
+            : await db.Profesionales.AsNoTracking().Where(p => profIds.Contains(p.Id)).ToDictionaryAsync(p => p.Id, p => p.NombreCompleto, ct);
+        return filas.Select(s => new SignoVitalDto(s.Id, s.EpisodioId, s.TriajeId, s.Tipo, s.Valor, s.Unidad, s.TomadoEn, s.Fuente, s.ProfesionalId,
+            s.ProfesionalId is Guid p ? nombres.GetValueOrDefault(p) : null, s.Anulado, s.AnuladoMotivo)).ToList();
+    }
+
+    public async Task<SignoVitalDto> RegistrarSignoAsync(RegistrarSignoCmd cmd, bool tienePermisoTriaje, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(cmd);
+        if (!tienePermisoTriaje) throw new InvalidOperationException("Registrar signos vitales requiere el permiso urgencias.triaje.");
+        var unidad = ProtocoloDefinicion.Unidad(cmd.Tipo) ?? throw new InvalidOperationException("Elige el tipo de signo vital.");
+        if (cmd.Valor < 0) throw new InvalidOperationException("El valor del signo vital no puede ser negativo.");
+        using var db = dbFactory.Create();
+        var tenantId = EpisodiosDb.Tenant(tenant);
+        var e = await EpisodioAsync(db, cmd.EpisodioId, ct);
+        if (e.Estado == EpisodioEstado.Planned || EpisodioTransicionValidator.EsTerminal(e.Estado))
+            throw new InvalidOperationException("Solo se registran signos de un paciente que llego y sigue en urgencias.");
+        var ahora = clock.GetUtcNow();
+        var tomado = (cmd.TomadoEn ?? ahora).ToUniversalTime();
+        var llegada = await db.UrgenciasIngresos.AsNoTracking().Where(i => i.EpisodioId == e.Id).Select(i => i.LlegadaEn).FirstOrDefaultAsync(ct);
+        ValidarHora(tomado, ahora, llegada, "de la toma");
+        await ValidarProfesionalAsync(db, cmd.ProfesionalId, ct);
+        var s = new SignoVital
+        {
+            TenantId = tenantId, EpisodioId = e.Id, Tipo = cmd.Tipo, Valor = decimal.Round(cmd.Valor, 2), Unidad = unidad, TomadoEn = tomado,
+            Fuente = SignoVitalFuente.Manual, ProfesionalId = cmd.ProfesionalId,
+        };
+        db.SignosVitales.Add(s);
+        audit.Auditar(db, tenant, "urgencias.signo.registrar", nameof(SignoVital), s.Id, null,
+            new { s.EpisodioId, Tipo = s.Tipo.ToString(), s.Valor, s.Unidad, s.TomadoEn }, tenantId);
+        await db.SaveChangesAsync(ct);
+        return (await ListarSignosAsync(e.Id, ct)).First(x => x.Id == s.Id);
+    }
+
+    public async Task AnularSignoAsync(Guid signoId, string motivo, bool tienePermisoTriaje, CancellationToken ct = default)
+    {
+        if (!tienePermisoTriaje) throw new InvalidOperationException("Anular signos vitales requiere el permiso urgencias.triaje.");
+        var m = (motivo ?? "").Trim();
+        if (m.Length < MotivoAnularMin) throw new InvalidOperationException($"Indica el motivo para anular el signo (minimo {MotivoAnularMin} caracteres).");
+        if (m.Length > 1000) m = m[..1000];
+        using var db = dbFactory.Create();
+        var tenantId = EpisodiosDb.Tenant(tenant);
+        var s = await db.SignosVitales.FirstOrDefaultAsync(x => x.Id == signoId, ct) ?? throw new InvalidOperationException("El signo vital no existe.");
+        if (s.Anulado) throw new InvalidOperationException("El signo vital ya esta anulado.");
+        var e = await EpisodioAsync(db, s.EpisodioId, ct);
+        if (EpisodioTransicionValidator.EsTerminal(e.Estado)) throw new InvalidOperationException("El episodio esta cerrado.");
+        s.Anulado = true;
+        s.AnuladoMotivo = m;
+        audit.Auditar(db, tenant, "urgencias.signo.anular", nameof(SignoVital), s.Id, new { Anulado = false, s.Valor },
+            new { Anulado = true, s.EpisodioId, Tipo = s.Tipo.ToString() }, tenantId, m);
+        await db.SaveChangesAsync(ct);
+    }
+
+    // ---------- helpers ----------
+
+    private static void Programar(IApplicationDbContext db, Guid tenantId, Guid episodioId, Guid triajeId, DateTimeOffset desde, int cadaMin)
+    {
+        if (cadaMin <= 0) return;   // cadencia 0 (p. ej. nivel de reanimacion): no se programa
+        db.ReevaluacionesProgramadas.Add(new ReevaluacionProgramada
+        {
+            TenantId = tenantId, EpisodioId = episodioId, TriajeOrigenId = triajeId, VenceEn = desde.AddMinutes(cadaMin),
+            Estado = ReevaluacionEstado.Pendiente,
+        });
+    }
+
+    /// <summary>C4: la version debe ser la activa que resuelve la sede de la unidad para su poblacion; C5: aprobada o permitida.</summary>
+    private async Task<ProtocoloTriajeVersion> VersionValidaAsync(IApplicationDbContext db, Guid versionId, Guid sede, UrgenciasPolicyDto politica,
+        CancellationToken ct)
+    {
+        var v = await db.ProtocolosTriajeVersion.AsNoTracking().FirstOrDefaultAsync(p => p.Id == versionId, ct)
+            ?? throw new InvalidOperationException("El protocolo de triaje no existe.");
+        if (v.Estado != ProtocoloEstado.Activo) throw new InvalidOperationException("El protocolo de triaje no esta activo.");
+        var resuelto = await protocolos.ResolverActivoAsync(sede, v.Poblacion, ct);
+        if (resuelto?.Id != v.Id)
+            throw new InvalidOperationException("El protocolo elegido no es el vigente de la sede de la unidad para esa poblacion. Recarga el triaje.");
+        if (v.AprobadoEn is null && !politica.PermitirProtocoloNoAprobado)
+            throw new InvalidOperationException("El protocolo de triaje no esta aprobado y la politica de la sede no permite usarlo.");
+        return v;
+    }
+
+    private static async Task<Episodio> EpisodioAsync(IApplicationDbContext db, Guid episodioId, CancellationToken ct)
+    {
+        var e = await db.Episodios.FirstOrDefaultAsync(x => x.Id == episodioId, ct) ?? throw new InvalidOperationException("El episodio no existe.");
+        if (e.Tipo != EpisodioTipo.Urgencias || !e.Activo) throw new InvalidOperationException("El episodio no es de urgencias.");
+        return e;
+    }
+
+    /// <summary>Sede de la unidad donde esta el paciente (P2a); si no hay unidad, la del episodio.</summary>
+    private static async Task<Guid> SedeAsync(IApplicationDbContext db, Episodio e, CancellationToken ct)
+    {
+        if (e.UnidadActualId is Guid u && await db.Locations.AsNoTracking().FirstOrDefaultAsync(l => l.Id == u, ct) is { } unidad
+            && await UrgenciasEpisodioService.SedeDeAsync(db, unidad, ct) is Guid s)
+            return s;
+        return e.SucursalId;
+    }
+
+    private static void ValidarHora(DateTimeOffset hora, DateTimeOffset ahora, DateTimeOffset? llegada, string que)
+    {
+        if (hora > ahora + ToleranciaReloj) throw new InvalidOperationException($"La hora {que} no puede ser futura.");
+        if (llegada is DateTimeOffset l && hora < l) throw new InvalidOperationException($"La hora {que} no puede ser anterior a la llegada.");
+    }
+
+    private static async Task ValidarProfesionalAsync(IApplicationDbContext db, Guid profesionalId, CancellationToken ct)
+    {
+        if (profesionalId == Guid.Empty || !await db.Profesionales.AnyAsync(p => p.Id == profesionalId, ct))
+            throw new InvalidOperationException("Tu usuario no esta asociado a un profesional de la salud: no puede registrar el triaje.");
+    }
+
+    private static string EstadoNoTriable(EpisodioEstado estado) => estado switch
+    {
+        EpisodioEstado.Planned => "La prealerta aun no llega: registra la llegada antes del triaje.",
+        EpisodioEstado.Arrived => "El paciente aun no tiene triaje inicial.",
+        EpisodioEstado.InProgress => "El paciente ya esta en atencion medica; la politica no pide seguir reevaluando.",
+        _ when EpisodioTransicionValidator.EsTerminal(estado) => "El episodio esta cerrado.",
+        _ => "El estado del episodio no permite registrar triaje.",
+    };
+
+    /// <summary>DTOs por lote: versiones y profesionales en dos consultas (sin N+1).</summary>
+    private static async Task<IReadOnlyList<TriajeDto>> DtosAsync(IApplicationDbContext db, IQueryable<Triaje> q, CancellationToken ct)
+    {
+        var filas = await q.ToListAsync(ct);
+        if (filas.Count == 0) return Array.Empty<TriajeDto>();
+        var verIds = filas.Select(t => t.ProtocoloVersionId).Distinct().ToList();
+        var versiones = await db.ProtocolosTriajeVersion.AsNoTracking().Where(p => verIds.Contains(p.Id))
+            .Select(p => new { p.Id, p.Codigo, p.Version, p.Poblacion, p.DefinicionJson }).ToDictionaryAsync(p => p.Id, ct);
+        var profIds = filas.Select(t => t.ProfesionalId).Distinct().ToList();
+        var nombres = await db.Profesionales.AsNoTracking().Where(p => profIds.Contains(p.Id)).ToDictionaryAsync(p => p.Id, p => p.NombreCompleto, ct);
+        return filas.Select(t =>
+        {
+            var v = versiones[t.ProtocoloVersionId];
+            var nivel = ProtocoloDefinicion.NivelDe(v.DefinicionJson, t.NivelFinal);
+            return new TriajeDto(t.Id, t.EpisodioId, t.ProtocoloVersionId, v.Codigo, v.Version, v.Poblacion, t.Secuencia, t.TriajePrevioId, t.Tipo,
+                t.RespuestasJson, t.NivelCalculado, Leer<List<ReglaDisparada>>(t.ReglasDisparadasJson) ?? [], t.NivelFinal, nivel?.Nombre, nivel?.Color,
+                t.EsOverride, t.OverrideMotivo, t.OverrideAutorizadoPorUsuarioId, t.ProfesionalId, nombres.GetValueOrDefault(t.ProfesionalId),
+                t.OcurridoEn, t.TiempoObjetivoMin, t.Circuito, Leer<List<string>>(t.CodigosSugeridosJson) ?? []);
+        }).ToList();
+    }
+
+    private static T? Leer<T>(string? json) where T : class
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try { return JsonSerializer.Deserialize<T>(json, Json); }
+        catch (JsonException) { return null; }
+    }
+}

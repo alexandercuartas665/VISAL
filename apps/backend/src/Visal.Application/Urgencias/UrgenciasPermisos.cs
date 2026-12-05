@@ -12,9 +12,12 @@ namespace Visal.Application.Urgencias;
 /// urgencias.admitir; box = urgencias.ubicar; reconciliacion NN = episodios.reconciliar_nn (solicita) y
 /// episodios.autorizar_reconciliar_nn (confirma). Owner/Admin/SuperAdmin los tienen implicitos (criterio de la 8.1 en
 /// IRolService); la separacion de la reconciliacion la garantiza el servicio (quien confirma es otro usuario).
+/// Ola 4A (C18): triaje, previsualizar y signos = urgencias.triaje; cambio de nivel = urgencias.override; acuse de
+/// alertas = urgencias.alertas; causa de la notificacion obligatoria (D33, C9) = urgencias.ver_casos_sensibles.
 /// </summary>
 public sealed record UrgenciasPermisos(bool EsAdmin, bool CfgUrgencias, bool CfgAprobadoresClinicos, bool ProtocoloAprobar,
-    bool Ver = false, bool Admitir = false, bool Ubicar = false, bool ReconciliarNn = false, bool AutorizarReconciliarNn = false)
+    bool Ver = false, bool Admitir = false, bool Ubicar = false, bool ReconciliarNn = false, bool AutorizarReconciliarNn = false,
+    bool Triaje = false, bool Override = false, bool Alertas = false, bool VerCasosSensibles = false)
 {
     public const string PermCfgUrgencias = "cfg-urgencias";
     public const string PermCfgAprobadoresClinicos = "cfg-aprobadores-clinicos";
@@ -24,6 +27,10 @@ public sealed record UrgenciasPermisos(bool EsAdmin, bool CfgUrgencias, bool Cfg
     public const string PermUbicar = "urgencias.ubicar";
     public const string PermReconciliarNn = "episodios.reconciliar_nn";
     public const string PermAutorizarReconciliarNn = "episodios.autorizar_reconciliar_nn";
+    public const string PermTriaje = "urgencias.triaje";
+    public const string PermOverride = "urgencias.override";
+    public const string PermAlertas = "urgencias.alertas";
+    public const string PermVerCasosSensibles = "urgencias.ver_casos_sensibles";
 
     public static UrgenciasPermisos Desde(ClaimsPrincipal user)
     {
@@ -45,6 +52,10 @@ public sealed record UrgenciasPermisos(bool EsAdmin, bool CfgUrgencias, bool Cfg
             Admitir: esAdmin || perms.Contains(PermAdmitir),
             Ubicar: esAdmin || perms.Contains(PermUbicar),
             ReconciliarNn: esAdmin || perms.Contains(PermReconciliarNn),
-            AutorizarReconciliarNn: esAdmin || perms.Contains(PermAutorizarReconciliarNn));
+            AutorizarReconciliarNn: esAdmin || perms.Contains(PermAutorizarReconciliarNn),
+            Triaje: esAdmin || perms.Contains(PermTriaje),
+            Override: esAdmin || perms.Contains(PermOverride),
+            Alertas: esAdmin || perms.Contains(PermAlertas),
+            VerCasosSensibles: esAdmin || perms.Contains(PermVerCasosSensibles));
     }
 }

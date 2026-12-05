@@ -26,6 +26,13 @@ public static class SeedProtocolosTriaje
     private const string Tenants = "FROM tenants t";
     private const string JsonVacio = "{}";
 
+    /// <summary>
+    /// Capa 8 Ola 4A (Q12 nivel4, IMP-90): <c>KpiUmbralesJson</c> sembrado SOLO en la politica del tenant NUEVO
+    /// (onboarding). Valores del doc 2 seccion 15.1 / doc 3 seccion 9; el cliente los ajusta por pantalla. La migracion
+    /// sigue sembrando <c>{}</c> (no cambia lo ya migrado).
+    /// </summary>
+    public const string KpiTenantNuevo = """{"llegadaTriajeP75Min":{"objetivo":10,"alerta":15}}""";
+
     // Declarados ANTES de los esquemas: los inicializadores estaticos corren en orden textual.
     private static readonly string[] SiNo = { "Si", "No" };
 
@@ -67,10 +74,10 @@ public static class SeedProtocolosTriaje
     public static string ParaSqlRaw(string sql) => sql.Replace("{", "{{", StringComparison.Ordinal).Replace("}", "}}", StringComparison.Ordinal);
 
     /// <summary>Todos los tenants (migracion).</summary>
-    public static string Script => Construir(Tenants);
+    public static string Script => Construir(Tenants, JsonVacio);
 
-    /// <summary>Un solo tenant (onboarding, IMP-90). El Guid se formatea, no se concatena texto libre.</summary>
-    public static string ScriptPara(Guid tenantId) => Construir($"FROM (SELECT id FROM tenants WHERE id = '{tenantId:D}') t");
+    /// <summary>Un solo tenant (onboarding, IMP-90; con <see cref="KpiTenantNuevo"/>). El Guid se formatea, no se concatena texto libre.</summary>
+    public static string ScriptPara(Guid tenantId) => Construir($"FROM (SELECT id FROM tenants WHERE id = '{tenantId:D}') t", KpiTenantNuevo);
 
     /// <summary>
     /// Down de la migracion (A5 nivel4): borra solo lo sembrado que nadie toco: protocolos y policy con EsSeed = true,
@@ -89,7 +96,7 @@ WHERE f.codigo IN ('TRIAJE-ADULTO', 'TRIAJE-PEDIATRIA') AND f.tipo = 'TRIAJE' AN
   AND NOT EXISTS (SELECT 1 FROM protocolos_triaje_version p WHERE p.form_definition_id = f.id);
 """;
 
-    private static string Construir(string tenants) => $"""
+    private static string Construir(string tenants, string kpiUmbralesJson) => $"""
 INSERT INTO form_definitions (id, tenant_id, codigo, nombre, version, tipo, schema_json, activo, created_at)
 SELECT gen_random_uuid(), t.id, s.codigo, s.nombre, '1', 'TRIAJE', s.schema_json::jsonb, true, now()
 {tenants}
@@ -117,7 +124,7 @@ INSERT INTO urgencias_policies (id, tenant_id, sucursal_id, estado, es_seed, hab
     saturacion_amarilla_pct, saturacion_roja_pct, saturacion_negra_pct, saturacion_automatica, worker_intervalo_seg,
     notificar_codigos_whats_app, tablero_refresco_seg, created_at)
 SELECT gen_random_uuid(), t.id, NULL, 0, true, false, false,
-    2, 5, true, '{JsonVacio}'::jsonb, false,
+    2, 5, true, '{kpiUmbralesJson}'::jsonb, false,
     10, 10, 24, 60, false,
     70, 85, 95, false, 60,
     false, 10, now()

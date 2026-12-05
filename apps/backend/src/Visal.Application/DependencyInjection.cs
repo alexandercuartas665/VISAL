@@ -228,6 +228,10 @@ public static class DependencyInjection
         // Capa 8 Ola 3A: episodio de urgencias (prealerta, llegada, box, NN) y tablero, sobre la Fase 8.1.
         services.AddScoped<Urgencias.IUrgenciasEpisodioService, Urgencias.UrgenciasEpisodioService>();
         services.AddScoped<Urgencias.IUrgenciasTableroService, Urgencias.UrgenciasTableroService>();
+        // Capa 8 Ola 4A: alertas clinicas COMPARTIDAS (D7, C15), triaje y vencimientos (lo usa UrgenciasVencimientosWorker).
+        services.AddScoped<AlertasClinicas.IAlertaClinicaService, AlertasClinicas.AlertaClinicaService>();
+        services.AddScoped<Urgencias.ITriajeService, Urgencias.TriajeService>();
+        services.AddScoped<Urgencias.IUrgenciasVencimientosService, Urgencias.UrgenciasVencimientosService>();
         // Tools MCP de solo lectura para el agente REVISOR CLINICO IA (Ola 5).
         services.AddScoped<Revision.Ia.IRevisionMcpToolsService, Revision.Ia.RevisionMcpToolsService>();
         // Orquestador del agente REVISOR CLINICO IA (Ola 5).

@@ -2,12 +2,15 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Logging.Abstractions;
+using Visal.Application.AlertasClinicas;
 using Visal.Application.Common;
 using Visal.Application.Episodios;
 using Visal.Application.GobiernoClinico;
 using Visal.Application.Tests.Common;
 using Visal.Application.Urgencias;
 using Visal.Domain.Entities;
+using Visal.Domain.Enums;
 using Visal.Infrastructure.Persistence;
 
 namespace Visal.Application.Tests.Urgencias;
@@ -33,6 +36,12 @@ internal sealed class UrgenciasOperacionTestKit
     public EpisodioUbicacionService Ubicaciones { get; }
     public UrgenciasEpisodioService Urgencias { get; }
     public UrgenciasTableroService Tablero { get; }
+    public AlertaClinicaService Alertas { get; }
+    public UrgenciasPolicyService Politicas { get; }
+    public ProtocoloTriajeService Protocolos { get; }
+    public TriajeService Triaje { get; }
+    public UrgenciasVencimientosService Vencimientos { get; }
+    public IApplicationDbContextFactory Factory { get; }
 
     public UrgenciasOperacionTestKit(Guid tenantId, string dbName, InMemoryConsecutivoService? consecutivos = null)
     {
@@ -41,17 +50,22 @@ internal sealed class UrgenciasOperacionTestKit
         Tenant = new KitTenant { TenantId = tenantId, UserId = UsuarioA };
         Db = new VisalDbContext(opts, Tenant);
         var factory = new TestDbContextFactory(Db, Tenant);
+        Factory = factory;
         var audit = new AuditWriter(Db);
+        Alertas = new AlertaClinicaService(factory, Tenant, audit, Clock);
         var cons = consecutivos ?? new InMemoryConsecutivoService(Tenant);
         var numeros = new EpisodioNumeroService(factory, cons);
         Locations = new LocationService(factory, Tenant, audit, Clock);
         Ubicaciones = new EpisodioUbicacionService(factory, Tenant, audit, Clock);
         Episodios = new EpisodioService(factory, Tenant, audit, Clock, numeros, Ubicaciones, Array.Empty<IReconciliacionNnListener>());
-        Urgencias = new UrgenciasEpisodioService(factory, Tenant, audit, Clock, Episodios, Ubicaciones, cons);
+        Urgencias = new UrgenciasEpisodioService(factory, Tenant, audit, Clock, Episodios, Ubicaciones, cons, Alertas);
         var registry = new AmbitoAprobacionRegistry(Array.Empty<AmbitoAprobacion>());
         var aprobacion = new AprobacionClinicaService(factory, Tenant, new UsuarioTenantActual(factory, Tenant), registry, audit, Clock);
-        var politicas = new UrgenciasPolicyService(factory, Tenant, new MemoryCache(new MemoryCacheOptions()), audit, aprobacion);
-        Tablero = new UrgenciasTableroService(factory, Clock, politicas);
+        Politicas = new UrgenciasPolicyService(factory, Tenant, new MemoryCache(new MemoryCacheOptions()), audit, aprobacion);
+        Tablero = new UrgenciasTableroService(factory, Clock, Politicas);
+        Protocolos = new ProtocoloTriajeService(factory, Tenant, audit, Clock, aprobacion, Politicas);
+        Triaje = new TriajeService(factory, Tenant, audit, Clock, Episodios, Protocolos, Politicas, Alertas);
+        Vencimientos = new UrgenciasVencimientosService(factory, Clock, Politicas, Alertas, NullLogger<UrgenciasVencimientosService>.Instance);
     }
 
     public VisalDbContext Nuevo() => new((DbContextOptions<VisalDbContext>)Db.GetService<IDbContextOptions>(), Tenant);
@@ -106,6 +120,73 @@ internal sealed class UrgenciasOperacionTestKit
         DateTimeOffset? llegadaEn = null, bool esNn = false, string motivo = "Dolor toracico") =>
         Urgencias.RegistrarLlegadaAsync(new LlegadaCmd(prealertaId, sucursalId, unidadId, pacienteId, esNn, esNn ? "Hombre de unos 40 anos" : null,
             motivo, MecanismoLlegada.Espontaneo, llegadaEn, "MARIA PEREZ", "Hija", "3001234567", false, false, null));
+
+    // ---------- Ola 4A: protocolo, politica y triaje ----------
+
+    /// <summary>
+    /// Protocolo de prueba (5 niveles, SET-like): N1 Glasgow &lt;= 8 (cadencia 0), N2 SpO2 &lt; 90 (15 min), N3 EVA &gt;= 7
+    /// (30 min), N5 por defecto (120 min). Obligatorios: glasgow y fc.
+    /// </summary>
+    public const string Definicion = """
+{"niveles":[{"nivel":1,"nombre":"Reanimacion","color":"#dc2626","tiempoObjetivoMin":0,"reevaluacionCadaMin":0,"circuito":"Reanimacion"},
+{"nivel":2,"nombre":"Emergencia","color":"#ea580c","tiempoObjetivoMin":15,"reevaluacionCadaMin":15,"circuito":"Reanimacion"},
+{"nivel":3,"nombre":"Urgencia","color":"#ca8a04","tiempoObjetivoMin":30,"reevaluacionCadaMin":30,"circuito":"Consulta"},
+{"nivel":4,"nombre":"Menos urgente","color":"#16a34a","tiempoObjetivoMin":60,"reevaluacionCadaMin":60,"circuito":"Rapido"},
+{"nivel":5,"nombre":"No urgente","color":"#2563eb","tiempoObjetivoMin":120,"reevaluacionCadaMin":120,"circuito":"Rapido"}],
+"reglas":[{"id":"R01","nivel":1,"cuando":{"campo":"glasgow","op":"<=","valor":8},"etiqueta":"Glasgow <= 8"},
+{"id":"R10","nivel":2,"cuando":{"campo":"spo2","op":"<","valor":90},"etiqueta":"SpO2 < 90"},
+{"id":"R20","nivel":3,"cuando":{"campo":"dolor_eva","op":">=","valor":7},"etiqueta":"Dolor severo"},
+{"id":"R90","nivel":5,"cuando":{"default":true},"etiqueta":"Sin discriminador"}],
+"modoResolucion":"nivelMasUrgente","camposObligatorios":["glasgow","fc"]}
+""";
+
+    /// <summary>Respuestas del FormViewer (todo string, como las entrega la UI).</summary>
+    public static string Respuestas(int glasgow = 15, int fc = 80, int spo2 = 97, int eva = 0, string? extra = null) =>
+        $"{{\"glasgow\":\"{glasgow}\",\"fc\":\"{fc}\",\"spo2\":\"{spo2}\",\"dolor_eva\":\"{eva}\",\"motivo_consulta\":\"dolor\"{extra}}}";
+
+    /// <summary>Version Activo sembrada directo (el ciclo de aprobacion lo prueban los tests de la Ola 2).</summary>
+    public Guid Protocolo(Guid? sucursalId, PoblacionTriaje poblacion = PoblacionTriaje.General, bool aprobado = true, string definicion = Definicion,
+        string codigo = "SET", int version = 1)
+    {
+        using var db = Nuevo();
+        var f = new FormDefinition { TenantId = Tenant.TenantId!.Value, Codigo = "TRIAJE-" + Guid.NewGuid().ToString("N")[..6], Nombre = "Triaje", Tipo = "TRIAJE" };
+        db.FormDefinitions.Add(f);
+        var p = new ProtocoloTriajeVersion
+        {
+            TenantId = Tenant.TenantId!.Value, SucursalId = sucursalId, Codigo = codigo, Version = version, Nombre = codigo, Poblacion = poblacion,
+            FormDefinitionId = f.Id, DefinicionJson = definicion, Estado = ProtocoloEstado.Activo, AprobadoEn = aprobado ? Ahora : null,
+        };
+        db.ProtocolosTriajeVersion.Add(p);
+        db.SaveChanges();
+        return p.Id;
+    }
+
+    /// <summary>Politica de la sede (o del tenant) por el servicio, que invalida su cache.</summary>
+    public Task<UrgenciasPolicyDto> PoliticaAsync(Guid? sucursalId, Func<UrgenciasPolicyDto, UrgenciasPolicyDto> cambio) =>
+        Politicas.SaveAsync(cambio(UrgenciasPolicyDto.Defaults(sucursalId)));
+
+    /// <summary>Paciente llegado (Arrived) en la unidad.</summary>
+    public async Task<Guid> LlegadoAsync(Guid sucursalId, Guid unidadId, string doc = "1000")
+    {
+        var p = Paciente(doc);
+        return (await LlegadaAsync(sucursalId, unidadId, p.Id)).Episodio.Id;
+    }
+
+    public Task<TriajeDto> TriarAsync(Guid episodioId, Guid protocoloId, Guid profesionalId, string? respuestas = null,
+        TriajeTipo tipo = TriajeTipo.Inicial, DateTimeOffset? ocurrido = null) =>
+        Triaje.RegistrarAsync(new RegistrarTriajeCmd(episodioId, protocoloId, respuestas ?? Respuestas(), profesionalId, ocurrido, tipo), true);
+
+    public List<AlertaClinica> AlertasDb(Guid? episodioId = null)
+    {
+        using var db = Nuevo();
+        return db.AlertasClinicas.AsNoTracking().Where(a => episodioId == null || a.EpisodioId == episodioId).ToList();
+    }
+
+    public List<ReevaluacionProgramada> ReevaluacionesDb(Guid episodioId)
+    {
+        using var db = Nuevo();
+        return db.ReevaluacionesProgramadas.AsNoTracking().Where(r => r.EpisodioId == episodioId).OrderBy(r => r.VenceEn).ToList();
+    }
 
     public Episodio Episodio(Guid id) { using var c = Nuevo(); return c.Episodios.AsNoTracking().First(e => e.Id == id); }
     public Location Location(Guid id) { using var c = Nuevo(); return c.Locations.AsNoTracking().First(l => l.Id == id); }

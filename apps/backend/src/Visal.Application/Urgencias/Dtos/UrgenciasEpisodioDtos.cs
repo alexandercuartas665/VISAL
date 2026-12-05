@@ -1,3 +1,4 @@
+using Visal.Application.AlertasClinicas;
 using Visal.Application.Episodios;
 using Visal.Domain.Entities;
 
@@ -18,14 +19,20 @@ public sealed record UrgenciasIngresoDto(MecanismoLlegada MecanismoLlegada, stri
 public sealed record UrgenciasReconciliacionPendienteDto(Guid PacienteRealId, string PacienteRealNombre, string? PacienteRealDocumento,
     string Motivo, Guid SolicitadoPorUsuarioId, DateTimeOffset SolicitadoEn);
 
-/// <summary>Pantallas 2, 3, M3. Ola 3: sin triaje, codigos, alertas ni episodio hijo (Olas 4-6).</summary>
+/// <summary>
+/// Pantallas 2, 3, M3. Ola 3: sin triaje, codigos, alertas ni episodio hijo (Olas 4-6). Ola 4A: Nivel (triaje vigente,
+/// doc 7 TriajeVigente/NivelColor/NivelNombre resumidos) y AlertasAbiertas (pendientes de acuse); el triaje completo
+/// sale de ITriajeService.
+/// </summary>
 public sealed record UrgenciasEpisodioDto(
     EpisodioDto Episodio,
     Guid PacienteId, string PacienteNombre, string? TipoDocumento, string? NumeroDocumento, int? Edad, string? Sexo, string? AseguradoraNombre,
     UrgenciasIngresoDto Ingreso,
     string? BoxCodigo, Guid? BoxLocationId, DateTimeOffset? EnBoxDesde,
     UrgenciasReconciliacionPendienteDto? ReconciliacionPendiente,
-    TimeSpan Duracion);
+    TimeSpan Duracion,
+    UrgenciasNivelDto? Nivel = null,
+    int AlertasAbiertas = 0);
 
 public sealed record UrgenciasTableroContadoresDto(int Prealertas, int PendientesTriaje, int EnEspera, int EnBox, int BoxesTotal,
     int EnObservacion, int ObservacionCapacidad, int AlertasAbiertas, int CodigosActivos);
@@ -49,6 +56,11 @@ public sealed record UrgenciasTableroBoxDto(Guid LocationId, string Codigo, Loca
     UrgenciasTableroCardDto? Ocupante);
 
 /// <summary>Doc 7 hueco 1, Ola 3: sin Saturacion, AlertasAbiertas ni KpisHoy (Olas 4, 5 y 7); con Prealertas (doc 4 seccion 3).</summary>
+/// <remarks>
+/// Ola 4A: AlertasAbiertas (Abierta o Escalada de la unidad, criticas primero; doc 7), OrdenNivelesAscendente,
+/// TableroRefrescoSeg (C12) y LlegadaTriajeObjetivoMin (O1: KpiUmbralesJson.llegadaTriajeP75Min.objetivo; null = sin
+/// umbral configurado, la pantalla no marca "tarde").
+/// </remarks>
 public sealed record UrgenciasTableroDto(Guid UnidadLocationId, string UnidadNombre, string? UnidadCodigo, int BoxesActivos, DateTimeOffset GeneradoEn,
     UrgenciasTableroContadoresDto Contadores,
     IReadOnlyList<UrgenciasTableroCardDto> Prealertas,
@@ -56,4 +68,7 @@ public sealed record UrgenciasTableroDto(Guid UnidadLocationId, string UnidadNom
     IReadOnlyList<UrgenciasTableroNivelDto> EnEspera,
     IReadOnlyList<UrgenciasTableroBoxDto> Boxes,
     IReadOnlyList<UrgenciasTableroCardDto> Observacion,
-    bool HabilitadoProduccion);
+    bool HabilitadoProduccion,
+    IReadOnlyList<AlertaClinicaDto>? AlertasAbiertas = null,
+    int TableroRefrescoSeg = 10,
+    int? LlegadaTriajeObjetivoMin = null);

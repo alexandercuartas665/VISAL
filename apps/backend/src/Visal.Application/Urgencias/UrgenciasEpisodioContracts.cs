@@ -61,7 +61,7 @@ public sealed record DatosIngresoCmd(Guid EpisodioId, string? MotivoConsulta, Me
 public sealed record UbicarCmd(Guid EpisodioId, Guid BoxLocationId, string? Nota);
 public sealed record MoverBoxCmd(Guid EpisodioId, Guid BoxDestinoId, UbicacionMotivo Motivo, string? Nota);
 
-/// <summary>NivelMin/NivelMax se aplican desde la Ola 4 (triaje); en la Ola 3 se aceptan y no filtran.</summary>
+/// <summary>NivelMin/NivelMax filtran por el NivelFinal del triaje vigente (Ola 4A); sin triaje no pasan el filtro.</summary>
 public sealed record UrgenciasFiltro(Guid? SucursalId, Guid? UnidadLocationId, EpisodioEstado[]? Estados, int? NivelMin, int? NivelMax,
     DateTimeOffset? Desde, DateTimeOffset? Hasta, string? Texto, bool SoloAbiertos = true,
     int Pagina = 1, int Tamano = 50);

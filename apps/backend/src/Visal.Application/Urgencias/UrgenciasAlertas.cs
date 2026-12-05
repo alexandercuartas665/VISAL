@@ -1,0 +1,45 @@
+using System.Text.Json;
+using Visal.Application.AlertasClinicas;
+using Visal.Application.Common;
+using Visal.Domain.Entities;
+using Visal.Domain.Urgencias;
+
+namespace Visal.Application.Urgencias;
+
+/// <summary>
+/// Capa 8 Ola 4A: alertas de urgencias por evento (Q9/C9) y cierres por evento, siempre dentro de la transaccion de la
+/// accion que las origina (sobrecargas db del servicio compartido). Los titulos no llevan datos del paciente; la
+/// notificacion obligatoria es NEUTRA y su causa solo va en PayloadJson (D33).
+/// </summary>
+internal static class UrgenciasAlertas
+{
+    internal const string TituloNotificacion = "Notificacion obligatoria pendiente";
+
+    internal static CrearAlertaCmd Cmd(string tipo, AlertaSeveridad severidad, string titulo, string? detalle, Episodio e,
+        Guid? referenciaId = null, string? referenciaTipo = null, object? payload = null) =>
+        new(AlertaModulo.Urgencias, tipo, severidad, titulo, detalle, e.Id, e.PacienteId, e.UnidadActualId, referenciaId, referenciaTipo,
+            payload is null ? null : JsonSerializer.Serialize(payload), null, null);
+
+    /// <summary>
+    /// Alertas que dependen de los flags del ingreso: menor sin acompanante (abre/cierra con el flag) y notificacion
+    /// obligatoria (violencia o conducta suicida; solo abre, se cierra al egreso o al cancelar el episodio).
+    /// </summary>
+    internal static async Task SincronizarIngresoAsync(IAlertaClinicaService alertas, IApplicationDbContext db, Episodio e, UrgenciasIngreso i,
+        CancellationToken ct)
+    {
+        if (i.MenorSinAcompanante)
+            await alertas.CrearSiNoExisteAsync(db, Cmd(UrgenciasAlertaTipos.MenorSinAcompanante, AlertaSeveridad.Advertencia,
+                $"Menor sin acompanante - {e.Numero}", "Activar el protocolo de menor sin acompanante.", e), ct);
+        else
+            await alertas.CerrarPorEpisodioAsync(db, e.Id, AlertaModulo.Urgencias, [UrgenciasAlertaTipos.MenorSinAcompanante], "Acompanante registrado", ct);
+
+        if (i.SospechaViolencia || i.ConductaSuicida)
+            await alertas.CrearSiNoExisteAsync(db, Cmd(UrgenciasAlertaTipos.NotificacionObligatoria, AlertaSeveridad.Advertencia,
+                TituloNotificacion, TituloNotificacion, e,
+                payload: new { causa = i.ConductaSuicida && i.SospechaViolencia ? "violencia,conducta_suicida" : i.ConductaSuicida ? "conducta_suicida" : "violencia" }), ct);
+    }
+
+    internal static Task<int> CerrarAsync(IAlertaClinicaService alertas, IApplicationDbContext db, Guid episodioId, string motivo, CancellationToken ct,
+        params string[] tipos) =>
+        alertas.CerrarPorEpisodioAsync(db, episodioId, AlertaModulo.Urgencias, tipos.Length == 0 ? null : tipos, motivo, ct);
+}

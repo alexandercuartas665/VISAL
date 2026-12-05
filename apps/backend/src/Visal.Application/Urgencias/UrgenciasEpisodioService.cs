@@ -1,10 +1,12 @@
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
+using Visal.Application.AlertasClinicas;
 using Visal.Application.Common;
 using Visal.Application.Episodios;
 using Visal.Application.Plataforma.Acceso;
 using Visal.Domain.Entities;
 using Visal.Domain.Episodios;
+using Visal.Domain.Urgencias;
 
 namespace Visal.Application.Urgencias;
 
@@ -20,7 +22,8 @@ public sealed class UrgenciasEpisodioService(
     TimeProvider clock,
     IEpisodioService episodios,
     IEpisodioUbicacionService ubicaciones,
-    IConsecutivoService consecutivos) : IUrgenciasEpisodioService
+    IConsecutivoService consecutivos,
+    IAlertaClinicaService alertas) : IUrgenciasEpisodioService
 {
     public const string ClaveReconciliacion = "reconciliacionPendiente";
     private const int MotivoConsultaMin = 3;
@@ -151,6 +154,10 @@ public sealed class UrgenciasEpisodioService(
             ingreso.AmbulanciaPlaca = Txt(cmd.AmbulanciaPlaca)?.ToUpperInvariant() ?? ingreso.AmbulanciaPlaca;
             ingreso.InstitucionRemitente = Txt(cmd.InstitucionRemitente) ?? ingreso.InstitucionRemitente;
             ingreso.NumeroRemision = Txt(cmd.NumeroRemision) ?? ingreso.NumeroRemision;
+            // Ola 4A (Q9): la prealerta llego; alertas por flags del ingreso.
+            var llegado = await db.Episodios.FirstAsync(x => x.Id == episodioId, ct);
+            await UrgenciasAlertas.CerrarAsync(alertas, db, episodioId, "El paciente llego", ct, UrgenciasAlertaTipos.PrealertaSinLlegada);
+            await UrgenciasAlertas.SincronizarIngresoAsync(alertas, db, llegado, ingreso, ct);
             audit.Auditar(db, tenant, "urgencias.llegada", nameof(Episodio), episodioId,
                 cmd.EpisodioPrealertaId is null ? null : new { Estado = nameof(EpisodioEstado.Planned) },
                 new { Estado = nameof(EpisodioEstado.Arrived), LlegadaEn = llegadaEn, Mecanismo = cmd.Mecanismo.ToString(), cmd.UnidadLocationId,
@@ -228,6 +235,7 @@ public sealed class UrgenciasEpisodioService(
             i.Observaciones = Txt(cmd.Observaciones);
             var despues = Datos(e, i);
             if (Equals(antes, despues)) return true;
+            if (e.Estado != EpisodioEstado.Planned) await UrgenciasAlertas.SincronizarIngresoAsync(alertas, db, e, i, ct);
             audit.Auditar(db, tenant, "urgencias.datos_ingreso", nameof(UrgenciasIngreso), i.Id, antes, despues, tenantId, nota);
             await db.SaveChangesAsync(ct);
             return true;
@@ -256,6 +264,8 @@ public sealed class UrgenciasEpisodioService(
             await ValidarBoxAsync(db, cmd.BoxLocationId, e.SucursalId, ct);
             var antes = new { e.UnidadActualId, e.UbicacionActualId };
             await ubicaciones.OcuparAsync(db, new OcuparUbicacionCmd(e.Id, cmd.BoxLocationId, UbicacionMotivo.Ingreso, Txt(cmd.Nota)), ct);
+            await UrgenciasAlertas.CerrarAsync(alertas, db, e.Id, "Paciente ubicado en box", ct,
+                UrgenciasAlertaTipos.CriticoSinUbicacion, UrgenciasAlertaTipos.TiempoObjetivoExcedido);
             audit.Auditar(db, tenant, "urgencias.ubicar", nameof(Episodio), e.Id, antes, new { e.UnidadActualId, e.UbicacionActualId }, tenantId, Txt(cmd.Nota));
             await db.SaveChangesAsync(ct);
             return true;
@@ -311,6 +321,19 @@ public sealed class UrgenciasEpisodioService(
         }
         // 8.1 valida la transicion (Planned/Arrived -> Cancelled), exige el motivo (B3), libera el box y audita "episodio.cancelar".
         await episodios.CancelarAsync(new CancelarEpisodioCmd(episodioId, motivo), ct);
+        // Ola 4A (Q9, C9): al cancelar se cierran todas sus alertas de urgencias y se cancelan las reevaluaciones pendientes.
+        // Segunda transaccion por la misma razon que el NN de abajo (CancelarAsync de la 8.1 no tiene sobrecarga db).
+        await EnTransaccion(async db =>
+        {
+            await UrgenciasAlertas.CerrarAsync(alertas, db, episodioId, "Episodio cancelado", ct);
+            foreach (var r in await db.ReevaluacionesProgramadas.Where(x => x.EpisodioId == episodioId && x.Estado == ReevaluacionEstado.Pendiente).ToListAsync(ct))
+            {
+                r.Estado = ReevaluacionEstado.Cancelada;
+                r.CanceladaMotivo = "Episodio cancelado";
+            }
+            await db.SaveChangesAsync(ct);
+            return true;
+        }, ct);
         if (provisional is Guid nnId)
         {
             // P8: el NN provisional de un episodio cancelado no queda vivo si no tiene otro episodio. Segunda transaccion
@@ -394,6 +417,7 @@ public sealed class UrgenciasEpisodioService(
         {
             var tenantId = EpisodiosDb.Tenant(tenant);
             await episodios.ActualizarDatosExtraAsync(db, new ActualizarDatosExtraCmd(episodioId, $"{{\"{ClaveReconciliacion}\":null}}"), ct);
+            await UrgenciasAlertas.CerrarAsync(alertas, db, episodioId, "Identidad reconciliada", ct, UrgenciasAlertaTipos.NnProlongado);
             audit.Auditar(db, tenant, "urgencias.nn.confirmar_reconciliacion", nameof(Episodio), episodioId,
                 new { PacienteId = provisionalId, SolicitadoPor = solicitud.SolicitadoPor },
                 new { PacienteId = solicitud.PacienteRealId, ConfirmadoPor = actor }, tenantId, solicitud.Motivo);
@@ -472,6 +496,11 @@ public sealed class UrgenciasEpisodioService(
             q = q.Where(e => e.Estado != EpisodioEstado.Finished && e.Estado != EpisodioEstado.Cancelled && e.Estado != EpisodioEstado.EnteredInError);
         if (filtro.Desde is DateTimeOffset desde) { var d = desde.ToUniversalTime(); q = q.Where(e => e.FechaInicio >= d); }
         if (filtro.Hasta is DateTimeOffset hasta) { var h = hasta.ToUniversalTime(); q = q.Where(e => e.FechaInicio < h); }
+        // Ola 4A: nivel del triaje vigente (ultimo por Secuencia).
+        if (filtro.NivelMin is int nmin)
+            q = q.Where(e => db.Triajes.Where(t => t.EpisodioId == e.Id).OrderByDescending(t => t.Secuencia).Select(t => (int?)t.NivelFinal).FirstOrDefault() >= nmin);
+        if (filtro.NivelMax is int nmax)
+            q = q.Where(e => db.Triajes.Where(t => t.EpisodioId == e.Id).OrderByDescending(t => t.Secuencia).Select(t => (int?)t.NivelFinal).FirstOrDefault() <= nmax);
         if (!string.IsNullOrWhiteSpace(filtro.Texto))
         {
             var t = filtro.Texto.Trim().ToUpperInvariant();
@@ -502,6 +531,12 @@ public sealed class UrgenciasEpisodioService(
         var enBox = await db.EpisodioUbicaciones.AsNoTracking().Where(u => ids.Contains(u.EpisodioId) && u.Hasta == null && !u.EsReserva)
             .Select(u => new { u.EpisodioId, u.LocationId, u.Desde }).ToListAsync(ct);
         var enBoxPor = enBox.GroupBy(u => u.EpisodioId).ToDictionary(g => g.Key, g => g.First());
+        var niveles = await NivelesVigentesAsync(db, ids, ct);
+        var alertasPor = (await db.AlertasClinicas.AsNoTracking()
+                .Where(a => a.EpisodioId != null && ids.Contains(a.EpisodioId.Value) && a.Modulo == AlertaModulo.Urgencias
+                    && (a.Estado == AlertaEstado.Abierta || a.Estado == AlertaEstado.Escalada))
+                .Select(a => a.EpisodioId!.Value).ToListAsync(ct))
+            .GroupBy(x => x).ToDictionary(g => g.Key, g => g.Count());
         var ahora = clock.GetUtcNow();
         return lista.Select((e, idx) =>
         {
@@ -521,8 +556,33 @@ public sealed class UrgenciasEpisodioService(
                 IngresoDto(i, e.MotivoConsulta),
                 box is null ? null : b.UbicacionActualCodigo, box?.LocationId, box?.Desde,
                 pendiente,
-                (e.FechaFin ?? ahora) - e.FechaInicio);
+                (e.FechaFin ?? ahora) - e.FechaInicio,
+                niveles.GetValueOrDefault(e.Id),
+                alertasPor.GetValueOrDefault(e.Id));
         }).ToList();
+    }
+
+    /// <summary>
+    /// Ola 4A: nivel del triaje vigente (ultimo por Secuencia) por lote, con nombre y color de la version del protocolo
+    /// (C17). Dos consultas, sin N+1.
+    /// </summary>
+    internal static async Task<Dictionary<Guid, UrgenciasNivelDto>> NivelesVigentesAsync(IApplicationDbContext db, IReadOnlyCollection<Guid> episodioIds,
+        CancellationToken ct)
+    {
+        if (episodioIds.Count == 0) return new Dictionary<Guid, UrgenciasNivelDto>();
+        var filas = await db.Triajes.AsNoTracking().Where(t => episodioIds.Contains(t.EpisodioId))
+            .Select(t => new { t.EpisodioId, t.Secuencia, t.NivelFinal, t.OcurridoEn, t.TiempoObjetivoMin, t.EsOverride, t.ProtocoloVersionId })
+            .ToListAsync(ct);
+        if (filas.Count == 0) return new Dictionary<Guid, UrgenciasNivelDto>();
+        var vigentes = filas.GroupBy(t => t.EpisodioId).Select(g => g.OrderByDescending(t => t.Secuencia).First()).ToList();
+        var verIds = vigentes.Select(t => t.ProtocoloVersionId).Distinct().ToList();
+        var defs = await db.ProtocolosTriajeVersion.AsNoTracking().Where(p => verIds.Contains(p.Id))
+            .ToDictionaryAsync(p => p.Id, p => p.DefinicionJson, ct);
+        return vigentes.ToDictionary(t => t.EpisodioId, t =>
+        {
+            var n = ProtocoloDefinicion.NivelDe(defs.GetValueOrDefault(t.ProtocoloVersionId), t.NivelFinal);
+            return new UrgenciasNivelDto(t.NivelFinal, n?.Nombre, n?.Color, t.OcurridoEn, t.TiempoObjetivoMin, t.EsOverride);
+        });
     }
 
     internal static UrgenciasIngresoDto IngresoDto(UrgenciasIngreso? i, string? motivoConsulta) => i is null

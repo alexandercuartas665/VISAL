@@ -1,4 +1,6 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Visal.Application.AlertasClinicas;
 using Visal.Application.Common;
 using Visal.Domain.Entities;
 using Visal.Domain.Episodios;
@@ -9,7 +11,8 @@ namespace Visal.Application.Urgencias;
 /// Capa 8 Ola 3A (doc 4 seccion 3, doc 7 hueco 1, B2): tablero de una unidad de urgencias. Los episodios de la
 /// unidad salen de UNA consulta por Episodio.UnidadActualId (P2a) y se reparten en columnas en memoria; pacientes,
 /// ingresos y recursos van por lote. Numero fijo de consultas por tick, sin N+1. El query filter del contexto acota
-/// al tenant (B1).
+/// al tenant (B1). Ola 4A (C17): nivel del triaje vigente en las tarjetas, "En espera" (Triaged sin box) agrupada por
+/// NivelFinal en el orden de la politica y luego por OcurridoEn ascendente, reevaluaciones y alertas abiertas.
 /// </summary>
 public sealed class UrgenciasTableroService(
     IApplicationDbContextFactory dbFactory,
@@ -43,39 +46,89 @@ public sealed class UrgenciasTableroService(
                 .Select(p => new PacienteFila(p.Id, p.NombreCompleto, p.FechaNacimiento, p.Sexo)).ToDictionaryAsync(p => p.Id, ct);
         var ingresos = epIds.Count == 0 ? new Dictionary<Guid, UrgenciasIngreso>()
             : await db.UrgenciasIngresos.AsNoTracking().Where(i => epIds.Contains(i.EpisodioId)).ToDictionaryAsync(i => i.EpisodioId, ct);
+        var niveles = await UrgenciasEpisodioService.NivelesVigentesAsync(db, epIds, ct);
+        var reevaluaciones = epIds.Count == 0 ? new List<ReevaluacionFila>()
+            : await db.ReevaluacionesProgramadas.AsNoTracking()
+                .Where(r => epIds.Contains(r.EpisodioId)
+                    && (r.Estado == ReevaluacionEstado.Pendiente || (r.Estado == ReevaluacionEstado.Vencida && r.CumplidaConTriajeId == null)))
+                .Select(r => new ReevaluacionFila(r.EpisodioId, r.Estado, r.VenceEn)).ToListAsync(ct);
+        var alertas = Alertas(await AlertaClinicaService.DtosAsync(db, db.AlertasClinicas.AsNoTracking()
+            .Where(a => a.Modulo == AlertaModulo.Urgencias && (a.Estado == AlertaEstado.Abierta || a.Estado == AlertaEstado.Escalada)
+                && (a.UnidadLocationId == unidadLocationId || (a.EpisodioId != null && epIds.Contains(a.EpisodioId.Value)))), ct));
         var codigos = ocupables.ToDictionary(l => l.Id, l => l.Codigo ?? l.Nombre);
+
+        var sede = await UrgenciasEpisodioService.SedeDeAsync(db, unidad, ct);
+        var politica = sede is Guid s ? await politicas.GetAsync(s, ct) : UrgenciasPolicyDto.Defaults();
 
         var ahora = clock.GetUtcNow();
         UrgenciasTableroCardDto Card(Episodio e)
         {
             var p = pacs.GetValueOrDefault(e.PacienteId);
             var i = ingresos.GetValueOrDefault(e.Id);
+            var n = niveles.GetValueOrDefault(e.Id);
+            var reev = reevaluaciones.Where(r => r.EpisodioId == e.Id).ToList();
+            var vencida = reev.Any(r => r.Estado == ReevaluacionEstado.Vencida || r.VenceEn < ahora);
+            DateTimeOffset? proxima = reev.Where(r => r.Estado == ReevaluacionEstado.Pendiente).Select(r => (DateTimeOffset?)r.VenceEn).Min();
+            var excede = n is not null && e.Estado == EpisodioEstado.Triaged && e.UbicacionActualId == null
+                && (ahora - n.OcurridoEn).TotalMinutes > n.TiempoObjetivoMin;
             return new UrgenciasTableroCardDto(e.Id, e.Numero, e.Estado, e.PacienteId, p?.NombreCompleto ?? "", e.EsNn, e.NnTemporalId,
                 UrgenciasEpisodioService.Edad(p?.FechaNacimiento, ahora), p?.Sexo, i?.LlegadaEn, i?.MecanismoLlegada,
                 i?.PrealertaEn, i?.EtaMinutos, i?.PrealertaResumen, i?.AmbulanciaPlaca,
-                null, null, null, null, null, i?.Circuito, false, false, null,
+                n?.NivelFinal, n?.Nombre, n?.Color, n?.OcurridoEn, n?.TiempoObjetivoMin, i?.Circuito, excede, vencida, proxima,
                 e.UbicacionActualId is Guid b ? codigos.GetValueOrDefault(b) : null,
                 null, false, 0, Array.Empty<string>(),
-                i?.MenorSinAcompanante ?? false, i?.PacientePrivadoLibertad ?? false, false);
+                i?.MenorSinAcompanante ?? false, i?.PacientePrivadoLibertad ?? false, (i?.SospechaViolencia ?? false) || (i?.ConductaSuicida ?? false));
         }
 
         var prealertas = episodios.Where(e => e.Estado == EpisodioEstado.Planned)
             .OrderBy(e => ingresos.GetValueOrDefault(e.Id)?.PrealertaEn ?? e.FechaInicio).Select(Card).ToList();
         var pendientes = episodios.Where(e => e.Estado == EpisodioEstado.Arrived && e.UbicacionActualId == null)
             .OrderBy(e => ingresos.GetValueOrDefault(e.Id)?.LlegadaEn ?? e.FechaInicio).Select(Card).ToList();
+        var enEspera = EnEspera(episodios.Where(e => e.Estado == EpisodioEstado.Triaged && e.UbicacionActualId == null && niveles.ContainsKey(e.Id))
+            .Select(Card).ToList(), politica.OrdenNivelesAscendente);
         var porBox = episodios.Where(e => e.UbicacionActualId != null).GroupBy(e => e.UbicacionActualId!.Value)
             .ToDictionary(g => g.Key, g => g.First());
         var boxes = ocupables.Select(l => new UrgenciasTableroBoxDto(l.Id, l.Codigo ?? l.Nombre, l.Estado, l.EstadoDesde, l.EstadoMotivo,
             porBox.TryGetValue(l.Id, out var ocupante) ? Card(ocupante) : null)).ToList();
 
-        var sede = await UrgenciasEpisodioService.SedeDeAsync(db, unidad, ct);
-        var produccion = sede is Guid s && (await politicas.GetAsync(s, ct)).HabilitadoProduccion;
         var enBox = boxes.Count(b => b.Ocupante is not null);
-        var contadores = new UrgenciasTableroContadoresDto(prealertas.Count, pendientes.Count, 0, enBox, ocupables.Count, 0, 0, 0, 0);
+        var contadores = new UrgenciasTableroContadoresDto(prealertas.Count, pendientes.Count, enEspera.Sum(g => g.Episodios.Count), enBox, ocupables.Count,
+            0, 0, alertas.Count, 0);
         var activos = ocupables.Count(l => l.Estado is not (LocationEstado.Bloqueada or LocationEstado.Mantenimiento));
         return new UrgenciasTableroDto(unidad.Id, unidad.Nombre, unidad.Codigo, activos, ahora, contadores,
-            prealertas, pendientes, Array.Empty<UrgenciasTableroNivelDto>(), boxes, Array.Empty<UrgenciasTableroCardDto>(), produccion);
+            prealertas, pendientes, enEspera, boxes, Array.Empty<UrgenciasTableroCardDto>(), politica.HabilitadoProduccion,
+            alertas, politica.TableroRefrescoSeg, ObjetivoKpi(politica.KpiUmbralesJson, "llegadaTriajeP75Min"));
+    }
+
+    /// <summary>C17: grupos por NivelFinal en el orden de la politica; dentro, por OcurridoEn del triaje vigente ascendente.</summary>
+    internal static IReadOnlyList<UrgenciasTableroNivelDto> EnEspera(IReadOnlyList<UrgenciasTableroCardDto> cards, bool ordenAscendente)
+    {
+        var grupos = cards.GroupBy(c => c.NivelFinal!.Value);
+        grupos = ordenAscendente ? grupos.OrderBy(g => g.Key) : grupos.OrderByDescending(g => g.Key);
+        return grupos.Select(g =>
+        {
+            var primero = g.First();
+            return new UrgenciasTableroNivelDto(g.Key, primero.NivelNombre ?? $"Nivel {g.Key}", primero.NivelColor ?? "", primero.TiempoObjetivoMin ?? 0,
+                g.OrderBy(c => c.TriajeOcurridoEn).ToList());
+        }).ToList();
+    }
+
+    private static IReadOnlyList<AlertaClinicaDto> Alertas(IReadOnlyList<AlertaClinicaDto> a) => AlertaClinicaService.Ordenar(a);
+
+    /// <summary>O1: KpiUmbralesJson[clave].objetivo de la politica de la sede; null si no esta configurado (nada cableado).</summary>
+    public static int? ObjetivoKpi(string? kpiUmbralesJson, string clave)
+    {
+        if (string.IsNullOrWhiteSpace(kpiUmbralesJson)) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(kpiUmbralesJson);
+            return doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty(clave, out var k)
+                && k.ValueKind == JsonValueKind.Object && k.TryGetProperty("objetivo", out var o) && o.ValueKind == JsonValueKind.Number
+                && o.TryGetDecimal(out var d) ? (int)Math.Ceiling(d) : null;
+        }
+        catch (JsonException) { return null; }
     }
 
     private sealed record PacienteFila(Guid Id, string NombreCompleto, DateOnly? FechaNacimiento, string? Sexo);
+    private sealed record ReevaluacionFila(Guid EpisodioId, ReevaluacionEstado Estado, DateTimeOffset VenceEn);
 }

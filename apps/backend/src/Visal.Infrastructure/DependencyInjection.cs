@@ -121,6 +121,9 @@ public static class DependencyInjection
         // Fase 8.1 Ola 3 (D15, IMP-17): cierre diario de episodios domiciliarios vencidos; se apaga con
         // Episodios:CierreDomiciliario:Enabled = false.
         services.AddHostedService<Episodios.EpisodiosDomiciliariosCierreWorker>();
+        // Capa 8 Ola 4A (doc 4 seccion 4, C2): vencimientos de urgencias. Apagado por defecto (opt-in) porque
+        // AddInfrastructure corre en Api, SuperAdmin y Workers: se enciende con Urgencias:Worker:Habilitado = true en UN host.
+        services.AddHostedService<Urgencias.UrgenciasVencimientosWorker>();
 
         return services;
     }

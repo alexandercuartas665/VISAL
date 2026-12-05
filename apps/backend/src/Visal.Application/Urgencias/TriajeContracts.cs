@@ -1,0 +1,60 @@
+using Visal.Domain.Entities;
+using Visal.Domain.Urgencias;
+
+namespace Visal.Application.Urgencias;
+
+/// <summary>
+/// Capa 8 Ola 4A (doc 4 seccion 3, alcance aprobado por nivel4 2026-12-05 con C1-C18). Triaje append-only (inicial,
+/// reevaluacion, override), signos vitales y reevaluaciones programadas. Los permisos llegan como bool (patron 8.1 y
+/// del override del doc 4): triaje, previsualizar y signos exigen urgencias.triaje (C18); override, urgencias.override.
+/// </summary>
+public interface ITriajeService
+{
+    /// <summary>
+    /// Evalua con TriajeRuleEngine y persiste Triaje + SignoVital extraidos + ReevaluacionProgramada. El inicial mueve
+    /// Arrived -> Triaged y agrega el participante Triador. Tipo Override no entra aqui (OverrideAsync).
+    /// </summary>
+    Task<TriajeDto> RegistrarAsync(RegistrarTriajeCmd cmd, bool tienePermisoTriaje, CancellationToken ct = default);
+
+    /// <summary>
+    /// Nueva fila Tipo=Override: copia respuestas y NivelCalculado del vigente; cambia NivelFinal con motivo (minimo de
+    /// la politica). Con OverrideRequiereSegundoUsuario la politica rechaza (C6: la doble validacion usa el codigo de
+    /// Autorizaciones, IMP-34, aun no disponible). Reprograma la reevaluacion pendiente con la cadencia del NivelFinal (C7).
+    /// </summary>
+    Task<TriajeDto> OverrideAsync(OverrideTriajeCmd cmd, bool tienePermisoOverride, CancellationToken ct = default);
+
+    Task<IReadOnlyList<TriajeDto>> ListarPorEpisodioAsync(Guid episodioId, CancellationToken ct = default);
+    /// <summary>Ultimo por Secuencia.</summary>
+    Task<TriajeDto?> GetVigenteAsync(Guid episodioId, CancellationToken ct = default);
+
+    /// <summary>Solo evalua (nivel en vivo en la UI). No persiste.</summary>
+    Task<TriajeEvaluacion> PrevisualizarAsync(Guid protocoloVersionId, string respuestasJson, bool tienePermisoTriaje, CancellationToken ct = default);
+
+    /// <summary>Protocolos activos que el triador puede usar para el episodio (C4): uno por poblacion resoluble en la sede de la unidad.</summary>
+    Task<IReadOnlyList<ProtocoloTriajeVersionDto>> ProtocolosDisponiblesAsync(Guid episodioId, CancellationToken ct = default);
+
+    Task<IReadOnlyList<SignoVitalDto>> ListarSignosAsync(Guid episodioId, CancellationToken ct = default);
+    Task<SignoVitalDto> RegistrarSignoAsync(RegistrarSignoCmd cmd, bool tienePermisoTriaje, CancellationToken ct = default);
+    Task AnularSignoAsync(Guid signoId, string motivo, bool tienePermisoTriaje, CancellationToken ct = default);
+}
+
+public sealed record RegistrarTriajeCmd(Guid EpisodioId, Guid ProtocoloVersionId, string RespuestasJson, Guid ProfesionalId, DateTimeOffset? OcurridoEn, TriajeTipo Tipo);
+
+/// <summary>AutorizadoPorUsuarioId se conserva para IMP-34 (quien genera el codigo); hoy siempre null (C6).</summary>
+public sealed record OverrideTriajeCmd(Guid EpisodioId, int NivelFinal, string Motivo, Guid ProfesionalId, Guid? AutorizadoPorUsuarioId);
+
+/// <summary>Signo suelto (C11): valor &gt;= 0, unidad por tipo, TomadoEn no futuro ni anterior a la llegada.</summary>
+public sealed record RegistrarSignoCmd(Guid EpisodioId, SignoVitalTipo Tipo, decimal Valor, DateTimeOffset? TomadoEn, Guid ProfesionalId);
+
+public sealed record TriajeDto(Guid Id, Guid EpisodioId, Guid ProtocoloVersionId, string ProtocoloCodigo, int ProtocoloVersion, PoblacionTriaje Poblacion,
+    int Secuencia, Guid? TriajePrevioId, TriajeTipo Tipo, string RespuestasJson,
+    int NivelCalculado, IReadOnlyList<ReglaDisparada> ReglasDisparadas, int NivelFinal, string? NivelNombre, string? NivelColor,
+    bool EsOverride, string? OverrideMotivo, Guid? OverrideAutorizadoPorUsuarioId,
+    Guid ProfesionalId, string? ProfesionalNombre, DateTimeOffset OcurridoEn, int TiempoObjetivoMin, string? Circuito,
+    IReadOnlyList<string> CodigosSugeridos);
+
+public sealed record SignoVitalDto(Guid Id, Guid EpisodioId, Guid? TriajeId, SignoVitalTipo Tipo, decimal Valor, string Unidad, DateTimeOffset TomadoEn,
+    SignoVitalFuente Fuente, Guid? ProfesionalId, string? ProfesionalNombre, bool Anulado, string? AnuladoMotivo);
+
+/// <summary>Resumen del nivel vigente para listas y cabeceras (doc 7: NivelColor, NivelNombre).</summary>
+public sealed record UrgenciasNivelDto(int NivelFinal, string? Nombre, string? Color, DateTimeOffset OcurridoEn, int TiempoObjetivoMin, bool EsOverride);

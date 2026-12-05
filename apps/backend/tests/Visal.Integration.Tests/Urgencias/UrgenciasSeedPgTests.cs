@@ -146,6 +146,14 @@ public sealed class UrgenciasSeedPgTests(EpisodiosPgFixture fx) : IClassFixture<
         Assert.Equal((7, 2, 2, 1), await ContarAsync());
         Assert.True(await seeder.SembrarAsync(t));
         Assert.Equal((7, 2, 2, 1), await ContarAsync());
+        // Ola 4A (Q12, IMP-90): solo el tenant nuevo recibe el umbral llegada -> triaje; la migracion sigue con {}.
+        await using (var c = fx.NewContext(t))
+        {
+            var kpi = (await c.UrgenciasPolicies.AsNoTracking().SingleAsync()).KpiUmbralesJson;
+            Assert.Equal(10, UrgenciasTableroService.ObjetivoKpi(kpi, "llegadaTriajeP75Min"));
+        }
+        Assert.Contains("'{}'::jsonb", SeedProtocolosTriaje.Script);
+        Assert.DoesNotContain("llegadaTriajeP75Min", SeedProtocolosTriaje.Script);
     }
 
     [Fact]

@@ -130,7 +130,10 @@ public sealed record CrearHistoriaRequest(
     // dos, el service la resuelve o la crea, y usa su Id para el pivote
     // y la validacion 1 sesion <-> 1 HC.
     Guid? AsignacionTurnoId = null,
-    int? SessionNo = null);
+    int? SessionNo = null,
+    // IMP-05 (Capa 8 Ola 5A): episodio canonico desde el que se abre la HC (urgencias). Solo se persiste si el
+    // episodio es del mismo paciente y del tenant, esta abierto y no es un NN sin reconciliar. Null = flujo de siempre.
+    Guid? EpisodioId = null);
 
 public interface IHistoriaClinicaService
 {

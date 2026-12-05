@@ -216,8 +216,7 @@ public sealed class UrgenciasVencimientosTests
         Assert.True(antes >= 2);
 
         // "Reinicio": otro servicio (otro proceso) sobre la misma BD, mismo reloj y mas tarde.
-        var reiniciado = new UrgenciasVencimientosService(m.K.Factory, m.K.Clock, m.K.Politicas, m.K.Alertas,
-            NullLogger<UrgenciasVencimientosService>.Instance);
+        var reiniciado = m.K.NuevoVencimientos();
         var r = await reiniciado.ProcesarUnidadAsync(m.Unidad);
         m.K.Clock.Now = Kit.Ahora.AddMinutes(45);
         r = await reiniciado.ProcesarUnidadAsync(m.Unidad);

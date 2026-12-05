@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Visal.Application.AlertasClinicas;
 using Visal.Application.Common;
+using Visal.Application.Episodios;
 using Visal.Domain.Entities;
 using Visal.Domain.Urgencias;
 
@@ -12,7 +13,8 @@ namespace Visal.Application.Urgencias;
 /// ambiente, con la politica de la sede de esa unidad: ninguna constante clinica vive aqui. Cada paso corre en su
 /// propio contexto y transaccion, con try/catch: un paso con error no detiene a los demas. Idempotente: un segundo
 /// tick (o un reinicio) no duplica alertas (CrearSiNoExisteAsync + ReevaluacionProgramada.AlertaId).
-/// Los pasos 7 (saturacion) y 8 (hitos de codigos) llegan con la Ola 5.
+/// Ola 5A: paso 5 ampliado (D29/F4: la prealerta vencida libera la reserva del box), paso 7 (saturacion automatica, F10)
+/// y paso 8 (hitos de codigos vencidos segun la foto del checklist, F11).
 /// </summary>
 public interface IUrgenciasVencimientosService
 {
@@ -23,9 +25,9 @@ public interface IUrgenciasVencimientosService
 
 /// <param name="IntervaloSeg">WorkerIntervaloSeg de la politica de la sede de la unidad (cuando volver a correrla).</param>
 public sealed record VencimientosResultado(int ReevaluacionesVencidas, int TiempoObjetivo, int CriticosSinUbicacion, int NnProlongados,
-    int PrealertasSinLlegada, int Escaladas, int PasosConError, int IntervaloSeg)
+    int PrealertasSinLlegada, int Escaladas, int PasosConError, int IntervaloSeg, int SaturacionDeclarada = 0, int HitosVencidos = 0)
 {
-    public int AlertasCreadas => ReevaluacionesVencidas + TiempoObjetivo + CriticosSinUbicacion + NnProlongados + PrealertasSinLlegada;
+    public int AlertasCreadas => ReevaluacionesVencidas + TiempoObjetivo + CriticosSinUbicacion + NnProlongados + PrealertasSinLlegada + HitosVencidos;
 }
 
 public sealed class UrgenciasVencimientosService(
@@ -33,7 +35,11 @@ public sealed class UrgenciasVencimientosService(
     TimeProvider clock,
     IUrgenciasPolicyService politicas,
     IAlertaClinicaService alertas,
-    ILogger<UrgenciasVencimientosService> log) : IUrgenciasVencimientosService
+    ILogger<UrgenciasVencimientosService> log,
+    IEpisodioUbicacionService ubicaciones,
+    IAuditWriter audit,
+    ITenantContext tenant,
+    ISaturacionService saturacion) : IUrgenciasVencimientosService
 {
     public async Task<IReadOnlyList<Guid>> ListarUnidadesAsync(CancellationToken ct = default)
     {
@@ -82,7 +88,9 @@ public sealed class UrgenciasVencimientosService(
         var r4 = await Paso("nn_prolongado", db => NnProlongadoAsync(db, unidadLocationId, politica, ct));
         var r5 = await Paso("prealerta_sin_llegada", db => PrealertaSinLlegadaAsync(db, unidadLocationId, politica, ct));
         var r6 = await Paso("escalamiento", db => EscalarAsync(db, unidadLocationId, politica, ct));
-        return new VencimientosResultado(r1, r2, r3, r4, r5, r6, errores, politica.WorkerIntervaloSeg);
+        var r7 = await Paso("saturacion", db => saturacion.DeclararAutomaticoAsync(db, unidadLocationId, politica, ct));
+        var r8 = await Paso("hitos_codigos", db => HitosVencidosAsync(db, unidadLocationId, ct));
+        return new VencimientosResultado(r1, r2, r3, r4, r5, r6, errores, politica.WorkerIntervaloSeg, r7, r8);
     }
 
     // ---------- pasos ----------
@@ -166,7 +174,11 @@ public sealed class UrgenciasVencimientosService(
         return creadas;
     }
 
-    /// <summary>Paso 5: prealerta Planned con PrealertaEn + ETA + PrealertaSinLlegadaMin vencido.</summary>
+    /// <summary>
+    /// Paso 5: prealerta Planned con PrealertaEn + ETA + PrealertaSinLlegadaMin vencido. D29 (F4): si tiene box reservado por
+    /// un codigo, en la misma transaccion se libera (8.1) con auditoria urgencias.reserva_trauma_vencida y la alerta lleva
+    /// PayloadJson.reservaLiberada = true.
+    /// </summary>
     private async Task<int> PrealertaSinLlegadaAsync(IApplicationDbContext db, Guid unidad, UrgenciasPolicyDto politica, CancellationToken ct)
     {
         var ahora = clock.GetUtcNow();
@@ -179,9 +191,22 @@ public sealed class UrgenciasVencimientosService(
         {
             var limite = p.PrealertaEn!.Value.AddMinutes((p.EtaMinutos ?? 0) + politica.PrealertaSinLlegadaMin);
             if (limite >= ahora) continue;
-            var a = await alertas.CrearSiNoExisteAsync(db, UrgenciasAlertas.Cmd(UrgenciasAlertaTipos.PrealertaSinLlegada, AlertaSeveridad.Advertencia,
-                $"Prealerta sin llegada - {p.e.Numero}", null, p.e, payload: new { p.PrealertaEn, p.EtaMinutos, politica.PrealertaSinLlegadaMin }), ct);
+            var reserva = await UrgenciasEpisodioService.ReservaAbiertaAsync(db, p.e.Id, ct);
+            var cmd = reserva is null
+                ? UrgenciasAlertas.Cmd(UrgenciasAlertaTipos.PrealertaSinLlegada, AlertaSeveridad.Advertencia,
+                    $"Prealerta sin llegada - {p.e.Numero}", null, p.e, payload: new { p.PrealertaEn, p.EtaMinutos, politica.PrealertaSinLlegadaMin })
+                : UrgenciasAlertas.Cmd(UrgenciasAlertaTipos.PrealertaSinLlegada, AlertaSeveridad.Advertencia,
+                    $"Prealerta sin llegada - {p.e.Numero}", "Se libero el box reservado.", p.e,
+                    payload: new { p.PrealertaEn, p.EtaMinutos, politica.PrealertaSinLlegadaMin, reservaLiberada = true });
+            var a = await alertas.CrearSiNoExisteAsync(db, cmd, ct);
             if (a.Creada) creadas++;
+            if (reserva is Guid box)
+            {
+                if (!a.Creada) await alertas.ActualizarPayloadAsync(db, a.AlertaId, cmd.PayloadJson, ct);
+                await ubicaciones.CancelarReservaAsync(db, new CancelarReservaCmd(p.e.Id, "Vencio el tiempo de la prealerta"), ct);
+                audit.Auditar(db, tenant, "urgencias.reserva_trauma_vencida", nameof(Episodio), p.e.Id, new { BoxReservado = box },
+                    new { BoxReservado = (Guid?)null }, p.e.TenantId, "Vencio el tiempo de la prealerta");
+            }
         }
         return creadas;
     }
@@ -205,6 +230,38 @@ public sealed class UrgenciasVencimientosService(
         foreach (var id in ids)
             if (await alertas.EscalarAsync(db, id, rol, rolId, ct)) n++;
         return n;
+    }
+
+    /// <summary>
+    /// Paso 8 (F11): codigos activos de la unidad con un hito del checklist (foto) sin marcar y objetivoMin vencido desde la
+    /// activacion -> alerta CodigoActivado con PayloadJson.hitoVencido; idempotente por codigo e hito (ReferenciaId estable).
+    /// </summary>
+    private async Task<int> HitosVencidosAsync(IApplicationDbContext db, Guid unidad, CancellationToken ct)
+    {
+        var ahora = clock.GetUtcNow();
+        var activos = await db.CodigosActivacion.AsNoTracking()
+            .Where(c => c.UnidadLocationId == unidad && c.CanceladoEn == null && c.CerradoEn == null && c.ChecklistJson != null).ToListAsync(ct);
+        if (activos.Count == 0) return 0;
+        var epIds = activos.Where(c => c.EpisodioId != null).Select(c => c.EpisodioId!.Value).Distinct().ToList();
+        var eps = await db.Episodios.AsNoTracking().Where(e => epIds.Contains(e.Id)).ToDictionaryAsync(e => e.Id, ct);
+        var creadas = 0;
+        foreach (var c in activos)
+        {
+            var hitos = CodigoActivacionService.LeerHitos(c.HitosJson);
+            foreach (var i in CodigoActivacionService.LeerChecklist(c.ChecklistJson))
+            {
+                if (i.ObjetivoMin is not int min || c.ActivadoEn.AddMinutes(min) >= ahora) continue;
+                if (hitos.Any(h => string.Equals(h.Hito, i.Hito, StringComparison.OrdinalIgnoreCase))) continue;
+                var e = c.EpisodioId is Guid ep ? eps.GetValueOrDefault(ep) : null;
+                var a = await alertas.CrearSiNoExisteAsync(db, new CrearAlertaCmd(AlertaModulo.Urgencias, UrgenciasAlertaTipos.CodigoActivado,
+                    i.Obligatorio ? AlertaSeveridad.Critica : AlertaSeveridad.Advertencia,
+                    $"Codigo {c.Tipo}: hito {i.Hito} vencido" + (e is null ? "" : $" - {e.Numero}"), $"Objetivo {min} min desde la activacion.",
+                    e?.Id, e?.PacienteId, unidad, CodigoActivacionService.ReferenciaHito(c.Id, i.Hito), CodigoActivacionService.ReferenciaTipoCodigo,
+                    System.Text.Json.JsonSerializer.Serialize(new { codigoId = c.Id, tipo = c.Tipo, hitoVencido = i.Hito, objetivoMin = min }), null, null), ct);
+                if (a.Creada) creadas++;
+            }
+        }
+        return creadas;
     }
 
     // ---------- helpers ----------

@@ -36,6 +36,12 @@ public interface IAlertaClinicaService
     /// <summary>Cierra las alertas vivas del episodio (filtradas por modulo/tipo). Devuelve cuantas cerro.</summary>
     Task<int> CerrarPorEpisodioAsync(IApplicationDbContext db, Guid episodioId, AlertaModulo? modulo, IReadOnlyCollection<string>? tipos, string? motivo,
         CancellationToken ct = default);
+    /// <summary>
+    /// Ola 5A: cierra las alertas vivas del modulo cuya ReferenciaId esta en referenciaIds (p. ej. las de un codigo de
+    /// activacion y sus hitos vencidos, con o sin episodio), dentro de la transaccion del llamador. Devuelve cuantas cerro.
+    /// </summary>
+    Task<int> CerrarPorReferenciaAsync(IApplicationDbContext db, AlertaModulo modulo, IReadOnlyCollection<Guid> referenciaIds, string? motivo,
+        CancellationToken ct = default);
 
     /// <summary>Pendientes de acuse (Abierta o Escalada): criticas primero, luego por antiguedad.</summary>
     Task<IReadOnlyList<AlertaClinicaDto>> ListarAbiertasAsync(AlertaModulo? modulo, Guid? unidadLocationId, Guid? episodioId, CancellationToken ct = default);

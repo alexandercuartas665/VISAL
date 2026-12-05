@@ -455,6 +455,12 @@ public sealed class HistoriaClinicaService(
             .FirstOrDefaultAsync(p => p.Id == req.PacienteId, ct)
             ?? throw new InvalidOperationException("Paciente no encontrado.");
 
+        // IMP-05 (Capa 8 Ola 5A, F2): vinculo opcional con el episodio. Sin EpisodioId no cambia nada.
+        if (req.EpisodioId is Guid episodioId)
+        {
+            await ValidarEpisodioDeLaHistoriaAsync(db, episodioId, req.PacienteId, ct);
+        }
+
         // RIPS Via de ingreso: se movio al modulo /asignacion (se captura una sola
         // vez por servicio contratado). Si la HC nace desde un turno, la Via viene
         // de la Asignacion como snapshot inmutable — la que envie el request se
@@ -560,7 +566,8 @@ public sealed class HistoriaClinicaService(
             RipsFinalidadCodigo = req.RipsFinalidadCodigo,
             RipsFinalidadNombre = req.RipsFinalidadNombre,
             RipsCausaExternaCodigo = req.RipsCausaExternaCodigo,
-            RipsCausaExternaNombre = req.RipsCausaExternaNombre
+            RipsCausaExternaNombre = req.RipsCausaExternaNombre,
+            EpisodioId = req.EpisodioId
         };
         db.HistoriasClinicas.Add(entity);
 
@@ -586,6 +593,29 @@ public sealed class HistoriaClinicaService(
         }
 
         return (await GetAsync(entity.Id, ct))!;
+    }
+
+    /// <summary>
+    /// IMP-05 (Capa 8 Ola 5A, F2): el episodio existe en el tenant (query filter), es del mismo paciente, esta abierto
+    /// (llego y no esta cerrado) y no es un NN sin reconciliar. Si no, rechazo con mensaje.
+    /// </summary>
+    private static async Task ValidarEpisodioDeLaHistoriaAsync(IApplicationDbContext db, Guid episodioId, Guid pacienteId, CancellationToken ct)
+    {
+        var ep = await db.Episodios.AsNoTracking().Where(e => e.Id == episodioId)
+            .Select(e => new { e.PacienteId, e.Estado, e.Activo, e.EsNn }).FirstOrDefaultAsync(ct)
+            ?? throw new InvalidOperationException("El episodio de la historia no existe.");
+        if (ep.PacienteId != pacienteId)
+        {
+            throw new InvalidOperationException("El episodio es de otro paciente: no se puede vincular la historia.");
+        }
+        if (!ep.Activo || ep.Estado == EpisodioEstado.Planned || Visal.Domain.Episodios.EpisodioTransicionValidator.EsTerminal(ep.Estado))
+        {
+            throw new InvalidOperationException("El episodio no esta abierto: no se puede vincular la historia.");
+        }
+        if (ep.EsNn)
+        {
+            throw new InvalidOperationException("El paciente del episodio es NN sin identificar: reconcilia su identidad antes de abrir la historia.");
+        }
     }
 
     /// <summary>

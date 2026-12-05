@@ -1,7 +1,10 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Logging.Abstractions;
+using Visal.Application.AlertasClinicas;
 using Visal.Application.Common;
+using Visal.Application.Episodios;
 using Visal.Application.GobiernoClinico;
 using Visal.Application.Urgencias;
 using Visal.Domain.Entities;
@@ -58,7 +61,9 @@ internal sealed class UrgenciasConfigTestKit
         Aprobadores = new AprobadorClinicoService(Factory, Tenant, registry, audit);
         Politicas = new UrgenciasPolicyService(Factory, Tenant, Cache, audit, Aprobacion);
         Protocolos = new ProtocoloTriajeService(Factory, Tenant, audit, Clock, Aprobacion, Politicas);
-        Codigos = new CodigoActivacionService(Factory, Tenant, audit);
+        Codigos = new CodigoActivacionService(Factory, Tenant, audit, Clock, Politicas, new AlertaClinicaService(Factory, Tenant, audit, Clock),
+            new EpisodioUbicacionService(Factory, Tenant, audit, Clock), new CodigoActivacionNotifierPendiente(NullLogger<CodigoActivacionNotifierPendiente>.Instance),
+            NullLogger<CodigoActivacionService>.Instance);
     }
 
     public VisalDbContext Nuevo() => (VisalDbContext)Factory.Create();

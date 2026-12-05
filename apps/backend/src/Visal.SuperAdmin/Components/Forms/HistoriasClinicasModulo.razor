@@ -1654,6 +1654,10 @@
     /// combina con AsignacionTurnoId para identificar la sesion origen.</summary>
     [Parameter] public int? SessionNo { get; set; }
 
+    /// <summary>IMP-05 (Capa 8 Ola 5A): episodio canonico (urgencias) al que se vincula la HC que se CREA desde
+    /// aqui. Solo se pasa al crear; el servicio lo valida. Null = comportamiento de siempre.</summary>
+    [Parameter] public Guid? EpisodioId { get; set; }
+
     /// <summary>Numero de sesion GLOBAL por asignacion (nGlobal cronologico
     /// del turno dentro de la asignacion, base 1). Es el "Sesion N" que la
     /// parrilla /atencion muestra al profesional. Se propaga al badge de la
@@ -3125,7 +3129,8 @@
                     cau.Codigo, cau.Nombre,
                     SesionId: null,
                     AsignacionTurnoId: AsignacionTurnoId,
-                    SessionNo: SessionNo),
+                    SessionNo: SessionNo,
+                    EpisodioId: EpisodioId),
                 actorUid);
 
             // Si la guardia "1 historia base por hilo" del backend forzo el formato de

@@ -23,7 +23,8 @@ public sealed class UrgenciasEpisodioService(
     IEpisodioService episodios,
     IEpisodioUbicacionService ubicaciones,
     IConsecutivoService consecutivos,
-    IAlertaClinicaService alertas) : IUrgenciasEpisodioService
+    IAlertaClinicaService alertas,
+    IUrgenciasPolicyService politicas) : IUrgenciasEpisodioService
 {
     public const string ClaveReconciliacion = "reconciliacionPendiente";
     private const int MotivoConsultaMin = 3;
@@ -127,6 +128,9 @@ public sealed class UrgenciasEpisodioService(
                 await episodios.CambiarEstadoAsync(db, new CambiarEstadoEpisodioCmd(e.Id, EpisodioEstado.Arrived, "Llegada de la prealerta"), ct);
                 if (cmd.AdmisorProfesionalId is Guid adm)
                     await episodios.AgregarParticipanteAsync(db, new AgregarParticipanteCmd(e.Id, adm, ParticipanteRol.Admisor, llegadaEn), ct);
+                // D29 (Ola 5A, F4): la llegada ocupa el box reservado por el codigo de la prealerta (8.1 OcuparAsync, misma fila).
+                if (await ReservaAbiertaAsync(db, e.Id, ct) is Guid boxReservado)
+                    await ubicaciones.OcuparAsync(db, new OcuparUbicacionCmd(e.Id, boxReservado, UbicacionMotivo.Ingreso, "Llegada al box reservado por el codigo"), ct);
                 episodioId = e.Id;
             }
             else
@@ -343,15 +347,70 @@ public sealed class UrgenciasEpisodioService(
         return (await GetAsync(episodioId, ct))!;
     }
 
+    // ---------- atencion (Ola 5A) ----------
+
+    public const string MsgSinProfesional = "Tu usuario no esta vinculado a un profesional: no puedes iniciar la atencion.";
+
+    public async Task<UrgenciasEpisodioDto> IniciarAtencionAsync(Guid episodioId, Guid profesionalId, bool tienePermiso, CancellationToken ct = default)
+    {
+        if (!tienePermiso) throw new InvalidOperationException("Iniciar la atencion requiere el permiso urgencias.atender.");
+        if (profesionalId == Guid.Empty) throw new InvalidOperationException(MsgSinProfesional);
+        Guid sede;
+        using (var db0 = dbFactory.Create())
+            sede = await SedeDelEpisodioAsync(db0, await EpisodioUrgenciasAsync(db0, episodioId, ct), ct);
+        var politica = await politicas.GetAsync(sede, ct);
+
+        await EnTransaccion(async db =>
+        {
+            var tenantId = EpisodiosDb.Tenant(tenant);
+            var e = await EpisodioUrgenciasAsync(db, episodioId, ct);
+            if (e.Estado is not (EpisodioEstado.Arrived or EpisodioEstado.Triaged))
+                throw new InvalidOperationException(e.Estado switch
+                {
+                    EpisodioEstado.Planned => "Registra la llegada antes de iniciar la atencion.",
+                    EpisodioEstado.InProgress => "El paciente ya esta en atencion medica.",
+                    _ => "El episodio esta cerrado.",
+                });
+            var antes = e.Estado;
+            // F1: D46 permite atender al critico sin triaje (Arrived) y sin box (Q2).
+            var sinTriaje = antes == EpisodioEstado.Arrived;
+            var conBox = e.UbicacionActualId is not null;
+            await episodios.CambiarEstadoAsync(db, new CambiarEstadoEpisodioCmd(e.Id, EpisodioEstado.InProgress,
+                sinTriaje ? "Inicio de la atencion medica sin triaje" : "Inicio de la atencion medica"), ct);
+            await episodios.AgregarParticipanteAsync(db, new AgregarParticipanteCmd(e.Id, profesionalId, ParticipanteRol.MedicoTratante, clock.GetUtcNow()), ct);
+            var canceladas = 0;
+            if (!politica.SeguirReevaluandoEnAtencion)
+            {
+                foreach (var r in await db.ReevaluacionesProgramadas.Where(x => x.EpisodioId == e.Id && x.Estado == ReevaluacionEstado.Pendiente).ToListAsync(ct))
+                {
+                    r.Estado = ReevaluacionEstado.Cancelada;
+                    r.CanceladaMotivo = "Paciente en atencion medica";
+                    canceladas++;
+                }
+                await UrgenciasAlertas.CerrarAsync(alertas, db, e.Id, "Paciente en atencion medica", ct, UrgenciasAlertaTipos.ReevaluacionVencida);
+            }
+            await UrgenciasAlertas.CerrarAsync(alertas, db, e.Id, "Paciente en atencion medica", ct,
+                UrgenciasAlertaTipos.TiempoObjetivoExcedido, UrgenciasAlertaTipos.CriticoSinUbicacion);
+            audit.Auditar(db, tenant, "urgencias.atencion_iniciar", nameof(Episodio), e.Id, new { Estado = antes.ToString() },
+                new { Estado = nameof(EpisodioEstado.InProgress), ProfesionalId = profesionalId, ConBox = conBox, SinTriaje = sinTriaje,
+                    ReevaluacionesCanceladas = canceladas }, tenantId);
+            await db.SaveChangesAsync(ct);
+            return true;
+        }, ct);
+        return (await GetAsync(episodioId, ct))!;
+    }
+
     // ---------- cancelar ----------
 
     public async Task<UrgenciasEpisodioDto> CancelarAsync(Guid episodioId, string motivo, CancellationToken ct = default)
     {
         Guid? provisional;
+        Guid? boxReservado;
         using (var db = dbFactory.Create())
         {
             var e = await EpisodioUrgenciasAsync(db, episodioId, ct);
             provisional = e.EsNn ? e.PacienteId : null;
+            boxReservado = await ReservaAbiertaAsync(db, e.Id, ct);
         }
         // 8.1 valida la transicion (Planned/Arrived -> Cancelled), exige el motivo (B3), libera el box y audita "episodio.cancelar".
         await episodios.CancelarAsync(new CancelarEpisodioCmd(episodioId, motivo), ct);
@@ -360,10 +419,23 @@ public sealed class UrgenciasEpisodioService(
         await EnTransaccion(async db =>
         {
             await UrgenciasAlertas.CerrarAsync(alertas, db, episodioId, "Episodio cancelado", ct);
+            // D29 (F4): la 8.1 ya libero la reserva al cancelar; queda en la bitacora de urgencias.
+            if (boxReservado is Guid box)
+                audit.Auditar(db, tenant, "urgencias.reserva_liberada", nameof(Episodio), episodioId, new { BoxReservado = box }, new { BoxReservado = (Guid?)null },
+                    EpisodiosDb.Tenant(tenant), "Prealerta cancelada");
             foreach (var r in await db.ReevaluacionesProgramadas.Where(x => x.EpisodioId == episodioId && x.Estado == ReevaluacionEstado.Pendiente).ToListAsync(ct))
             {
                 r.Estado = ReevaluacionEstado.Cancelada;
                 r.CanceladaMotivo = "Episodio cancelado";
+            }
+            // Ola 5A: los codigos activos del episodio cancelado se cancelan (sus alertas ya cerraron arriba).
+            foreach (var c in await db.CodigosActivacion.Where(x => x.EpisodioId == episodioId && x.CanceladoEn == null && x.CerradoEn == null).ToListAsync(ct))
+            {
+                c.CanceladoEn = clock.GetUtcNow();
+                c.CanceladoPorUsuarioId = tenant.UserId;
+                c.MotivoCancelacion = "Episodio cancelado";
+                audit.Auditar(db, tenant, "urgencias.codigo_cancelar", nameof(CodigoActivacion), c.Id, new { Activo = true },
+                    new { Activo = false, c.CanceladoEn, PorEpisodio = true }, EpisodiosDb.Tenant(tenant), c.MotivoCancelacion);
             }
             await db.SaveChangesAsync(ct);
             return true;
@@ -571,6 +643,7 @@ public sealed class UrgenciasEpisodioService(
                     && (a.Estado == AlertaEstado.Abierta || a.Estado == AlertaEstado.Escalada))
                 .Select(a => a.EpisodioId!.Value).ToListAsync(ct))
             .GroupBy(x => x).ToDictionary(g => g.Key, g => g.Count());
+        var atencion = await AtencionDeEpisodiosAsync(db, ids, ct);
         var ahora = clock.GetUtcNow();
         return lista.Select((e, idx) =>
         {
@@ -592,8 +665,37 @@ public sealed class UrgenciasEpisodioService(
                 pendiente,
                 (e.FechaFin ?? ahora) - e.FechaInicio,
                 niveles.GetValueOrDefault(e.Id),
-                alertasPor.GetValueOrDefault(e.Id));
+                alertasPor.GetValueOrDefault(e.Id),
+                atencion.GetValueOrDefault(e.Id)?.MedicoTratanteNombre,
+                atencion.GetValueOrDefault(e.Id)?.HistoriaAbiertaId,
+                atencion.GetValueOrDefault(e.Id)?.CodigosActivos ?? []);
         }).ToList();
+    }
+
+    /// <summary>Ola 5A (item 11): medico tratante vigente, HC abierta del episodio y codigos activos, por lote (sin N+1).</summary>
+    internal sealed record AtencionResumen(Guid? MedicoTratanteId, string? MedicoTratanteNombre, Guid? HistoriaAbiertaId, IReadOnlyList<string> CodigosActivos);
+
+    internal static async Task<Dictionary<Guid, AtencionResumen>> AtencionDeEpisodiosAsync(IApplicationDbContext db, IReadOnlyCollection<Guid> ids,
+        CancellationToken ct)
+    {
+        if (ids.Count == 0) return [];
+        var medicos = await (from p in db.EpisodioParticipantes.AsNoTracking()
+                             join pr in db.Profesionales.AsNoTracking() on p.ProfesionalId equals pr.Id
+                             where ids.Contains(p.EpisodioId) && p.Rol == ParticipanteRol.MedicoTratante && p.Hasta == null
+                             select new { p.EpisodioId, p.ProfesionalId, pr.NombreCompleto, p.Desde }).ToListAsync(ct);
+        var hcs = await db.HistoriasClinicas.AsNoTracking()
+            .Where(h => h.EpisodioId != null && ids.Contains(h.EpisodioId.Value) && h.Estado == HistoriaClinicaEstado.Abierta)
+            .Select(h => new { EpisodioId = h.EpisodioId!.Value, h.Id, h.FechaApertura }).ToListAsync(ct);
+        var codigos = await db.CodigosActivacion.AsNoTracking()
+            .Where(c => c.EpisodioId != null && ids.Contains(c.EpisodioId.Value) && c.CanceladoEn == null && c.CerradoEn == null)
+            .Select(c => new { EpisodioId = c.EpisodioId!.Value, c.Tipo, c.ActivadoEn }).ToListAsync(ct);
+        return ids.ToDictionary(id => id, id =>
+        {
+            var m = medicos.Where(x => x.EpisodioId == id).OrderByDescending(x => x.Desde).FirstOrDefault();
+            var h = hcs.Where(x => x.EpisodioId == id).OrderByDescending(x => x.FechaApertura).FirstOrDefault();
+            return new AtencionResumen(m?.ProfesionalId, m?.NombreCompleto, h?.Id,
+                codigos.Where(x => x.EpisodioId == id).OrderBy(x => x.ActivadoEn).Select(x => x.Tipo).ToList());
+        });
     }
 
     /// <summary>
@@ -639,6 +741,20 @@ public sealed class UrgenciasEpisodioService(
     // ---------- helpers ----------
 
     private Guid Actor() => tenant.UserId is Guid u && u != Guid.Empty ? u : throw new InvalidOperationException("No hay un usuario autenticado.");
+
+    /// <summary>Box de la reserva abierta del episodio (D29), o null.</summary>
+    internal static Task<Guid?> ReservaAbiertaAsync(IApplicationDbContext db, Guid episodioId, CancellationToken ct) =>
+        db.EpisodioUbicaciones.Where(u => u.EpisodioId == episodioId && u.Hasta == null && u.EsReserva)
+            .Select(u => (Guid?)u.LocationId).FirstOrDefaultAsync(ct);
+
+    /// <summary>Sede de la politica: la de la unidad actual del episodio o, sin unidad, la del episodio.</summary>
+    internal static async Task<Guid> SedeDelEpisodioAsync(IApplicationDbContext db, Episodio e, CancellationToken ct)
+    {
+        if (e.UnidadActualId is Guid u && await db.Locations.AsNoTracking().FirstOrDefaultAsync(l => l.Id == u, ct) is { } unidad
+            && await SedeDeAsync(db, unidad, ct) is Guid s)
+            return s;
+        return e.SucursalId;
+    }
 
     private static async Task<Episodio> EpisodioUrgenciasAsync(IApplicationDbContext db, Guid episodioId, CancellationToken ct)
     {

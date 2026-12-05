@@ -31,11 +31,11 @@ public sealed class UrgenciasOperacionPgTests(EpisodiosPgFixture fx) : IClassFix
         var s = fx.Para(await fx.NuevoTenantAsync());
         var tenant = new Tenant(s.TenantId);
         var audit = new AuditWriter(s.Factory.Create());
-        var urg = new UrgenciasEpisodioService(s.Factory, tenant, audit, TimeProvider.System, s.Episodios, s.Ubicaciones, s.Consecutivos,
-            new AlertaClinicaService(s.Factory, tenant, audit, TimeProvider.System));
         var aprobacion = new AprobacionClinicaService(s.Factory, tenant, new UsuarioTenantActual(s.Factory, tenant),
             new AmbitoAprobacionRegistry(Array.Empty<AmbitoAprobacion>()), audit, TimeProvider.System);
         var politicas = new UrgenciasPolicyService(s.Factory, tenant, new MemoryCache(new MemoryCacheOptions()), audit, aprobacion);
+        var urg = new UrgenciasEpisodioService(s.Factory, tenant, audit, TimeProvider.System, s.Episodios, s.Ubicaciones, s.Consecutivos,
+            new AlertaClinicaService(s.Factory, tenant, audit, TimeProvider.System), politicas);
         return new Montaje(s, urg, new UrgenciasTableroService(s.Factory, TimeProvider.System, politicas));
     }
 

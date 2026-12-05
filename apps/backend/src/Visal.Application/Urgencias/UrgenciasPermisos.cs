@@ -14,10 +14,13 @@ namespace Visal.Application.Urgencias;
 /// IRolService); la separacion de la reconciliacion la garantiza el servicio (quien confirma es otro usuario).
 /// Ola 4A (C18): triaje, previsualizar y signos = urgencias.triaje; cambio de nivel = urgencias.override; acuse de
 /// alertas = urgencias.alertas; causa de la notificacion obligatoria (D33, C9) = urgencias.ver_casos_sensibles.
+/// Ola 5A: iniciar atencion y abrir HC = urgencias.atender; codigos = urgencias.codigos; declarar saturacion =
+/// urgencias.saturacion. La Negra ademas requiere el codigo de Direccion Medica (D35), aun no disponible (F6).
 /// </summary>
 public sealed record UrgenciasPermisos(bool EsAdmin, bool CfgUrgencias, bool CfgAprobadoresClinicos, bool ProtocoloAprobar,
     bool Ver = false, bool Admitir = false, bool Ubicar = false, bool ReconciliarNn = false, bool AutorizarReconciliarNn = false,
-    bool Triaje = false, bool Override = false, bool Alertas = false, bool VerCasosSensibles = false)
+    bool Triaje = false, bool Override = false, bool Alertas = false, bool VerCasosSensibles = false,
+    bool Atender = false, bool Codigos = false, bool Saturacion = false)
 {
     public const string PermCfgUrgencias = "cfg-urgencias";
     public const string PermCfgAprobadoresClinicos = "cfg-aprobadores-clinicos";
@@ -31,6 +34,9 @@ public sealed record UrgenciasPermisos(bool EsAdmin, bool CfgUrgencias, bool Cfg
     public const string PermOverride = "urgencias.override";
     public const string PermAlertas = "urgencias.alertas";
     public const string PermVerCasosSensibles = "urgencias.ver_casos_sensibles";
+    public const string PermAtender = "urgencias.atender";
+    public const string PermCodigos = "urgencias.codigos";
+    public const string PermSaturacion = "urgencias.saturacion";
 
     public static UrgenciasPermisos Desde(ClaimsPrincipal user)
     {
@@ -56,6 +62,9 @@ public sealed record UrgenciasPermisos(bool EsAdmin, bool CfgUrgencias, bool Cfg
             Triaje: esAdmin || perms.Contains(PermTriaje),
             Override: esAdmin || perms.Contains(PermOverride),
             Alertas: esAdmin || perms.Contains(PermAlertas),
-            VerCasosSensibles: esAdmin || perms.Contains(PermVerCasosSensibles));
+            VerCasosSensibles: esAdmin || perms.Contains(PermVerCasosSensibles),
+            Atender: esAdmin || perms.Contains(PermAtender),
+            Codigos: esAdmin || perms.Contains(PermCodigos),
+            Saturacion: esAdmin || perms.Contains(PermSaturacion));
     }
 }

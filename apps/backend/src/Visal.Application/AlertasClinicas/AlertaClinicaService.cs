@@ -202,6 +202,22 @@ public sealed class AlertaClinicaService(
         return vivas.Count;
     }
 
+    public async Task<int> CerrarPorReferenciaAsync(IApplicationDbContext db, AlertaModulo modulo, IReadOnlyCollection<Guid> referenciaIds, string? motivo,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        ArgumentNullException.ThrowIfNull(referenciaIds);
+        if (referenciaIds.Count == 0) return 0;
+        var ids = referenciaIds.Distinct().ToList();
+        var vivas = await db.AlertasClinicas.Where(a => a.Modulo == modulo && a.Estado != AlertaEstado.Cerrada
+            && a.ReferenciaId != null && ids.Contains(a.ReferenciaId.Value)).ToListAsync(ct);
+        foreach (var l in db.AlertasClinicas.Local.Where(a => a.Modulo == modulo && a.Estado != AlertaEstado.Cerrada
+                     && a.ReferenciaId is Guid r && ids.Contains(r)))
+            if (!vivas.Contains(l)) vivas.Add(l);
+        foreach (var a in vivas) Cerrar(db, a, motivo);
+        return vivas.Count;
+    }
+
     private void Cerrar(IApplicationDbContext db, AlertaClinica a, string? motivo)
     {
         var m = string.IsNullOrWhiteSpace(motivo) ? null : motivo.Trim();

@@ -1,6 +1,9 @@
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Visal.Application.AlertasClinicas;
 using Visal.Application.Common;
+using Visal.Application.Episodios;
 using Visal.Domain.Entities;
 
 namespace Visal.Application.Urgencias;
@@ -8,9 +11,18 @@ namespace Visal.Application.Urgencias;
 /// <summary>
 /// Capa 8 doc 3 seccion 7.1 y doc 4 seccion 3 (D17): catalogo de tipos de codigo del tenant. Ola 2: solo listar y
 /// guardar. Nunca DELETE (Activo = false). El Codigo es la clave de la FK compuesta (tenant_id, tipo): no cambia
-/// una vez creado (A5).
+/// una vez creado (A5). Ola 5A: operacion de los codigos en CodigoActivacionOperacion.cs.
 /// </summary>
-public sealed partial class CodigoActivacionService(IApplicationDbContextFactory dbFactory, ITenantContext tenant, IAuditWriter audit) : ICodigoActivacionService
+public sealed partial class CodigoActivacionService(
+    IApplicationDbContextFactory dbFactory,
+    ITenantContext tenant,
+    IAuditWriter audit,
+    TimeProvider clock,
+    IUrgenciasPolicyService politicas,
+    IAlertaClinicaService alertas,
+    IEpisodioUbicacionService ubicaciones,
+    ICodigoActivacionNotifier notifier,
+    ILogger<CodigoActivacionService> log) : ICodigoActivacionService
 {
     public const int CodigoMaxLength = 40;
     public const int NombreMaxLength = 200;

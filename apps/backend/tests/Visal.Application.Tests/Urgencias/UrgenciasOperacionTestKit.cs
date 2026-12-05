@@ -41,6 +41,9 @@ internal sealed class UrgenciasOperacionTestKit
     public ProtocoloTriajeService Protocolos { get; }
     public TriajeService Triaje { get; }
     public UrgenciasVencimientosService Vencimientos { get; }
+    public CodigoActivacionService Codigos { get; }
+    public SaturacionService Saturacion { get; }
+    public KitNotifier Notifier { get; } = new();
     public IApplicationDbContextFactory Factory { get; }
 
     public UrgenciasOperacionTestKit(Guid tenantId, string dbName, InMemoryConsecutivoService? consecutivos = null)
@@ -58,14 +61,25 @@ internal sealed class UrgenciasOperacionTestKit
         Locations = new LocationService(factory, Tenant, audit, Clock);
         Ubicaciones = new EpisodioUbicacionService(factory, Tenant, audit, Clock);
         Episodios = new EpisodioService(factory, Tenant, audit, Clock, numeros, Ubicaciones, Array.Empty<IReconciliacionNnListener>());
-        Urgencias = new UrgenciasEpisodioService(factory, Tenant, audit, Clock, Episodios, Ubicaciones, cons, Alertas);
         var registry = new AmbitoAprobacionRegistry(Array.Empty<AmbitoAprobacion>());
         var aprobacion = new AprobacionClinicaService(factory, Tenant, new UsuarioTenantActual(factory, Tenant), registry, audit, Clock);
         Politicas = new UrgenciasPolicyService(factory, Tenant, new MemoryCache(new MemoryCacheOptions()), audit, aprobacion);
+        Urgencias = new UrgenciasEpisodioService(factory, Tenant, audit, Clock, Episodios, Ubicaciones, cons, Alertas, Politicas);
         Tablero = new UrgenciasTableroService(factory, Clock, Politicas);
         Protocolos = new ProtocoloTriajeService(factory, Tenant, audit, Clock, aprobacion, Politicas);
         Triaje = new TriajeService(factory, Tenant, audit, Clock, Episodios, Protocolos, Politicas, Alertas);
-        Vencimientos = new UrgenciasVencimientosService(factory, Clock, Politicas, Alertas, NullLogger<UrgenciasVencimientosService>.Instance);
+        Codigos = new CodigoActivacionService(factory, Tenant, audit, Clock, Politicas, Alertas, Ubicaciones, Notifier,
+            NullLogger<CodigoActivacionService>.Instance);
+        Saturacion = new SaturacionService(factory, Tenant, audit, Clock, Politicas, Alertas);
+        Vencimientos = NuevoVencimientos();
+    }
+
+    /// <summary>Worker de la unidad con los servicios del kit (tambien para simular un reinicio).</summary>
+    public UrgenciasVencimientosService NuevoVencimientos()
+    {
+        var audit = new AuditWriter(Db);
+        return new UrgenciasVencimientosService(Factory, Clock, Politicas, Alertas, NullLogger<UrgenciasVencimientosService>.Instance,
+            Ubicaciones, audit, Tenant, Saturacion);
     }
 
     public VisalDbContext Nuevo() => new((DbContextOptions<VisalDbContext>)Db.GetService<IDbContextOptions>(), Tenant);
@@ -209,5 +223,18 @@ internal sealed class UrgenciasOperacionTestKit
     {
         public DateTimeOffset Now { get; set; } = now;
         public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    /// <summary>Notificador de codigos de prueba (F5): cuenta las llamadas y puede lanzar para probar el best-effort.</summary>
+    internal sealed class KitNotifier : ICodigoActivacionNotifier
+    {
+        public bool Lanzar { get; set; }
+        public List<CodigoActivacionNotificacion> Enviadas { get; } = [];
+        public Task NotificarActivacionAsync(CodigoActivacionNotificacion n, CancellationToken ct = default)
+        {
+            Enviadas.Add(n);
+            if (Lanzar) throw new InvalidOperationException("Proveedor de WhatsApp caido");
+            return Task.CompletedTask;
+        }
     }
 }

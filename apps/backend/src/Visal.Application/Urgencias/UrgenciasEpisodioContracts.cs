@@ -33,6 +33,12 @@ public interface IUrgenciasEpisodioService
     /// <summary>Prealerta cancelada (Planned) o se fue antes del triaje (Arrived). Motivo obligatorio (B3).</summary>
     Task<UrgenciasEpisodioDto> CancelarAsync(Guid episodioId, string motivo, CancellationToken ct = default);
 
+    /// <summary>
+    /// Ola 5A (F1, D46): Triaged o Arrived (critico sin triaje) -> InProgress, con o sin box (Q2); medico tratante =
+    /// profesionalId. Sin SeguirReevaluandoEnAtencion cancela las reevaluaciones pendientes. Permiso urgencias.atender.
+    /// </summary>
+    Task<UrgenciasEpisodioDto> IniciarAtencionAsync(Guid episodioId, Guid profesionalId, bool tienePermiso, CancellationToken ct = default);
+
     // Reconciliacion NN en dos pasos (P4, D17). Reemplaza ReconciliarIdentidadAsync del doc 4: el segundo usuario
     // confirma en lugar del "codigo generado en Autorizaciones" que preveia la 8.1.
     Task<UrgenciasEpisodioDto> SolicitarReconciliacionAsync(Guid episodioId, Guid pacienteRealId, string motivo, bool tienePermisoReconciliar, CancellationToken ct = default);

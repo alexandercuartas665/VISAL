@@ -76,14 +76,37 @@ public sealed record UrgenciasPolicyDto(
 }
 
 /// <summary>
-/// Doc 4 seccion 3 (D17). En la Ola 2 solo el catalogo de tipos (ListarTiposAsync, GuardarTipoAsync); activar, hitos y
-/// cierre de codigos entran en la Ola 5.
+/// Doc 4 seccion 3 (D17). Ola 2: catalogo de tipos (ListarTiposAsync, GuardarTipoAsync). Ola 5A (F3, F4, F5, F11):
+/// activar (contrato fijo con Capa 9: <see cref="ActivarCodigoCmd"/>), codigos de unidad, hitos, cancelar, cerrar y
+/// listas. El permiso (urgencias.codigos, o el de la capa que llama) llega como bool (patron D-4A-1, fail-closed).
 /// </summary>
 public interface ICodigoActivacionService
 {
     Task<IReadOnlyList<CodigoActivacionTipoDto>> ListarTiposAsync(bool soloActivos, CancellationToken ct = default);
     /// <summary>Alta (Id vacio) o edicion. Nunca DELETE (Activo = false). El Codigo no cambia una vez creado (clave de la FK compuesta, A5).</summary>
     Task<CodigoActivacionTipoDto> GuardarTipoAsync(CodigoActivacionTipoDto dto, CancellationToken ct = default);
+
+    /// <summary>
+    /// Tipo activo del catalogo con RequiereEpisodio; uno activo por tipo y episodio (indice + mensaje); checklist copiado
+    /// de la politica de la sede de la unidad; alerta Critica con cmd.Modulo/cmd.AlertaTipo en la misma transaccion.
+    /// LocationId: box o unidad (null = unidad actual del episodio). Prealerta (Planned) + box = reserva del box (D29).
+    /// D24 (F3): fuera del disparador del triaje vigente exige motivo (Observacion) y se audita criterioClinico.
+    /// WhatsApp best-effort despues del commit (F5).
+    /// </summary>
+    Task<CodigoActivacionDto> ActivarAsync(ActivarCodigoCmd cmd, bool tienePermiso, CancellationToken ct = default);
+    /// <summary>Codigos de unidad sin episodio (RequiereEpisodio = false, p. ej. Desastre). Uno activo por tipo y unidad.</summary>
+    Task<CodigoActivacionDto> ActivarUnidadAsync(Guid unidadLocationId, string tipo, AlertaModulo modulo, string alertaTipo, string? observacion,
+        bool tienePermiso, CancellationToken ct = default);
+    /// <summary>Hora opcional (default ahora), no futura (+1 min) ni anterior a la activacion; hitos ordenados por hora.</summary>
+    Task<CodigoActivacionDto> RegistrarHitoAsync(Guid codigoId, string hito, DateTimeOffset? en, Guid usuarioId, bool tienePermiso, CancellationToken ct = default);
+    /// <summary>Motivo obligatorio. Cierra sus alertas; si era el unico codigo de una prealerta con reserva, la libera (D29).</summary>
+    Task<CodigoActivacionDto> CancelarAsync(Guid codigoId, string motivo, Guid usuarioId, bool tienePermiso, CancellationToken ct = default);
+    /// <summary>D23: con un hito obligatorio sin marcar exige resultado y motivo (p. ej. "sin trombolisis"). Cierra sus alertas.</summary>
+    Task<CodigoActivacionDto> CerrarAsync(Guid codigoId, string? resultado, string? motivo, Guid usuarioId, bool tienePermiso, CancellationToken ct = default);
+    Task<IReadOnlyList<CodigoActivacionDto>> ListarActivosAsync(Guid unidadLocationId, CancellationToken ct = default);
+    Task<IReadOnlyList<CodigoActivacionDto>> ListarPorEpisodioAsync(Guid episodioId, CancellationToken ct = default);
+    /// <summary>Activados hoy (hora de Colombia) en la unidad, mas los que siguen activos de dias anteriores.</summary>
+    Task<IReadOnlyList<CodigoActivacionDto>> ListarDelDiaAsync(Guid unidadLocationId, CancellationToken ct = default);
 }
 
 public sealed record CodigoActivacionTipoDto(Guid Id, string Codigo, string Nombre, string? Color, bool Activo, bool EsSeed, bool RequiereEpisodio, int Orden);

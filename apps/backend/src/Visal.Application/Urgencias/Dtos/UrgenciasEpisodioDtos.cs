@@ -32,7 +32,11 @@ public sealed record UrgenciasEpisodioDto(
     UrgenciasReconciliacionPendienteDto? ReconciliacionPendiente,
     TimeSpan Duracion,
     UrgenciasNivelDto? Nivel = null,
-    int AlertasAbiertas = 0);
+    int AlertasAbiertas = 0,
+    // Ola 5A (item 11, D-4A-8: opcionales al final): medico tratante vigente, HC abierta vinculada y codigos activos (claves del catalogo).
+    string? MedicoTratanteNombre = null,
+    Guid? HistoriaAbiertaId = null,
+    IReadOnlyList<string>? CodigosActivos = null);
 
 public sealed record UrgenciasTableroContadoresDto(int Prealertas, int PendientesTriaje, int EnEspera, int EnBox, int BoxesTotal,
     int EnObservacion, int ObservacionCapacidad, int AlertasAbiertas, int CodigosActivos);
@@ -71,4 +75,7 @@ public sealed record UrgenciasTableroDto(Guid UnidadLocationId, string UnidadNom
     bool HabilitadoProduccion,
     IReadOnlyList<AlertaClinicaDto>? AlertasAbiertas = null,
     int TableroRefrescoSeg = 10,
-    int? LlegadaTriajeObjetivoMin = null);
+    int? LlegadaTriajeObjetivoMin = null,
+    // Ola 5A (F10): nivel vigente (null = Verde sin declaracion) y calculo actual de la unidad.
+    EventoSaturacionDto? SaturacionVigente = null,
+    SaturacionCalculoDto? SaturacionCalculo = null);

@@ -27,13 +27,7 @@ public sealed class UrgenciasTableroService(
         if (unidad.Nivel != LocationNivel.Unidad || unidad.Servicio != LocationServicio.Urgencias)
             throw new InvalidOperationException("La ubicacion elegida no es una unidad de urgencias.");
 
-        // Recursos ocupables de la unidad: hijos directos (boxes) y nietos bajo habitaciones (mismo criterio que la 8.1).
-        var hijos = await db.Locations.AsNoTracking().Where(l => l.ParentId == unidadLocationId && l.Activo).ToListAsync(ct);
-        var habIds = hijos.Where(h => h.Nivel == LocationNivel.Habitacion).Select(h => h.Id).ToList();
-        var nietos = habIds.Count == 0 ? new List<Location>()
-            : await db.Locations.AsNoTracking().Where(l => l.ParentId != null && habIds.Contains(l.ParentId.Value) && l.Activo).ToListAsync(ct);
-        var ocupables = hijos.Concat(nietos).Where(l => LocationTransicionValidator.EsOcupable(l.Nivel))
-            .OrderBy(l => l.Orden).ThenBy(l => l.Codigo ?? l.Nombre).ToList();
+        var ocupables = await OcupablesDeUnidadAsync(db, unidadLocationId, ct);
 
         var episodios = await db.Episodios.AsNoTracking()
             .Where(e => e.Tipo == EpisodioTipo.Urgencias && e.Activo && e.UnidadActualId == unidadLocationId
@@ -57,6 +51,12 @@ public sealed class UrgenciasTableroService(
                 // O4 (Ola 4B): solo alertas de episodios ABIERTOS de la unidad, o de la unidad sin episodio.
                 && ((a.EpisodioId == null && a.UnidadLocationId == unidadLocationId) || (a.EpisodioId != null && epIds.Contains(a.EpisodioId.Value)))), ct));
         var codigos = ocupables.ToDictionary(l => l.Id, l => l.Codigo ?? l.Nombre);
+        // Ola 5A (item 11): medico tratante, HC abierta y codigos activos de cada episodio; codigos activos de la unidad.
+        var atencion = await UrgenciasEpisodioService.AtencionDeEpisodiosAsync(db, epIds, ct);
+        var codigosUnidad = await db.CodigosActivacion.AsNoTracking()
+            .CountAsync(c => c.UnidadLocationId == unidadLocationId && c.CanceladoEn == null && c.CerradoEn == null, ct);
+        var saturacionVigente = await db.EventosSaturacion.AsNoTracking().Where(x => x.UnidadLocationId == unidadLocationId && x.Fin == null)
+            .OrderByDescending(x => x.Inicio).FirstOrDefaultAsync(ct);
 
         var sede = await UrgenciasEpisodioService.SedeDeAsync(db, unidad, ct);
         var politica = sede is Guid s ? await politicas.GetAsync(s, ct) : UrgenciasPolicyDto.Defaults();
@@ -77,7 +77,8 @@ public sealed class UrgenciasTableroService(
                 i?.PrealertaEn, i?.EtaMinutos, i?.PrealertaResumen, i?.AmbulanciaPlaca,
                 n?.NivelFinal, n?.Nombre, n?.Color, n?.OcurridoEn, n?.TiempoObjetivoMin, i?.Circuito, excede, vencida, proxima,
                 e.UbicacionActualId is Guid b ? codigos.GetValueOrDefault(b) : null,
-                null, false, 0, Array.Empty<string>(),
+                atencion.GetValueOrDefault(e.Id)?.MedicoTratanteNombre, atencion.GetValueOrDefault(e.Id)?.HistoriaAbiertaId is not null, 0,
+                atencion.GetValueOrDefault(e.Id)?.CodigosActivos ?? Array.Empty<string>(),
                 i?.MenorSinAcompanante ?? false, i?.PacientePrivadoLibertad ?? false, (i?.SospechaViolencia ?? false) || (i?.ConductaSuicida ?? false));
         }
 
@@ -94,11 +95,24 @@ public sealed class UrgenciasTableroService(
 
         var enBox = boxes.Count(b => b.Ocupante is not null);
         var contadores = new UrgenciasTableroContadoresDto(prealertas.Count, pendientes.Count, enEspera.Sum(g => g.Episodios.Count), enBox, ocupables.Count,
-            0, 0, alertas.Count, 0);
+            0, 0, alertas.Count, codigosUnidad);
         var activos = ocupables.Count(l => l.Estado is not (LocationEstado.Bloqueada or LocationEstado.Mantenimiento));
         return new UrgenciasTableroDto(unidad.Id, unidad.Nombre, unidad.Codigo, activos, ahora, contadores,
             prealertas, pendientes, enEspera, boxes, Array.Empty<UrgenciasTableroCardDto>(), politica.HabilitadoProduccion,
-            alertas, politica.TableroRefrescoSeg, ObjetivoKpi(politica.KpiUmbralesJson, "llegadaTriajeP75Min"));
+            alertas, politica.TableroRefrescoSeg, ObjetivoKpi(politica.KpiUmbralesJson, "llegadaTriajeP75Min"),
+            saturacionVigente is null ? null : SaturacionService.Dto(saturacionVigente),
+            await SaturacionService.CalcularAsync(db, unidadLocationId, politica, ct, ahora));
+    }
+
+    /// <summary>Recursos ocupables activos de la unidad: hijos directos (boxes) y nietos bajo habitaciones (mismo criterio que la 8.1).</summary>
+    internal static async Task<List<Location>> OcupablesDeUnidadAsync(IApplicationDbContext db, Guid unidadLocationId, CancellationToken ct)
+    {
+        var hijos = await db.Locations.AsNoTracking().Where(l => l.ParentId == unidadLocationId && l.Activo).ToListAsync(ct);
+        var habIds = hijos.Where(h => h.Nivel == LocationNivel.Habitacion).Select(h => h.Id).ToList();
+        var nietos = habIds.Count == 0 ? new List<Location>()
+            : await db.Locations.AsNoTracking().Where(l => l.ParentId != null && habIds.Contains(l.ParentId.Value) && l.Activo).ToListAsync(ct);
+        return hijos.Concat(nietos).Where(l => LocationTransicionValidator.EsOcupable(l.Nivel))
+            .OrderBy(l => l.Orden).ThenBy(l => l.Codigo ?? l.Nombre).ToList();
     }
 
     /// <summary>C17: grupos por NivelFinal en el orden de la politica; dentro, por OcurridoEn del triaje vigente ascendente.</summary>

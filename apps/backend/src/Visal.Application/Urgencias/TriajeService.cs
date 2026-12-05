@@ -30,6 +30,8 @@ public sealed class TriajeService(
         "La politica de la sede exige doble validacion del cambio de nivel: se hace con el codigo del modulo Autorizaciones, que aun no esta disponible. Pide al administrador revisar la politica.";
     public const string MotivoReprogramada = "Reprogramada por override";
     private static readonly TimeSpan ToleranciaReloj = TimeSpan.FromMinutes(1);
+    /// <summary>Hora de Colombia fija (UTC-5, sin horario de verano), igual que la UI.</summary>
+    private static readonly TimeSpan HoraColombia = TimeSpan.FromHours(-5);
     private const int MotivoAnularMin = 5;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -55,7 +57,8 @@ public sealed class TriajeService(
         if (cmd.Tipo == TriajeTipo.Inicial)
         {
             if (vigente is not null) throw new InvalidOperationException("El paciente ya tiene triaje: registra una reevaluacion.");
-            if (e.Estado != EpisodioEstado.Arrived) throw new InvalidOperationException(EstadoNoTriable(e.Estado));
+            // F9 (Ola 5A, D46): el critico atendido sin triaje (InProgress sin triaje) registra su inicial despues.
+            if (e.Estado is not (EpisodioEstado.Arrived or EpisodioEstado.InProgress)) throw new InvalidOperationException(EstadoNoTriable(e.Estado));
         }
         else
         {
@@ -114,12 +117,17 @@ public sealed class TriajeService(
             r.CumplidaConTriajeId = t.Id;
             r.CumplidaEn = ocurrido;
         }
-        Programar(db, tenantId, e.Id, t.Id, ocurrido, eval.ReevaluacionCadaMin);
+        // F9: en atencion solo se programa la siguiente reevaluacion si la politica sigue reevaluando.
+        if (e.Estado != EpisodioEstado.InProgress || politica.SeguirReevaluandoEnAtencion)
+            Programar(db, tenantId, e.Id, t.Id, ocurrido, eval.ReevaluacionCadaMin);
         await UrgenciasAlertas.CerrarAsync(alertas, db, e.Id, "Reevaluacion registrada", ct, UrgenciasAlertaTipos.ReevaluacionVencida);
 
         if (cmd.Tipo == TriajeTipo.Inicial)
         {
-            await episodios.CambiarEstadoAsync(db, new CambiarEstadoEpisodioCmd(e.Id, EpisodioEstado.Triaged, "Triaje inicial"), ct);
+            // F9: InProgress no vuelve a Triaged. O1 (Ola 4B): la transicion lleva la hora del triaje (hora de Colombia).
+            if (e.Estado == EpisodioEstado.Arrived)
+                await episodios.CambiarEstadoAsync(db, new CambiarEstadoEpisodioCmd(e.Id, EpisodioEstado.Triaged,
+                    $"Triaje inicial (hora del triaje {ocurrido.ToOffset(HoraColombia):HH:mm})"), ct);
             await episodios.AgregarParticipanteAsync(db, new AgregarParticipanteCmd(e.Id, cmd.ProfesionalId, ParticipanteRol.Triador, ocurrido), ct);
         }
         audit.Auditar(db, tenant, cmd.Tipo == TriajeTipo.Inicial ? "urgencias.triaje.registrar" : "urgencias.triaje.reevaluar", nameof(Triaje), t.Id,
@@ -379,13 +387,8 @@ public sealed class TriajeService(
     }
 
     /// <summary>Sede de la unidad donde esta el paciente (P2a); si no hay unidad, la del episodio.</summary>
-    private static async Task<Guid> SedeAsync(IApplicationDbContext db, Episodio e, CancellationToken ct)
-    {
-        if (e.UnidadActualId is Guid u && await db.Locations.AsNoTracking().FirstOrDefaultAsync(l => l.Id == u, ct) is { } unidad
-            && await UrgenciasEpisodioService.SedeDeAsync(db, unidad, ct) is Guid s)
-            return s;
-        return e.SucursalId;
-    }
+    private static Task<Guid> SedeAsync(IApplicationDbContext db, Episodio e, CancellationToken ct) =>
+        UrgenciasEpisodioService.SedeDelEpisodioAsync(db, e, ct);
 
     private static void ValidarHora(DateTimeOffset hora, DateTimeOffset ahora, DateTimeOffset? llegada, string que)
     {

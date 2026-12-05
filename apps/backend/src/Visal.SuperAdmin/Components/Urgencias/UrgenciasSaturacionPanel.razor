@@ -1,0 +1,139 @@
+@using Visal.Application.Tenancy
+@using Visal.Application.Urgencias
+@using Visal.Domain.Entities
+@inject ISaturacionService SaturacionSvc
+@inject ITenantContext Tenant
+
+@*
+    Capa 8 Ola 5B (doc 4 seccion 5.6, tab Saturacion de la pagina): nivel vigente, calculo actual, declarar e historial del dia.
+    - Sin fila vigente = "Verde (sin declaracion)" (F10, O6).
+    - Declarar (urgencias.saturacion): motivo obligatorio y acciones libres, una por linea (F8: sin datos de paciente;
+      Q10: no hay checklist configurado). D40 la subida salta niveles; D28 la bajada es de a un escalon (lo impone el servicio).
+    - Negra: el servicio la rechaza con su mensaje tal cual (F6, MsgNegra); la pantalla no lo reformula.
+*@
+
+<div data-testid="urg-saturacion">
+    <div class="urg-sec">
+        <div class="urg-sec-t"><span>Nivel de saturacion de la unidad</span></div>
+        <dl class="urg-dl">
+            <dt>Nivel vigente</dt>
+            <dd><span class="urg-chip" style="@UrgenciasUi.EstiloSaturacion(Vigente?.Nivel)" data-testid="urg-sat-vigente">@UrgenciasUi.Saturacion(Vigente?.Nivel)</span>
+                @if (Vigente is { } v)
+                {
+                    <small class="text-muted"> desde @UrgenciasUi.Hora(v.Inicio) @(v.Automatico ? "(calculo automatico)" : "(declarada)")</small>
+                }
+            </dd>
+            @if (Calculo is { } c)
+            {
+                <dt>Ocupacion actual</dt><dd data-testid="urg-sat-ocupacion">@c.OcupacionPct.ToString("0.#")% (@c.BoxesOcupados de @c.BoxesActivos boxes activos)</dd>
+                <dt>En espera de box</dt><dd>@c.PacientesEnEspera triados sin box</dd>
+                <dt>Nivel sugerido</dt><dd data-testid="urg-sat-sugerido">@UrgenciasUi.Saturacion(c.NivelSugerido)</dd>
+            }
+            @if (Vigente is { Motivo: { Length: > 0 } motivo }) { <dt>Motivo</dt><dd>@motivo</dd> }
+            @if (Vigente is { Acciones.Count: > 0 })
+            {
+                <dt>Acciones</dt><dd><ul style="margin:0; padding-left:18px">@foreach (var a in Vigente.Acciones) { <li>@a</li> }</ul></dd>
+            }
+        </dl>
+    </div>
+
+    @if (Permisos.Saturacion)
+    {
+        <div class="urg-sec" data-testid="urg-sat-declarar">
+            <div class="urg-sec-t"><span>Declarar nivel</span></div>
+            <div class="urg-grid">
+                <label>Nivel
+                    <select class="form-select form-select-sm" @bind="_nivelTxt" data-testid="urg-sat-nivel">
+                        <option value="">Elige el nivel...</option>
+                        @foreach (var n in UrgenciasUi.NivelesSaturacion) { <option value="@n">@UrgenciasUi.Saturacion(n)</option> }
+                    </select>
+                </label>
+                <label style="grid-column: 1 / -1"><span class="urg-req">Motivo</span>
+                    <input class="form-control form-control-sm" @bind="_motivo" maxlength="2000" data-testid="urg-sat-motivo" />
+                </label>
+                <label style="grid-column: 1 / -1">Acciones tomadas (una por linea; sin datos de pacientes)
+                    <textarea class="form-control form-control-sm" rows="3" @bind="_acciones" data-testid="urg-sat-acciones"
+                              placeholder="Ej: se abre la sala de expansion&#10;se llama al medico de disponibilidad"></textarea>
+                </label>
+            </div>
+            <small class="text-muted">La subida puede saltar niveles; la bajada es de a un nivel.</small>
+            <div style="display:flex; justify-content:flex-end; margin-top:8px">
+                <button class="btn btn-primary btn-sm" disabled="@(_ocupado || string.IsNullOrEmpty(_nivelTxt))" @onclick="DeclararAsync" data-testid="urg-sat-btn">Declarar</button>
+            </div>
+            @if (_error is not null) { <div class="urg-err" data-testid="urg-sat-error">@_error</div> }
+            @if (_ok is not null) { <div class="urg-ok">@_ok</div> }
+        </div>
+    }
+
+    <div class="urg-sec">
+        <div class="urg-sec-t"><span>Historial de hoy</span></div>
+        @if (_historial.Count == 0)
+        {
+            <div class="text-muted">Sin declaraciones hoy.</div>
+        }
+        else
+        {
+            <table class="table table-sm urg-tbl" style="margin:0">
+                <thead><tr><th>Nivel</th><th>Desde</th><th>Hasta</th><th>Ocupacion</th><th>Origen</th><th>Motivo</th></tr></thead>
+                <tbody>
+                    @foreach (var h in _historial)
+                    {
+                        <tr data-testid="urg-sat-fila">
+                            <td><span class="urg-chip" style="@UrgenciasUi.EstiloSaturacion(h.Nivel)">@UrgenciasUi.Saturacion(h.Nivel)</span></td>
+                            <td>@UrgenciasUi.Hora(h.Inicio)</td>
+                            <td>@(h.Fin is null ? "vigente" : UrgenciasUi.Hora(h.Fin))</td>
+                            <td>@h.OcupacionPctInicio.ToString("0.#")%</td>
+                            <td>@(h.Automatico ? "Automatico" : "Declarada")</td>
+                            <td>@h.Motivo</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Guid UnidadId { get; set; }
+    [Parameter, EditorRequired] public UrgenciasPermisos Permisos { get; set; } = default!;
+    [Parameter] public EventoSaturacionDto? Vigente { get; set; }
+    [Parameter] public SaturacionCalculoDto? Calculo { get; set; }
+    [Parameter] public EventCallback OnCambio { get; set; }
+
+    private bool _ocupado;
+    private string? _error, _ok, _motivo, _acciones;
+    private string _nivelTxt = "";
+    private IReadOnlyList<EventoSaturacionDto> _historial = [];
+    private (Guid, Guid?) _cargadoDe;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        // Recarga el historial cuando cambia la unidad o el nivel vigente (declaracion propia o del worker).
+        var marca = (UnidadId, Vigente?.Id);
+        if (marca == _cargadoDe) { return; }
+        _cargadoDe = marca;
+        try { _historial = (await SaturacionSvc.ListarDelDiaAsync(UnidadId)).OrderByDescending(h => h.Inicio).ToList(); }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+    }
+
+    private async Task DeclararAsync()
+    {
+        if (!Enum.TryParse<SaturacionNivel>(_nivelTxt, out var nivel)) { return; }
+        _ocupado = true;
+        _error = null;
+        _ok = null;
+        try
+        {
+            var acciones = (_acciones ?? "").Split('\n').Select(a => a.Trim()).Where(a => a.Length > 0).ToList();
+            var usuario = Tenant.UserId ?? throw new InvalidOperationException("No hay un usuario autenticado.");
+            await SaturacionSvc.DeclararAsync(UnidadId, nivel, _motivo, acciones, usuario, Permisos.Saturacion);
+            _ok = "Nivel declarado: " + UrgenciasUi.Saturacion(nivel) + ".";
+            _nivelTxt = "";
+            _motivo = null;
+            _acciones = null;
+            await OnCambio.InvokeAsync();
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+        finally { _ocupado = false; }
+    }
+}

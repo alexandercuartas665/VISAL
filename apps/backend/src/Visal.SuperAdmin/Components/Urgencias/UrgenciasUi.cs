@@ -169,5 +169,33 @@ internal static class UrgenciasUi
         ["urgencias.nn.solicitar_reconciliacion"] = "Solicitud de reconciliacion NN",
         ["urgencias.nn.confirmar_reconciliacion"] = "Reconciliacion NN confirmada",
         ["urgencias.nn.cancelar_reconciliacion"] = "Solicitud de reconciliacion NN cancelada",
+        ["urgencias.atencion_iniciar"] = "Inicio de la atencion medica",
+        ["urgencias.reserva_liberada"] = "Reserva de box liberada",
+        ["urgencias.reserva_trauma_vencida"] = "Reserva de box vencida (la prealerta no llego)",
     };
+
+    /// <summary>Ola 5B (D-5A-11): las claves de codigo del tablero y del DTO se muestran con el nombre del catalogo.</summary>
+    public static string NombreCodigo(string clave, IReadOnlyDictionary<string, string>? nombres) =>
+        nombres is not null && nombres.TryGetValue(clave, out var n) ? n : clave;
+
+    /// <summary>F10/O6: sin fila vigente la unidad esta en Verde implicito.</summary>
+    public static string Saturacion(SaturacionNivel? nivel) => nivel switch
+    {
+        null => "Verde (sin declaracion)",
+        SaturacionNivel.Verde => "Verde",
+        SaturacionNivel.Amarilla => "Amarilla",
+        SaturacionNivel.Roja => "Roja",
+        SaturacionNivel.Negra => "Negra",
+        _ => nivel.ToString()!,
+    };
+
+    public static string EstiloSaturacion(SaturacionNivel? nivel) => nivel switch
+    {
+        SaturacionNivel.Amarilla => "background:#fef9c3;border-color:#facc15;color:#713f12",
+        SaturacionNivel.Roja => "background:#fee2e2;border-color:#ef4444;color:#7f1d1d",
+        SaturacionNivel.Negra => "background:#111827;border-color:#111827;color:#fff",
+        _ => "background:#dcfce7;border-color:#22c55e;color:#14532d",
+    };
+
+    public static readonly SaturacionNivel[] NivelesSaturacion = [SaturacionNivel.Verde, SaturacionNivel.Amarilla, SaturacionNivel.Roja, SaturacionNivel.Negra];
 }

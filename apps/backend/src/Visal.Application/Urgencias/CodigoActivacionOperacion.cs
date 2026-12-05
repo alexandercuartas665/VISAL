@@ -83,7 +83,7 @@ public sealed partial class CodigoActivacionService
             };
             db.CodigosActivacion.Add(codigo);
             await alertas.CrearSiNoExisteAsync(db, new CrearAlertaCmd(cmd.Modulo, alertaTipo, AlertaSeveridad.Critica,
-                $"Codigo {tipo.Nombre} activado - {e.Numero}", $"Codigo {tipo.Nombre} activado en {unidad.Nombre}.", e.Id, e.PacienteId, unidad.Id,
+                $"{TituloCodigo(tipo.Nombre)} activado - {e.Numero}", $"{TituloCodigo(tipo.Nombre)} activado en {unidad.Nombre}.", e.Id, e.PacienteId, unidad.Id,
                 codigo.Id, ReferenciaTipoCodigo, JsonSerializer.Serialize(new { codigoId = codigo.Id, tipo = tipo.Codigo }), null, null), ct);
 
             // D29 (F4): sobre una prealerta con box elegido, el box queda reservado (8.1 ReservarAsync).
@@ -151,7 +151,7 @@ public sealed partial class CodigoActivacionService
             };
             db.CodigosActivacion.Add(codigo);
             await alertas.CrearSiNoExisteAsync(db, new CrearAlertaCmd(modulo, tipoAlerta, AlertaSeveridad.Critica,
-                $"Codigo {tipo.Nombre} activado en {unidad.Nombre}", null, null, null, unidad.Id, codigo.Id, ReferenciaTipoCodigo,
+                $"{TituloCodigo(tipo.Nombre)} activado en {unidad.Nombre}", null, null, null, unidad.Id, codigo.Id, ReferenciaTipoCodigo,
                 JsonSerializer.Serialize(new { codigoId = codigo.Id, tipo = tipo.Codigo }), null, null), ct);
             audit.Auditar(db, tenant, "urgencias.codigo_activar", nameof(CodigoActivacion), codigo.Id, null,
                 new { codigo.Tipo, Modulo = codigo.Modulo.ToString(), EpisodioId = (Guid?)null, codigo.UnidadLocationId, DeUnidad = true,
@@ -324,6 +324,10 @@ public sealed partial class CodigoActivacionService
     }
 
     // ---------- helpers ----------
+
+    /// <summary>Ola 5B: los nombres del catalogo ya traen "Codigo ..." (seed); no se repite la palabra en el titulo de la alerta.</summary>
+    public static string TituloCodigo(string nombre) =>
+        nombre.StartsWith("Codigo", StringComparison.OrdinalIgnoreCase) ? nombre : "Codigo " + nombre;
 
     private Guid Actor() => tenant.UserId is Guid u && u != Guid.Empty ? u : throw new InvalidOperationException("No hay un usuario autenticado.");
 

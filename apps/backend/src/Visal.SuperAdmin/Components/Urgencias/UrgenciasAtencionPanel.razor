@@ -1,0 +1,178 @@
+@using Visal.Application.Episodios
+@using Visal.Application.Tenancy
+@using Visal.Application.Urgencias
+@using Visal.Domain.Entities
+@inject IUrgenciasEpisodioService Urg
+@inject IAsignacionService AsigSvc
+@inject IFormDefinitionService FormsSvc
+
+@*
+    Capa 8 Ola 5B (doc 4 seccion 3 IniciarAtencionAsync, wireframe M3 Atencion): tab Atencion del episodio.
+    - Iniciar atencion (urgencias.atender + profesional vinculado): Arrived (D46, critico sin triaje) o Triaged -> InProgress.
+    - Abrir HC (urgencias.atender): HistoriasClinicasModulo con el PacienteContexto del paciente del episodio y EpisodioId
+      (IMP-05). Un NN sin reconciliar no abre HC (F2): el boton explica por que. Prealerta (Planned) tampoco.
+      D-5B: fuera de /atencion el modulo solo ofrece los formatos que el paciente ya usa; para la primera HC el medico elige
+      aqui el formato (catalogo activo, agrupado por tipo, nada cableado) y se pasa como FormatoForzadoCodigo.
+    - E1: casillas de casos sensibles con urgencias.atender + urgencias.ver_casos_sensibles; reusa ActualizarDatosIngresoAsync
+      reenviando los datos actuales tal cual (solo cambian las dos casillas; nota obligatoria).
+*@
+
+<div class="urg-sec" data-testid="urg-ep-atencion">
+    <div class="urg-sec-t"><span>Atencion medica</span></div>
+    <dl class="urg-dl">
+        <dt>Estado</dt><dd>@UrgenciasUi.Estado(Episodio.Episodio.Estado)</dd>
+        <dt>Medico tratante</dt><dd data-testid="urg-ep-tratante">@(Episodio.MedicoTratanteNombre ?? "Sin asignar")</dd>
+        <dt>Historia clinica</dt><dd data-testid="urg-ep-hc">@(Episodio.HistoriaAbiertaId is null ? "Sin historia abierta del episodio" : "Hay una historia abierta del episodio")</dd>
+    </dl>
+    <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:10px; align-items:center">
+        @if (PuedeIniciar)
+        {
+            <button class="btn btn-primary btn-sm" disabled="@_ocupado" @onclick="IniciarAsync" data-testid="urg-ep-iniciar">
+                @(Episodio.Episodio.Estado == EpisodioEstado.Arrived ? "Iniciar atencion (sin triaje)" : "Iniciar atencion")
+            </button>
+        }
+        @if (Permisos.Atender && !Terminal && MotivoSinHc is null)
+        {
+            <select class="form-select form-select-sm" style="max-width:320px" @bind="_formato" data-testid="urg-ep-hc-formato">
+                <option value="">Formato de la historia nueva...</option>
+                @foreach (var g in _formatos.GroupBy(f => string.IsNullOrWhiteSpace(f.Tipo) ? "Sin tipo" : f.Tipo!).OrderBy(g => g.Key))
+                {
+                    <optgroup label="@g.Key">
+                        @foreach (var f in g) { <option value="@f.Codigo">[@f.Codigo] @f.Nombre</option> }
+                    </optgroup>
+                }
+            </select>
+        }
+        @if (Permisos.Atender && !Terminal)
+        {
+            <button class="btn btn-outline-primary btn-sm" disabled="@(_ocupado || MotivoSinHc is not null)" @onclick="AbrirHcAsync" data-testid="urg-ep-abrir-hc">Abrir HC</button>
+            @if (MotivoSinHc is not null) { <small class="text-muted" data-testid="urg-ep-sin-hc">@MotivoSinHc</small> }
+        }
+    </div>
+    @if (Permisos.Atender && ProfesionalId is null && !Terminal)
+    {
+        <small class="text-muted">Tu usuario no esta vinculado a un profesional: no puedes iniciar la atencion.</small>
+    }
+    @if (!Permisos.Atender)
+    {
+        <small class="text-muted">Sin permiso para atender (urgencias.atender).</small>
+    }
+    @if (Episodio.Episodio.Estado == EpisodioEstado.Arrived && PuedeIniciar)
+    {
+        <div class="urg-aviso" style="margin-top:8px">Paciente critico sin triaje: puedes iniciar la atencion ya; el triaje se registra despues (D46).</div>
+    }
+    @if (_error is not null) { <div class="urg-err" style="margin-top:6px" data-testid="urg-ep-atencion-error">@_error</div> }
+    @if (_ok is not null) { <div class="urg-ok" style="margin-top:6px">@_ok</div> }
+</div>
+
+@if (PuedeSensibles)
+{
+    <div class="urg-sec" data-testid="urg-ep-sensibles">
+        <div class="urg-sec-t"><span>Casos sensibles (notificacion obligatoria)</span></div>
+        <div class="urg-grid">
+            <label class="urg-check"><input type="checkbox" @bind="_violencia" data-testid="urg-ep-at-violencia" /> Sospecha de violencia</label>
+            <label class="urg-check"><input type="checkbox" @bind="_suicida" data-testid="urg-ep-at-suicida" /> Conducta suicida</label>
+            <label style="grid-column: 1 / -1"><span class="urg-req">Nota del cambio</span>
+                <input class="form-control form-control-sm" @bind="_notaSensibles" maxlength="500" placeholder="Por que se marca o desmarca (queda en la auditoria)" data-testid="urg-ep-at-nota" />
+            </label>
+        </div>
+        <div style="display:flex; justify-content:flex-end; margin-top:8px">
+            <button class="btn btn-outline-primary btn-sm" disabled="@(_ocupado || !SensiblesCambiaron)" @onclick="GuardarSensiblesAsync" data-testid="urg-ep-at-guardar">Guardar casillas</button>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public UrgenciasEpisodioDto Episodio { get; set; } = default!;
+    [Parameter, EditorRequired] public UrgenciasPermisos Permisos { get; set; } = default!;
+    [Parameter] public Guid? ProfesionalId { get; set; }
+    [Parameter] public EventCallback OnCambio { get; set; }
+    /// <summary>Abre la HC: la pinta el modal del episodio FUERA de su caja (su transform atrapa el position:fixed).</summary>
+    [Parameter] public EventCallback<(PacienteAsignacionDto Paciente, string? FormatoCodigo)> OnAbrirHc { get; set; }
+
+    private bool _ocupado;
+    private string? _error, _ok;
+    private bool _violencia, _suicida;
+    private List<FormDefinitionDto> _formatos = [];
+    private string _formato = "";
+    private string? _notaSensibles;
+    private (Guid, bool, bool) _cargadoDe;
+
+    private bool Terminal => Episodio.Episodio.Estado is EpisodioEstado.Finished or EpisodioEstado.Cancelled or EpisodioEstado.EnteredInError;
+    private bool PuedeIniciar => Permisos.Atender && ProfesionalId is not null
+        && Episodio.Episodio.Estado is EpisodioEstado.Arrived or EpisodioEstado.Triaged;
+    private bool PuedeSensibles => Permisos.Atender && Permisos.VerCasosSensibles && !Terminal && Episodio.Episodio.Estado != EpisodioEstado.Planned;
+    private bool SensiblesCambiaron => _violencia != Episodio.Ingreso.SospechaViolencia || _suicida != Episodio.Ingreso.ConductaSuicida;
+
+    /// <summary>F2: por que no se puede abrir la HC (null = se puede). El servicio lo vuelve a validar al crear.</summary>
+    private string? MotivoSinHc => Episodio.Episodio.Estado == EpisodioEstado.Planned
+        ? "El paciente aun no llega (prealerta): registra la llegada antes de abrir la historia."
+        : Episodio.Episodio.EsNn
+            ? "Paciente NN sin identificar: reconcilia su identidad antes de abrir la historia."
+            : null;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Permisos.Atender)
+        {
+            _formatos = (await FormsSvc.ListAsync()).Where(f => f.Activo).OrderBy(f => f.Nombre, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+    }
+
+    protected override void OnParametersSet()
+    {
+        // Las casillas se reinician solo cuando cambia el episodio o lo guardado (no pisa lo que el usuario esta marcando).
+        var marca = (Episodio.Episodio.Id, Episodio.Ingreso.SospechaViolencia, Episodio.Ingreso.ConductaSuicida);
+        if (marca == _cargadoDe) { return; }
+        _cargadoDe = marca;
+        _violencia = Episodio.Ingreso.SospechaViolencia;
+        _suicida = Episodio.Ingreso.ConductaSuicida;
+    }
+
+    private async Task IniciarAsync()
+    {
+        _ocupado = true;
+        _error = null;
+        _ok = null;
+        try
+        {
+            await Urg.IniciarAtencionAsync(Episodio.Episodio.Id, ProfesionalId!.Value, Permisos.Atender);
+            _ok = "Atencion iniciada: quedaste como medico tratante.";
+            await OnCambio.InvokeAsync();
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+        finally { _ocupado = false; }
+    }
+
+    private async Task AbrirHcAsync()
+    {
+        _error = null;
+        _ok = null;
+        var ctx = await AsigSvc.GetPacienteAsync(Episodio.PacienteId);
+        if (ctx is null) { _error = "No se encontro el paciente del episodio."; return; }
+        // Sin formato elegido el modulo abre igual (consultar o reanudar historias del paciente).
+        await OnAbrirHc.InvokeAsync((ctx, string.IsNullOrEmpty(_formato) ? null : _formato));
+    }
+
+    private async Task GuardarSensiblesAsync()
+    {
+        if ((_notaSensibles ?? "").Trim().Length < 5) { _error = "Escribe la nota del cambio (minimo 5 caracteres)."; return; }
+        _ocupado = true;
+        _error = null;
+        _ok = null;
+        try
+        {
+            var i = Episodio.Ingreso;
+            // Se reenvian los datos actuales tal cual: el servicio solo audita urgencias.datos_ingreso si cambiaron (D-4B-4).
+            await Urg.ActualizarDatosIngresoAsync(new DatosIngresoCmd(Episodio.Episodio.Id, i.MotivoConsulta, i.MecanismoLlegada,
+                i.AmbulanciaEmpresa, i.AmbulanciaPlaca, i.InstitucionRemitente, i.NumeroRemision, i.AcompananteNombre, i.AcompananteParentesco,
+                i.AcompananteTelefono, i.MenorSinAcompanante, i.PacientePrivadoLibertad, i.CustodiaEntidad, i.Observaciones,
+                _notaSensibles!.Trim(), _violencia, _suicida, Permisos.VerCasosSensibles));
+            _notaSensibles = null;
+            _ok = "Casillas guardadas.";
+            await OnCambio.InvokeAsync();
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+        finally { _ocupado = false; }
+    }
+}

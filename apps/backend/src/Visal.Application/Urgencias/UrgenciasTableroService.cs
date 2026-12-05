@@ -88,6 +88,9 @@ public sealed class UrgenciasTableroService(
             .OrderBy(e => ingresos.GetValueOrDefault(e.Id)?.LlegadaEn ?? e.FechaInicio).Select(Card).ToList();
         var enEspera = EnEspera(episodios.Where(e => e.Estado == EpisodioEstado.Triaged && e.UbicacionActualId == null && niveles.ContainsKey(e.Id))
             .Select(Card).ToList(), politica.OrdenNivelesAscendente);
+        // Ola 5B: en atencion sin box (D46: critico atendido sin box) no cae en ninguna columna; va aparte en la de boxes.
+        var enAtencionSinBox = episodios.Where(e => e.Estado == EpisodioEstado.InProgress && e.UbicacionActualId == null)
+            .OrderBy(e => ingresos.GetValueOrDefault(e.Id)?.LlegadaEn ?? e.FechaInicio).Select(Card).ToList();
         var porBox = episodios.Where(e => e.UbicacionActualId != null).GroupBy(e => e.UbicacionActualId!.Value)
             .ToDictionary(g => g.Key, g => g.First());
         var boxes = ocupables.Select(l => new UrgenciasTableroBoxDto(l.Id, l.Codigo ?? l.Nombre, l.Estado, l.EstadoDesde, l.EstadoMotivo,
@@ -101,7 +104,7 @@ public sealed class UrgenciasTableroService(
             prealertas, pendientes, enEspera, boxes, Array.Empty<UrgenciasTableroCardDto>(), politica.HabilitadoProduccion,
             alertas, politica.TableroRefrescoSeg, ObjetivoKpi(politica.KpiUmbralesJson, "llegadaTriajeP75Min"),
             saturacionVigente is null ? null : SaturacionService.Dto(saturacionVigente),
-            await SaturacionService.CalcularAsync(db, unidadLocationId, politica, ct, ahora));
+            await SaturacionService.CalcularAsync(db, unidadLocationId, politica, ct, ahora), enAtencionSinBox);
     }
 
     /// <summary>Recursos ocupables activos de la unidad: hijos directos (boxes) y nietos bajo habitaciones (mismo criterio que la 8.1).</summary>

@@ -78,4 +78,6 @@ public sealed record UrgenciasTableroDto(Guid UnidadLocationId, string UnidadNom
     int? LlegadaTriajeObjetivoMin = null,
     // Ola 5A (F10): nivel vigente (null = Verde sin declaracion) y calculo actual de la unidad.
     EventoSaturacionDto? SaturacionVigente = null,
-    SaturacionCalculoDto? SaturacionCalculo = null);
+    SaturacionCalculoDto? SaturacionCalculo = null,
+    // Ola 5B (D-4A-8: opcional al final): episodios en atencion (InProgress) sin box de la unidad.
+    IReadOnlyList<UrgenciasTableroCardDto>? EnAtencionSinBox = null);

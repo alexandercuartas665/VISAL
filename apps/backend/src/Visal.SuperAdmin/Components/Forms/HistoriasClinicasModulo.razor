@@ -858,12 +858,35 @@
         </div>
         <div class="rips-modal-body">
             <div class="rips-intro">
-                Selecciona los dos datos obligatorios de la Resolucion 202/2021 de MinSalud.
-                La Via de ingreso se toma automaticamente de la Asignacion del servicio.
+                @if (ViaDesdeEpisodio)
+                {
+                    <text>Selecciona los datos obligatorios de la Resolucion 202/2021 de MinSalud. La historia nace desde el episodio
+                    de urgencias (sin Asignacion), por eso aqui se elige tambien la Via de ingreso.</text>
+                }
+                else
+                {
+                    <text>Selecciona los dos datos obligatorios de la Resolucion 202/2021 de MinSalud.
+                    La Via de ingreso se toma automaticamente de la Asignacion del servicio.</text>
+                }
                 Estos datos quedan atados a la Historia Clinica y no pueden cambiar despues.
             </div>
 
             @if (_ripsError is not null) { <div class="ase-alert" style="margin-bottom:12px;">@_ripsError</div> }
+
+            @if (ViaDesdeEpisodio)
+            {
+                @* IMP-05 (Capa 8 Ola 5B, O5 nivel4): sin Asignacion la Via viaja en el request; solo en este camino. *@
+                <div class="rips-row">
+                    <label class="rips-lbl">Via de ingreso al servicio de salud <span class="rips-req">*</span></label>
+                    <select class="form-select" @bind="_ripsViaCod" data-testid="hc-rips-via">
+                        <option value="">-- Selecciona --</option>
+                        @foreach (var v in _ripsVias)
+                        {
+                            <option value="@v.Codigo">@v.Codigo - @v.Nombre</option>
+                        }
+                    </select>
+                </div>
+            }
 
             <div class="rips-row">
                 <label class="rips-lbl">Finalidad de la consulta <span class="rips-req">*</span></label>
@@ -1657,6 +1680,9 @@
     /// <summary>IMP-05 (Capa 8 Ola 5A): episodio canonico (urgencias) al que se vincula la HC que se CREA desde
     /// aqui. Solo se pasa al crear; el servicio lo valida. Null = comportamiento de siempre.</summary>
     [Parameter] public Guid? EpisodioId { get; set; }
+
+    /// <summary>IMP-05 (Ola 5B): HC desde el episodio sin turno = la Via de ingreso se elige en el modal RIPS.</summary>
+    private bool ViaDesdeEpisodio => EpisodioId is not null && AsignacionTurnoId is null;
 
     /// <summary>Numero de sesion GLOBAL por asignacion (nGlobal cronologico
     /// del turno dentro de la asignacion, base 1). Es el "Sesion N" que la
@@ -3074,6 +3100,13 @@
             _ripsError = "Selecciona Finalidad y Causa externa para continuar.";
             return;
         }
+        // IMP-05 (Ola 5B): desde el episodio de urgencias no hay Asignacion; la Via la elige el profesional.
+        var viaEpisodio = ViaDesdeEpisodio ? _ripsVias.FirstOrDefault(v => v.Codigo == _ripsViaCod) : null;
+        if (ViaDesdeEpisodio && viaEpisodio is null)
+        {
+            _ripsError = "Selecciona la Via de ingreso para continuar.";
+            return;
+        }
         if (PacienteActivo is not PacienteAsignacionDto p) { _showRipsModal = false; return; }
         var fid = _ripsFormatoPendiente;
         if (fid == Guid.Empty) { _showRipsModal = false; return; }
@@ -3124,7 +3157,7 @@
                     p.Id, fid, SerializeValores(_valores), especialista, miProf,
                     // Via se pasa vacia: el backend la resuelve desde la Asignacion
                     // via AsignacionTurnoId como snapshot inmutable.
-                    RipsViaIngresoCodigo: null, RipsViaIngresoNombre: null,
+                    RipsViaIngresoCodigo: viaEpisodio?.Codigo, RipsViaIngresoNombre: viaEpisodio?.Nombre,
                     fin.Codigo, fin.Nombre,
                     cau.Codigo, cau.Nombre,
                     SesionId: null,

@@ -523,6 +523,34 @@ public sealed class Ola5AServicioTests
         Assert.Equal(33.33m, t.SaturacionCalculo!.OcupacionPct);
     }
 
+    /// <summary>Ola 5B: un critico atendido sin box (D46) sale en EnAtencionSinBox y en ninguna otra columna; ubicado, pasa al box.</summary>
+    [Fact]
+    public async Task Ola5B_tablero_lista_en_atencion_sin_box_y_al_ubicarlo_pasa_al_box()
+    {
+        var m = await MontarAsync();
+        var ep = await m.K.LlegadoAsync(m.Suc.Id, m.Unidad);
+        await m.K.Urgencias.IniciarAtencionAsync(ep, m.Medico, true);
+
+        var t = await m.K.Tablero.GetTableroAsync(m.Unidad);
+        var card = Assert.Single(t.EnAtencionSinBox!);
+        Assert.Equal((ep, "MEDICO URGENCIAS", (int?)null), (card.EpisodioId, card.MedicoTratanteNombre, card.NivelFinal));
+        Assert.Empty(t.PendientesTriaje);
+        Assert.Empty(t.EnEspera);
+        Assert.All(t.Boxes, b => Assert.Null(b.Ocupante));
+
+        await m.K.Urgencias.UbicarAsync(new UbicarCmd(ep, m.Boxes[1], null));
+        t = await m.K.Tablero.GetTableroAsync(m.Unidad);
+        Assert.Empty(t.EnAtencionSinBox!);
+        Assert.Equal(ep, t.Boxes.Single(b => b.LocationId == m.Boxes[1]).Ocupante!.EpisodioId);
+    }
+
+    /// <summary>Ola 5B (hallazgo del smoke): el titulo de la alerta no repite "Codigo" cuando el catalogo ya lo trae.</summary>
+    [Theory]
+    [InlineData("Codigo desastre (multiples victimas)", "Codigo desastre (multiples victimas)")]
+    [InlineData("SEPSIS", "Codigo SEPSIS")]
+    public void Ola5B_titulo_del_codigo_sin_palabra_repetida(string nombre, string esperado) =>
+        Assert.Equal(esperado, CodigoActivacionService.TituloCodigo(nombre));
+
     [Fact]
     public async Task F12_aislamiento_por_tenant_en_codigos_y_saturacion()
     {

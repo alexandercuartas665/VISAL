@@ -7,8 +7,10 @@
 @using Visal.Application.Tenancy
 @using Visal.Application.Urgencias
 @using Visal.Domain.Entities
+@using Visal.Domain.Urgencias
 @using Visal.SuperAdmin.Components.Urgencias
 @inject ISucursalService Sucursales
+@inject ICodigoActivacionService CodigosSvc
 @inject ILocationService Locations
 @inject IUrgenciasTableroService TableroSvc
 @inject ITenantContext Tenant
@@ -20,7 +22,11 @@
     = episodios.reconciliar_nn / episodios.autorizar_reconciliar_nn (dos usuarios, lo impone el servicio).
     Ola 4B: banda de alertas (O4: solo episodios abiertos) con acuse; [Triar] abre el episodio en el tab Triaje (E5);
     refresco cada TableroRefrescoSeg de la politica de la sede (C12), todo el tick dentro del try y el timer detenido
-    antes de liberarlo (cierra O2 de la 3B). Codigos, saturacion y KPIs llegan en las Olas 5-7.
+    antes de liberarlo (cierra O2 de la 3B). KPIs llegan en la Ola 7.
+    Ola 5B: indicador de saturacion en la cabecera ("Verde (sin declaracion)" sin fila vigente, O6) que abre el tab
+    Saturacion; boton [Codigo] (urgencias.codigos) que abre el tab Codigos de la unidad; tabs Codigos (del dia, codigos de
+    unidad) y Saturacion (calculo, declarar, historial). O3 de la 4B: una alerta de unidad sin episodio abre el tab segun su
+    tipo (SaturacionCambio -> Saturacion; CodigoActivado -> Codigos). Chips de codigo con el nombre del catalogo (D-5A-11).
 *@
 
 <PageTitle>Urgencias - Visal</PageTitle>
@@ -48,6 +54,18 @@
                         @foreach (var u in _unidades) { <option value="@u.Id">@u.Nombre</option> }
                     </select>
                 </label>
+            }
+            @if (_unidadId is not null && _tablero is not null)
+            {
+                <button class="urg-chip urg-sat-chip" style="@UrgenciasUi.EstiloSaturacion(_tablero.SaturacionVigente?.Nivel)" @onclick='() => _tab = "saturacion"'
+                        title="Saturacion de la unidad" data-testid="urg-head-saturacion">
+                    Saturacion: @UrgenciasUi.Saturacion(_tablero.SaturacionVigente?.Nivel)
+                    @if (_tablero.SaturacionCalculo is { } calc) { <span> - @calc.OcupacionPct.ToString("0")%</span> }
+                </button>
+            }
+            @if (_perm.Codigos && _unidadId is not null)
+            {
+                <button class="btn btn-outline-danger btn-sm" @onclick='() => _tab = "codigos"' data-testid="urg-btn-codigo">Codigo</button>
             }
             @if (_perm.Admitir && _unidadId is not null)
             {
@@ -92,6 +110,10 @@ else
         <button class="urg-tab @(_tab == "prealertas" ? "sel" : "")" role="tab" @onclick='() => _tab = "prealertas"' data-testid="urg-tab-prealertas">
             Prealertas @if (_tablero is { Prealertas.Count: > 0 }) { <span class="urg-badge">@_tablero.Prealertas.Count</span> }
         </button>
+        <button class="urg-tab @(_tab == "codigos" ? "sel" : "")" role="tab" @onclick='() => _tab = "codigos"' data-testid="urg-tab-codigos">
+            Codigos @if (_tablero is { Contadores.CodigosActivos: > 0 }) { <span class="urg-badge">@_tablero.Contadores.CodigosActivos</span> }
+        </button>
+        <button class="urg-tab @(_tab == "saturacion" ? "sel" : "")" role="tab" @onclick='() => _tab = "saturacion"' data-testid="urg-tab-saturacion">Saturacion</button>
         <span class="urg-tab-info">@(_tablero is null ? "" : "Actualizado " + UrgenciasUi.Hora(_tablero.GeneradoEn))</span>
     </div>
 
@@ -104,8 +126,15 @@ else
             <UrgenciasPrealertas Tablero="_tablero" Ahora="_ahora" Permisos="_perm" OnAbrir="AbrirEpisodio"
                                  OnLlego="id => AbrirLlegada(id)" OnCambio="RecargarAsync" />
             break;
+        case "codigos":
+            <UrgenciasCodigosPanel UnidadId="_unidadId.Value" Permisos="_perm" Version="_version" OnCambio="RecargarAsync" />
+            break;
+        case "saturacion":
+            <UrgenciasSaturacionPanel UnidadId="_unidadId.Value" Permisos="_perm" Vigente="_tablero?.SaturacionVigente" Calculo="_tablero?.SaturacionCalculo"
+                                      OnCambio="RecargarAsync" />
+            break;
         default:
-            <UrgenciasTablero Tablero="_tablero" Ahora="_ahora" Permisos="_perm" OnAbrir="AbrirEpisodio" OnTriar="AbrirTriaje" OnCambio="RecargarAsync" />
+            <UrgenciasTablero Tablero="_tablero" Ahora="_ahora" Permisos="_perm" NombresCodigo="_nombresCodigo" OnAbrir="AbrirEpisodio" OnTriar="AbrirTriaje" OnCambio="RecargarAsync" />
             break;
     }
 }
@@ -121,7 +150,7 @@ else
 }
 @if (_episodioId is Guid eid && _perm is not null)
 {
-    <UrgenciasEpisodioModal EpisodioId="eid" Permisos="_perm" SedeId="_sedeId" ProfesionalId="_admisorId" TabInicial="@_episodioTab"
+    <UrgenciasEpisodioModal EpisodioId="eid" Permisos="_perm" SedeId="_sedeId" ProfesionalId="_admisorId" TabInicial="@_episodioTab" NombresCodigo="_nombresCodigo"
                             OnCerrar="() => _episodioId = null" OnCambio="RecargarAsync" />
 }
 
@@ -208,6 +237,12 @@ else
     .urg-alerta-off { opacity: .65; }
     .urg-alerta-h { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; flex-wrap: wrap; }
     .urg-alerta-acuse { display: flex; gap: 6px; align-items: center; margin-top: 6px; }
+    .urg-hc-backdrop { position: fixed; inset: 0; background: rgba(15,23,42,.55); z-index: 1090; }
+    .urg-hc-modal { position: fixed; inset: 2vh 2vw; background: #fff; border-radius: 12px; z-index: 1091; display: flex; flex-direction: column;
+        box-shadow: 0 20px 60px rgba(15,23,42,.3); }
+    .urg-hc-body { padding: 12px 16px; overflow: auto; flex: 1; }
+    .urg-sat-chip { font-size: 12px; padding: 3px 10px; cursor: pointer; align-self: center; }
+    .urg-chip-codigo { border-color: #fca5a5; color: #fff; background: #b91c1c; }
     .urg-aviso { font-size: 12.5px; color: #92400e; background: #fff7ed; border: 1px solid #fdba74; border-radius: 6px; padding: 6px 10px; }
 </style>
 
@@ -232,6 +267,8 @@ else
     private Guid? _episodioId;
     private string? _episodioTab;
     private int _refrescoSeg;
+    private int _version;
+    private IReadOnlyDictionary<string, string> _nombresCodigo = new Dictionary<string, string>();
     private bool _dispuesto;
 
     protected override async Task OnInitializedAsync()
@@ -245,6 +282,8 @@ else
             _admisorId = Guid.TryParse(user.FindFirst("profesional_id")?.Value, out var p) ? p : null;
             _sedes = (await Sucursales.ListAsync(soloActivas: true)).OrderBy(s => s.Nombre, StringComparer.OrdinalIgnoreCase).ToList();
             _sedeId = _sedes.FirstOrDefault(s => s.Id == Tenant.SucursalId)?.Id ?? _sedes.FirstOrDefault()?.Id;
+            _nombresCodigo = (await CodigosSvc.ListarTiposAsync(soloActivos: false))
+                .GroupBy(t => t.Codigo, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First().Nombre, StringComparer.OrdinalIgnoreCase);
             await CargarUnidadesAsync();
             await RecargarAsync();
             _timer = new Timer(_ => _ = InvokeAsync(TickAsync), null, Timeout.Infinite, Timeout.Infinite);
@@ -280,6 +319,7 @@ else
         try
         {
             _tablero = await TableroSvc.GetTableroAsync(u);
+            _version++;
             _ahora = _tablero.GeneradoEn;
             _error = null;
             ProgramarTimer();
@@ -343,8 +383,14 @@ else
 
     private void AbrirAlerta(AlertaClinicaDto a)
     {
-        if (a.EpisodioId is not Guid id) { return; }
-        _episodioTab = "alertas";
+        if (a.EpisodioId is not Guid id)
+        {
+            // O3 de la 4B: alerta de la unidad sin episodio -> el tab de la pagina segun su tipo.
+            if (a.Tipo == UrgenciasAlertaTipos.SaturacionCambio) { _tab = "saturacion"; }
+            else if (a.Tipo == UrgenciasAlertaTipos.CodigoActivado) { _tab = "codigos"; }
+            return;
+        }
+        _episodioTab = a.Tipo == UrgenciasAlertaTipos.CodigoActivado ? "codigos" : "alertas";
         _episodioId = id;
     }
 

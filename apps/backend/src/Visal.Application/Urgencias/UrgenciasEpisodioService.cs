@@ -1,0 +1,630 @@
+using System.Text.Json.Nodes;
+using Microsoft.EntityFrameworkCore;
+using Visal.Application.Common;
+using Visal.Application.Episodios;
+using Visal.Application.Plataforma.Acceso;
+using Visal.Domain.Entities;
+using Visal.Domain.Episodios;
+
+namespace Visal.Application.Urgencias;
+
+/// <summary>
+/// Capa 8 Ola 3A. Cada accion abre UNA transaccion (contexto corto de la factory) y compone la Fase 8.1 con sus
+/// sobrecargas db (doc 4 seccion 3, D16). La 8.1 no se modifica (B7): esta capa escribe sobre Episodio solo lo que
+/// el alcance aprobado le asigna (P1 identificar la prealerta NN, P2 UnidadActualId al abrir, motivo de consulta).
+/// </summary>
+public sealed class UrgenciasEpisodioService(
+    IApplicationDbContextFactory dbFactory,
+    ITenantContext tenant,
+    IAuditWriter audit,
+    TimeProvider clock,
+    IEpisodioService episodios,
+    IEpisodioUbicacionService ubicaciones,
+    IConsecutivoService consecutivos) : IUrgenciasEpisodioService
+{
+    public const string ClaveReconciliacion = "reconciliacionPendiente";
+    private const int MotivoConsultaMin = 3;
+    private const int NotaMin = 5;
+
+    private static readonly TimeZoneInfo Bogota = ResolverBogota();
+
+    private static TimeZoneInfo ResolverBogota()
+    {
+        try { return TimeZoneInfo.FindSystemTimeZoneById("America/Bogota"); }
+        catch (TimeZoneNotFoundException) { return TimeZoneInfo.FindSystemTimeZoneById("SA Pacific Standard Time"); }
+    }
+
+    private async Task<T> EnTransaccion<T>(Func<IApplicationDbContext, Task<T>> accion, CancellationToken ct)
+    {
+        using var db = dbFactory.Create();
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var r = await accion(db);
+        await tx.CommitAsync(ct);
+        return r;
+    }
+
+    // ---------- prealerta ----------
+
+    public async Task<UrgenciasEpisodioDto> PrealertarAsync(PrealertaCmd cmd, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(cmd);
+        if (cmd.EtaMinutos is < 0) throw new InvalidOperationException("El tiempo estimado de llegada no puede ser negativo.");
+        if (cmd.PacienteId is not null && cmd.EsNn)
+            throw new InvalidOperationException("Una prealerta NN no lleva paciente: se crea el paciente provisional.");
+        var id = await EnTransaccion(async db =>
+        {
+            var tenantId = EpisodiosDb.Tenant(tenant);
+            await ValidarUnidadAsync(db, cmd.UnidadLocationId, cmd.SucursalId, ct);
+            // P1: sin paciente identificado la prealerta nace sobre un NN provisional (Episodio.PacienteId no es nulable).
+            var esNn = cmd.PacienteId is null;
+            var pacienteId = cmd.PacienteId ?? await CrearPacienteNnAsync(db, tenantId, cmd.NnDescripcion, ct);
+            var ahora = clock.GetUtcNow();
+            var ep = await episodios.AbrirAsync(db, new AbrirEpisodioCmd(pacienteId, EpisodioTipo.Urgencias, cmd.SucursalId,
+                EpisodioEstado.Planned, EpisodioPrioridad.Urgente, null, TipoIngresoDe(cmd.Mecanismo), null, null, esNn, null, null, null), ct);
+            var entidad = await db.Episodios.FirstAsync(e => e.Id == ep.Id, ct);
+            entidad.UnidadActualId = cmd.UnidadLocationId;   // P2 (a)
+            var ingreso = new UrgenciasIngreso
+            {
+                TenantId = tenantId,
+                EpisodioId = ep.Id,
+                MecanismoLlegada = cmd.Mecanismo,
+                AmbulanciaEmpresa = Txt(cmd.AmbulanciaEmpresa),
+                AmbulanciaPlaca = Txt(cmd.AmbulanciaPlaca)?.ToUpperInvariant(),
+                InstitucionRemitente = Txt(cmd.InstitucionRemitente),
+                PrealertaEn = ahora,
+                EtaMinutos = cmd.EtaMinutos,
+                PrealertaResumen = Txt(cmd.PrealertaResumen),
+            };
+            db.UrgenciasIngresos.Add(ingreso);
+            audit.Auditar(db, tenant, "urgencias.prealerta.crear", nameof(Episodio), ep.Id, null,
+                new { ep.Numero, PacienteId = pacienteId, EsNn = esNn, cmd.UnidadLocationId, Mecanismo = cmd.Mecanismo.ToString(), cmd.EtaMinutos }, tenantId);
+            await db.SaveChangesAsync(ct);
+            return ep.Id;
+        }, ct);
+        return (await GetAsync(id, ct))!;
+    }
+
+    // ---------- llegada ----------
+
+    public async Task<UrgenciasEpisodioDto> RegistrarLlegadaAsync(LlegadaCmd cmd, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(cmd);
+        var motivo = Txt(cmd.MotivoConsulta);
+        if (motivo is null || motivo.Length < MotivoConsultaMin)
+            throw new InvalidOperationException($"Indica el motivo de consulta (minimo {MotivoConsultaMin} caracteres).");
+        if (cmd.PacienteId is not null && cmd.EsNn)
+            throw new InvalidOperationException("Una llegada NN no lleva paciente: se crea el paciente provisional.");
+        if (cmd.PacienteId is null && !cmd.EsNn && cmd.EpisodioPrealertaId is null)
+            throw new InvalidOperationException("Selecciona el paciente o marca la llegada como NN.");
+        var ahora = clock.GetUtcNow();
+        var llegadaEn = (cmd.LlegadaEn ?? ahora).ToUniversalTime();
+        if (llegadaEn > ahora.AddMinutes(1)) throw new InvalidOperationException("La hora de llegada no puede ser futura.");
+
+        var id = await EnTransaccion(async db =>
+        {
+            var tenantId = EpisodiosDb.Tenant(tenant);
+            await ValidarUnidadAsync(db, cmd.UnidadLocationId, cmd.SucursalId, ct);
+            Guid episodioId;
+            UrgenciasIngreso ingreso;
+            if (cmd.EpisodioPrealertaId is Guid prealertaId)
+            {
+                var e = await db.Episodios.FirstOrDefaultAsync(x => x.Id == prealertaId, ct)
+                    ?? throw new InvalidOperationException("La prealerta no existe.");
+                if (e.Tipo != EpisodioTipo.Urgencias || e.Estado != EpisodioEstado.Planned)
+                    throw new InvalidOperationException("El episodio no es una prealerta pendiente de urgencias.");
+                if (e.SucursalId != cmd.SucursalId) throw new InvalidOperationException("La prealerta es de otra sede.");
+                ingreso = await db.UrgenciasIngresos.FirstOrDefaultAsync(i => i.EpisodioId == e.Id, ct)
+                    ?? throw new InvalidOperationException("La prealerta no tiene datos de ingreso.");
+                if (ingreso.PrealertaEn is DateTimeOffset pre && llegadaEn < pre)
+                    throw new InvalidOperationException("La hora de llegada no puede ser anterior a la prealerta.");
+                await IdentificarSiCorrespondeAsync(db, e, cmd, tenantId, ct);
+                e.MotivoConsulta = motivo;
+                e.UnidadActualId = cmd.UnidadLocationId;
+                await episodios.CambiarEstadoAsync(db, new CambiarEstadoEpisodioCmd(e.Id, EpisodioEstado.Arrived, "Llegada de la prealerta"), ct);
+                if (cmd.AdmisorProfesionalId is Guid adm)
+                    await episodios.AgregarParticipanteAsync(db, new AgregarParticipanteCmd(e.Id, adm, ParticipanteRol.Admisor, llegadaEn), ct);
+                episodioId = e.Id;
+            }
+            else
+            {
+                var pacienteId = cmd.PacienteId ?? await CrearPacienteNnAsync(db, tenantId, cmd.NnDescripcion, ct);
+                var ep = await episodios.AbrirAsync(db, new AbrirEpisodioCmd(pacienteId, EpisodioTipo.Urgencias, cmd.SucursalId,
+                    EpisodioEstado.Arrived, EpisodioPrioridad.Urgente, motivo, TipoIngresoDe(cmd.Mecanismo), null, null, cmd.EsNn, null, null,
+                    cmd.AdmisorProfesionalId), ct);
+                var e = await db.Episodios.FirstAsync(x => x.Id == ep.Id, ct);
+                e.UnidadActualId = cmd.UnidadLocationId;   // P2 (a)
+                ingreso = new UrgenciasIngreso { TenantId = tenantId, EpisodioId = ep.Id };
+                db.UrgenciasIngresos.Add(ingreso);
+                episodioId = ep.Id;
+            }
+
+            ingreso.MecanismoLlegada = cmd.Mecanismo;
+            ingreso.LlegadaEn = llegadaEn;
+            ingreso.AcompananteNombre = Txt(cmd.AcompananteNombre);
+            ingreso.AcompananteParentesco = Txt(cmd.AcompananteParentesco);
+            ingreso.AcompananteTelefono = Txt(cmd.AcompananteTelefono);
+            ingreso.MenorSinAcompanante = cmd.MenorSinAcompanante;
+            ingreso.PacientePrivadoLibertad = cmd.PacientePrivadoLibertad;
+            ingreso.CustodiaEntidad = Txt(cmd.CustodiaEntidad);
+            // Los datos de la ambulancia y la remision de la prealerta se conservan si la llegada no los trae.
+            ingreso.AmbulanciaEmpresa = Txt(cmd.AmbulanciaEmpresa) ?? ingreso.AmbulanciaEmpresa;
+            ingreso.AmbulanciaPlaca = Txt(cmd.AmbulanciaPlaca)?.ToUpperInvariant() ?? ingreso.AmbulanciaPlaca;
+            ingreso.InstitucionRemitente = Txt(cmd.InstitucionRemitente) ?? ingreso.InstitucionRemitente;
+            ingreso.NumeroRemision = Txt(cmd.NumeroRemision) ?? ingreso.NumeroRemision;
+            audit.Auditar(db, tenant, "urgencias.llegada", nameof(Episodio), episodioId,
+                cmd.EpisodioPrealertaId is null ? null : new { Estado = nameof(EpisodioEstado.Planned) },
+                new { Estado = nameof(EpisodioEstado.Arrived), LlegadaEn = llegadaEn, Mecanismo = cmd.Mecanismo.ToString(), cmd.UnidadLocationId,
+                    cmd.MenorSinAcompanante, cmd.PacientePrivadoLibertad, DesdePrealerta = cmd.EpisodioPrealertaId is not null },
+                tenantId);
+            await db.SaveChangesAsync(ct);
+            return episodioId;
+        }, ct);
+        return (await GetAsync(id, ct))!;
+    }
+
+    /// <summary>
+    /// P1: la prealerta NN llega identificada (aun Planned, sin datos clinicos): el episodio pasa al paciente real y el
+    /// provisional queda inactivo. Una prealerta ya identificada no cambia de paciente.
+    /// </summary>
+    private async Task IdentificarSiCorrespondeAsync(IApplicationDbContext db, Episodio e, LlegadaCmd cmd, Guid tenantId, CancellationToken ct)
+    {
+        if (!e.EsNn)
+        {
+            if (cmd.EsNn) throw new InvalidOperationException("La prealerta ya tiene un paciente identificado.");
+            if (cmd.PacienteId is Guid otro && otro != e.PacienteId)
+                throw new InvalidOperationException("La prealerta ya tiene un paciente identificado; no se cambia al registrar la llegada.");
+            return;
+        }
+        if (cmd.PacienteId is not Guid realId) return;   // sigue NN: la identidad se reconcilia despues (P4)
+        if (realId == e.PacienteId) throw new InvalidOperationException("El paciente real debe ser distinto del provisional.");
+        var real = await db.Pacientes.FirstOrDefaultAsync(p => p.Id == realId, ct)
+            ?? throw new InvalidOperationException("El paciente no existe.");
+        if (!real.Activo) throw new InvalidOperationException("El paciente esta inactivo.");
+        if (string.Equals(real.TipoDocumento, "NN", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Selecciona un paciente identificado, no otro NN.");
+        if (await db.Episodios.AnyAsync(x => x.PacienteId == realId && x.Tipo == EpisodioTipo.Urgencias && x.SucursalId == e.SucursalId
+                && x.Activo && x.Id != e.Id && x.Estado != EpisodioEstado.Finished && x.Estado != EpisodioEstado.Cancelled
+                && x.Estado != EpisodioEstado.EnteredInError, ct))
+            throw new InvalidOperationException("El paciente ya tiene un episodio de urgencias abierto en esta sede.");
+        var provisional = await db.Pacientes.FirstAsync(p => p.Id == e.PacienteId, ct);
+        var antes = new { PacienteId = provisional.Id, e.EsNn, e.NnTemporalId };
+        e.PacienteId = real.Id;
+        e.EsNn = false;
+        e.NnTemporalId = null;
+        provisional.Activo = false;
+        audit.Auditar(db, tenant, "urgencias.prealerta.identificar", nameof(Episodio), e.Id, antes,
+            new { PacienteId = real.Id, EsNn = false, ProvisionalInactivado = provisional.Id }, tenantId);
+    }
+
+    // ---------- datos de ingreso ----------
+
+    public async Task<UrgenciasEpisodioDto> ActualizarDatosIngresoAsync(DatosIngresoCmd cmd, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(cmd);
+        var nota = Obligatorio(cmd.Nota, NotaMin, "corregir los datos de ingreso");
+        var motivo = Txt(cmd.MotivoConsulta);
+        if (motivo is not null && motivo.Length < MotivoConsultaMin)
+            throw new InvalidOperationException($"El motivo de consulta debe tener minimo {MotivoConsultaMin} caracteres.");
+        await EnTransaccion(async db =>
+        {
+            var tenantId = EpisodiosDb.Tenant(tenant);
+            var e = await EpisodioUrgenciasAsync(db, cmd.EpisodioId, ct);
+            if (EpisodioTransicionValidator.EsTerminal(e.Estado))
+                throw new InvalidOperationException("El episodio esta cerrado; sus datos de ingreso ya no se editan.");
+            var i = await db.UrgenciasIngresos.FirstAsync(x => x.EpisodioId == e.Id, ct);
+            var antes = Datos(e, i);
+            e.MotivoConsulta = motivo ?? e.MotivoConsulta;
+            i.MecanismoLlegada = cmd.MecanismoLlegada;
+            i.AmbulanciaEmpresa = Txt(cmd.AmbulanciaEmpresa);
+            i.AmbulanciaPlaca = Txt(cmd.AmbulanciaPlaca)?.ToUpperInvariant();
+            i.InstitucionRemitente = Txt(cmd.InstitucionRemitente);
+            i.NumeroRemision = Txt(cmd.NumeroRemision);
+            i.AcompananteNombre = Txt(cmd.AcompananteNombre);
+            i.AcompananteParentesco = Txt(cmd.AcompananteParentesco);
+            i.AcompananteTelefono = Txt(cmd.AcompananteTelefono);
+            i.MenorSinAcompanante = cmd.MenorSinAcompanante;
+            i.PacientePrivadoLibertad = cmd.PacientePrivadoLibertad;
+            i.CustodiaEntidad = Txt(cmd.CustodiaEntidad);
+            i.Observaciones = Txt(cmd.Observaciones);
+            var despues = Datos(e, i);
+            if (Equals(antes, despues)) return true;
+            audit.Auditar(db, tenant, "urgencias.datos_ingreso", nameof(UrgenciasIngreso), i.Id, antes, despues, tenantId, nota);
+            await db.SaveChangesAsync(ct);
+            return true;
+        }, ct);
+        return (await GetAsync(cmd.EpisodioId, ct))!;
+    }
+
+    private static DatosIngresoAuditados Datos(Episodio e, UrgenciasIngreso i) => new(e.MotivoConsulta, i.MecanismoLlegada.ToString(),
+        i.AmbulanciaEmpresa, i.AmbulanciaPlaca, i.InstitucionRemitente, i.NumeroRemision, i.AcompananteNombre, i.AcompananteParentesco,
+        i.AcompananteTelefono, i.MenorSinAcompanante, i.PacientePrivadoLibertad, i.CustodiaEntidad, i.Observaciones);
+
+    private sealed record DatosIngresoAuditados(string? MotivoConsulta, string Mecanismo, string? AmbulanciaEmpresa, string? AmbulanciaPlaca,
+        string? InstitucionRemitente, string? NumeroRemision, string? AcompananteNombre, string? AcompananteParentesco, string? AcompananteTelefono,
+        bool MenorSinAcompanante, bool PacientePrivadoLibertad, string? CustodiaEntidad, string? Observaciones);
+
+    // ---------- box ----------
+
+    public async Task<UrgenciasEpisodioDto> UbicarAsync(UbicarCmd cmd, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(cmd);
+        await EnTransaccion(async db =>
+        {
+            var tenantId = EpisodiosDb.Tenant(tenant);
+            var e = await EpisodioUrgenciasAsync(db, cmd.EpisodioId, ct);
+            if (e.Estado == EpisodioEstado.Planned) throw new InvalidOperationException("Registra la llegada antes de ubicar al paciente.");
+            await ValidarBoxAsync(db, cmd.BoxLocationId, e.SucursalId, ct);
+            var antes = new { e.UnidadActualId, e.UbicacionActualId };
+            await ubicaciones.OcuparAsync(db, new OcuparUbicacionCmd(e.Id, cmd.BoxLocationId, UbicacionMotivo.Ingreso, Txt(cmd.Nota)), ct);
+            audit.Auditar(db, tenant, "urgencias.ubicar", nameof(Episodio), e.Id, antes, new { e.UnidadActualId, e.UbicacionActualId }, tenantId, Txt(cmd.Nota));
+            await db.SaveChangesAsync(ct);
+            return true;
+        }, ct);
+        return (await GetAsync(cmd.EpisodioId, ct))!;
+    }
+
+    public async Task<UrgenciasEpisodioDto> MoverAsync(MoverBoxCmd cmd, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(cmd);
+        await EnTransaccion(async db =>
+        {
+            var tenantId = EpisodiosDb.Tenant(tenant);
+            var e = await EpisodioUrgenciasAsync(db, cmd.EpisodioId, ct);
+            await ValidarBoxAsync(db, cmd.BoxDestinoId, e.SucursalId, ct);
+            var antes = new { e.UnidadActualId, e.UbicacionActualId };
+            // El box de origen pasa a Limpieza (8.1); saltar la limpieza no se ofrece desde urgencias.
+            await ubicaciones.MoverAsync(db, new MoverUbicacionCmd(e.Id, cmd.BoxDestinoId, cmd.Motivo, Txt(cmd.Nota), false), false, ct);
+            audit.Auditar(db, tenant, "urgencias.mover", nameof(Episodio), e.Id, antes,
+                new { e.UnidadActualId, e.UbicacionActualId, Motivo = cmd.Motivo.ToString() }, tenantId, Txt(cmd.Nota));
+            await db.SaveChangesAsync(ct);
+            return true;
+        }, ct);
+        return (await GetAsync(cmd.EpisodioId, ct))!;
+    }
+
+    public async Task<UrgenciasEpisodioDto> LiberarASalaAsync(Guid episodioId, string? nota, CancellationToken ct = default)
+    {
+        await EnTransaccion(async db =>
+        {
+            var tenantId = EpisodiosDb.Tenant(tenant);
+            var e = await EpisodioUrgenciasAsync(db, episodioId, ct);
+            if (EpisodioTransicionValidator.EsTerminal(e.Estado)) throw new InvalidOperationException("El episodio esta cerrado.");
+            var antes = new { e.UnidadActualId, e.UbicacionActualId };
+            await ubicaciones.LiberarAsync(db, new LiberarUbicacionCmd(e.Id, UbicacionMotivo.Traslado, Txt(nota), false), false, ct);
+            // D5 + P2: vuelve a la sala de espera de la misma unidad (8.1 solo anula UbicacionActualId).
+            audit.Auditar(db, tenant, "urgencias.liberar", nameof(Episodio), e.Id, antes, new { e.UnidadActualId, UbicacionActualId = (Guid?)null }, tenantId, Txt(nota));
+            await db.SaveChangesAsync(ct);
+            return true;
+        }, ct);
+        return (await GetAsync(episodioId, ct))!;
+    }
+
+    // ---------- cancelar ----------
+
+    public async Task<UrgenciasEpisodioDto> CancelarAsync(Guid episodioId, string motivo, CancellationToken ct = default)
+    {
+        Guid? provisional;
+        using (var db = dbFactory.Create())
+        {
+            var e = await EpisodioUrgenciasAsync(db, episodioId, ct);
+            provisional = e.EsNn ? e.PacienteId : null;
+        }
+        // 8.1 valida la transicion (Planned/Arrived -> Cancelled), exige el motivo (B3), libera el box y audita "episodio.cancelar".
+        await episodios.CancelarAsync(new CancelarEpisodioCmd(episodioId, motivo), ct);
+        if (provisional is Guid nnId)
+        {
+            // P8: el NN provisional de un episodio cancelado no queda vivo si no tiene otro episodio. Segunda transaccion
+            // porque CancelarAsync de la 8.1 no tiene sobrecarga db (B7); si fallara, el paciente solo queda activo.
+            await EnTransaccion(async db =>
+            {
+                var tenantId = EpisodiosDb.Tenant(tenant);
+                var otros = await db.Episodios.AnyAsync(x => x.PacienteId == nnId && x.Id != episodioId && x.Activo
+                    && x.Estado != EpisodioEstado.Cancelled && x.Estado != EpisodioEstado.EnteredInError, ct);
+                var p = await db.Pacientes.FirstOrDefaultAsync(x => x.Id == nnId, ct);
+                if (otros || p is null || !p.Activo) return true;
+                p.Activo = false;
+                audit.Auditar(db, tenant, "urgencias.nn.inactivar_provisional", nameof(Paciente), p.Id,
+                    new { Activo = true }, new { Activo = false, EpisodioId = episodioId }, tenantId, "Episodio de urgencias cancelado");
+                await db.SaveChangesAsync(ct);
+                return true;
+            }, ct);
+        }
+        return (await GetAsync(episodioId, ct))!;
+    }
+
+    // ---------- reconciliacion NN (P4) ----------
+
+    public async Task<UrgenciasEpisodioDto> SolicitarReconciliacionAsync(Guid episodioId, Guid pacienteRealId, string motivo, bool tienePermisoReconciliar,
+        CancellationToken ct = default)
+    {
+        if (!tienePermisoReconciliar)
+            throw new InvalidOperationException("Solicitar la reconciliacion de un NN requiere el permiso episodios.reconciliar_nn.");
+        var m = Obligatorio(motivo, NotaMin, "reconciliar el paciente NN");
+        var actor = Actor();
+        await EnTransaccion(async db =>
+        {
+            var tenantId = EpisodiosDb.Tenant(tenant);
+            var e = await EpisodioUrgenciasAsync(db, episodioId, ct);
+            ValidarReconciliable(e);
+            if (e.Estado == EpisodioEstado.Planned)
+                throw new InvalidOperationException("La prealerta aun no llega: identifica al paciente al registrar la llegada.");
+            if (LeerSolicitud(e.DatosExtraJson) is not null)
+                throw new InvalidOperationException("Ya hay una solicitud de reconciliacion pendiente; confirmala o cancelala.");
+            if (pacienteRealId == e.PacienteId) throw new InvalidOperationException("El paciente real debe ser distinto del provisional.");
+            var real = await db.Pacientes.AsNoTracking().FirstOrDefaultAsync(p => p.Id == pacienteRealId, ct)
+                ?? throw new InvalidOperationException("El paciente real no existe.");
+            if (!real.Activo) throw new InvalidOperationException("El paciente real esta inactivo.");
+            if (string.Equals(real.TipoDocumento, "NN", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Selecciona un paciente identificado, no otro NN.");
+            var solicitud = new JsonObject
+            {
+                ["pacienteRealId"] = pacienteRealId.ToString(),
+                ["motivo"] = m,
+                ["solicitadoPor"] = actor.ToString(),
+                ["solicitadoEn"] = clock.GetUtcNow().ToString("O"),
+            };
+            await episodios.ActualizarDatosExtraAsync(db, new ActualizarDatosExtraCmd(e.Id, new JsonObject { [ClaveReconciliacion] = solicitud }.ToJsonString()), ct);
+            audit.Auditar(db, tenant, "urgencias.nn.solicitar_reconciliacion", nameof(Episodio), e.Id, null,
+                new { PacienteProvisionalId = e.PacienteId, PacienteRealId = pacienteRealId }, tenantId, m);
+            await db.SaveChangesAsync(ct);
+            return true;
+        }, ct);
+        return (await GetAsync(episodioId, ct))!;
+    }
+
+    public async Task<UrgenciasEpisodioDto> ConfirmarReconciliacionAsync(Guid episodioId, bool tienePermisoAutorizar, CancellationToken ct = default)
+    {
+        if (!tienePermisoAutorizar)
+            throw new InvalidOperationException("Confirmar la reconciliacion de un NN requiere el permiso episodios.autorizar_reconciliar_nn.");
+        var actor = Actor();
+        SolicitudReconciliacion solicitud;
+        Guid provisionalId;
+        using (var db = dbFactory.Create())
+        {
+            var e = await EpisodioUrgenciasAsync(db, episodioId, ct);
+            ValidarReconciliable(e);
+            solicitud = LeerSolicitud(e.DatosExtraJson) ?? throw new InvalidOperationException("No hay una solicitud de reconciliacion pendiente.");
+            if (solicitud.SolicitadoPor == actor)
+                throw new InvalidOperationException("Quien solicita la reconciliacion no puede confirmarla: debe hacerlo un segundo usuario.");
+            provisionalId = e.PacienteId;
+        }
+        // D17: el actor de la 8.1 es quien confirma; el validador es quien solicito (distinto). Transaccion propia de la 8.1.
+        await episodios.ReconciliarNnAsync(new ReconciliarNnCmd(episodioId, solicitud.PacienteRealId, solicitud.Motivo, solicitud.SolicitadoPor), true, ct);
+        await EnTransaccion(async db =>
+        {
+            var tenantId = EpisodiosDb.Tenant(tenant);
+            await episodios.ActualizarDatosExtraAsync(db, new ActualizarDatosExtraCmd(episodioId, $"{{\"{ClaveReconciliacion}\":null}}"), ct);
+            audit.Auditar(db, tenant, "urgencias.nn.confirmar_reconciliacion", nameof(Episodio), episodioId,
+                new { PacienteId = provisionalId, SolicitadoPor = solicitud.SolicitadoPor },
+                new { PacienteId = solicitud.PacienteRealId, ConfirmadoPor = actor }, tenantId, solicitud.Motivo);
+            await db.SaveChangesAsync(ct);
+            return true;
+        }, ct);
+        return (await GetAsync(episodioId, ct))!;
+    }
+
+    public async Task<UrgenciasEpisodioDto> CancelarSolicitudReconciliacionAsync(Guid episodioId, string motivo, bool tienePermiso, CancellationToken ct = default)
+    {
+        if (!tienePermiso)
+            throw new InvalidOperationException("Cancelar la solicitud de reconciliacion requiere episodios.reconciliar_nn o episodios.autorizar_reconciliar_nn.");
+        var m = Obligatorio(motivo, NotaMin, "cancelar la solicitud de reconciliacion");
+        await EnTransaccion(async db =>
+        {
+            var tenantId = EpisodiosDb.Tenant(tenant);
+            var e = await EpisodioUrgenciasAsync(db, episodioId, ct);
+            var s = LeerSolicitud(e.DatosExtraJson) ?? throw new InvalidOperationException("No hay una solicitud de reconciliacion pendiente.");
+            await episodios.ActualizarDatosExtraAsync(db, new ActualizarDatosExtraCmd(e.Id, $"{{\"{ClaveReconciliacion}\":null}}"), ct);
+            audit.Auditar(db, tenant, "urgencias.nn.cancelar_reconciliacion", nameof(Episodio), e.Id,
+                new { s.PacienteRealId, s.SolicitadoPor }, null, tenantId, m);
+            await db.SaveChangesAsync(ct);
+            return true;
+        }, ct);
+        return (await GetAsync(episodioId, ct))!;
+    }
+
+    private static void ValidarReconciliable(Episodio e)
+    {
+        if (!e.EsNn) throw new InvalidOperationException("El episodio no es de un paciente sin identificar.");
+        if (e.NnReconciliadoEn is not null) throw new InvalidOperationException("El episodio ya fue reconciliado.");
+        if (EpisodioTransicionValidator.EsTerminal(e.Estado))
+            throw new InvalidOperationException("El episodio esta cerrado; la solicitud de reconciliacion no sobrevive al cierre.");
+    }
+
+    internal sealed record SolicitudReconciliacion(Guid PacienteRealId, string Motivo, Guid SolicitadoPor, DateTimeOffset SolicitadoEn);
+
+    internal static SolicitudReconciliacion? LeerSolicitud(string? datosExtraJson)
+    {
+        try
+        {
+            var n = JsonNode.Parse(string.IsNullOrWhiteSpace(datosExtraJson) ? "{}" : datosExtraJson)?[ClaveReconciliacion];
+            if (n is not JsonObject o) return null;
+            return Guid.TryParse(o["pacienteRealId"]?.ToString(), out var real) && Guid.TryParse(o["solicitadoPor"]?.ToString(), out var por)
+                && DateTimeOffset.TryParse(o["solicitadoEn"]?.ToString(), out var en)
+                ? new SolicitudReconciliacion(real, o["motivo"]?.ToString() ?? "", por, en)
+                : null;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
+    }
+
+    // ---------- lecturas ----------
+
+    public async Task<UrgenciasEpisodioDto?> GetAsync(Guid episodioId, CancellationToken ct = default)
+    {
+        using var db = dbFactory.Create();
+        var e = await db.Episodios.AsNoTracking().FirstOrDefaultAsync(x => x.Id == episodioId && x.Tipo == EpisodioTipo.Urgencias, ct);
+        return e is null ? null : (await DtosAsync(db, [e], ct))[0];
+    }
+
+    public async Task<PaginaDto<UrgenciasEpisodioDto>> ListarAsync(UrgenciasFiltro filtro, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(filtro);
+        var pagina = Math.Max(1, filtro.Pagina);
+        var tamano = Math.Clamp(filtro.Tamano, 1, 200);
+        using var db = dbFactory.Create();
+        var q = db.Episodios.AsNoTracking().Where(e => e.Tipo == EpisodioTipo.Urgencias && e.Activo);
+        if (filtro.SucursalId is Guid suc) q = q.Where(e => e.SucursalId == suc);
+        if (filtro.UnidadLocationId is Guid uni) q = q.Where(e => e.UnidadActualId == uni);
+        if (filtro.Estados is { Length: > 0 } estados) q = q.Where(e => estados.Contains(e.Estado));
+        if (filtro.SoloAbiertos)
+            q = q.Where(e => e.Estado != EpisodioEstado.Finished && e.Estado != EpisodioEstado.Cancelled && e.Estado != EpisodioEstado.EnteredInError);
+        if (filtro.Desde is DateTimeOffset desde) { var d = desde.ToUniversalTime(); q = q.Where(e => e.FechaInicio >= d); }
+        if (filtro.Hasta is DateTimeOffset hasta) { var h = hasta.ToUniversalTime(); q = q.Where(e => e.FechaInicio < h); }
+        if (!string.IsNullOrWhiteSpace(filtro.Texto))
+        {
+            var t = filtro.Texto.Trim().ToUpperInvariant();
+            q = q.Where(e => e.Numero.Contains(t) || (e.NnTemporalId != null && e.NnTemporalId.Contains(t))
+                || db.Pacientes.Any(p => p.Id == e.PacienteId && (p.NombreCompleto.ToUpper().Contains(t) || p.NumeroDocumento.ToUpper().Contains(t))));
+        }
+        var total = await q.LongCountAsync(ct);
+        var filas = await q.OrderByDescending(e => e.FechaInicio).ThenBy(e => e.Numero)
+            .Skip((pagina - 1) * tamano).Take(tamano).ToListAsync(ct);
+        return new PaginaDto<UrgenciasEpisodioDto>(await DtosAsync(db, filas, ct), pagina, tamano, total);
+    }
+
+    /// <summary>DTOs por lote con un numero fijo de consultas (sin N+1, patron 8.1 Ola 5).</summary>
+    private async Task<IReadOnlyList<UrgenciasEpisodioDto>> DtosAsync(IApplicationDbContext db, IReadOnlyList<Episodio> lista, CancellationToken ct)
+    {
+        if (lista.Count == 0) return Array.Empty<UrgenciasEpisodioDto>();
+        var basicos = await EpisodiosDb.EpisodioDtosAsync(db, lista, ct);
+        var ids = lista.Select(e => e.Id).ToList();
+        var pacIds = lista.Select(e => e.PacienteId).ToList();
+        foreach (var e in lista)
+            if (LeerSolicitud(e.DatosExtraJson) is { } s) pacIds.Add(s.PacienteRealId);
+        pacIds = pacIds.Distinct().ToList();
+        var pacs = await db.Pacientes.AsNoTracking().Where(p => pacIds.Contains(p.Id))
+            .Select(p => new { p.Id, p.NombreCompleto, p.TipoDocumento, p.NumeroDocumento, p.FechaNacimiento, p.Sexo,
+                Aseguradora = p.Aseguradora != null ? p.Aseguradora.Nombre : null })
+            .ToDictionaryAsync(p => p.Id, ct);
+        var ingresos = await db.UrgenciasIngresos.AsNoTracking().Where(i => ids.Contains(i.EpisodioId)).ToDictionaryAsync(i => i.EpisodioId, ct);
+        var enBox = await db.EpisodioUbicaciones.AsNoTracking().Where(u => ids.Contains(u.EpisodioId) && u.Hasta == null && !u.EsReserva)
+            .Select(u => new { u.EpisodioId, u.LocationId, u.Desde }).ToListAsync(ct);
+        var enBoxPor = enBox.GroupBy(u => u.EpisodioId).ToDictionary(g => g.Key, g => g.First());
+        var ahora = clock.GetUtcNow();
+        return lista.Select((e, idx) =>
+        {
+            var b = basicos[idx];
+            var p = pacs.GetValueOrDefault(e.PacienteId);
+            var i = ingresos.GetValueOrDefault(e.Id);
+            var box = enBoxPor.GetValueOrDefault(e.Id);
+            UrgenciasReconciliacionPendienteDto? pendiente = null;
+            if (e.EsNn && e.NnReconciliadoEn is null && !EpisodioTransicionValidator.EsTerminal(e.Estado) && LeerSolicitud(e.DatosExtraJson) is { } s)
+            {
+                var real = pacs.GetValueOrDefault(s.PacienteRealId);
+                pendiente = new UrgenciasReconciliacionPendienteDto(s.PacienteRealId, real?.NombreCompleto ?? "",
+                    real is null ? null : $"{real.TipoDocumento} {real.NumeroDocumento}", s.Motivo, s.SolicitadoPor, s.SolicitadoEn);
+            }
+            return new UrgenciasEpisodioDto(b, e.PacienteId, p?.NombreCompleto ?? "", p?.TipoDocumento, p?.NumeroDocumento,
+                Edad(p?.FechaNacimiento, ahora), p?.Sexo, p?.Aseguradora,
+                IngresoDto(i, e.MotivoConsulta),
+                box is null ? null : b.UbicacionActualCodigo, box?.LocationId, box?.Desde,
+                pendiente,
+                (e.FechaFin ?? ahora) - e.FechaInicio);
+        }).ToList();
+    }
+
+    internal static UrgenciasIngresoDto IngresoDto(UrgenciasIngreso? i, string? motivoConsulta) => i is null
+        ? new UrgenciasIngresoDto(MecanismoLlegada.Espontaneo, null, null, null, null, null, null, null, null, motivoConsulta,
+            null, null, null, false, false, null, false, null, false, null, null)
+        : new UrgenciasIngresoDto(i.MecanismoLlegada, i.AmbulanciaEmpresa, i.AmbulanciaPlaca, i.InstitucionRemitente, i.NumeroRemision,
+            i.PrealertaEn, i.EtaMinutos, i.PrealertaResumen, i.LlegadaEn, motivoConsulta, i.AcompananteNombre, i.AcompananteParentesco,
+            i.AcompananteTelefono, i.MenorSinAcompanante, i.PacientePrivadoLibertad, i.CustodiaEntidad, i.SospechaViolencia, i.ViolenciaTipo,
+            i.ConductaSuicida, i.Circuito, i.Observaciones);
+
+    internal static int? Edad(DateOnly? nacimiento, DateTimeOffset ahora)
+    {
+        if (nacimiento is not DateOnly n) return null;
+        var hoy = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(ahora, Bogota).DateTime);
+        var edad = hoy.Year - n.Year;
+        if (hoy < n.AddYears(edad)) edad--;
+        return edad < 0 ? null : edad;
+    }
+
+    // ---------- helpers ----------
+
+    private Guid Actor() => tenant.UserId is Guid u && u != Guid.Empty ? u : throw new InvalidOperationException("No hay un usuario autenticado.");
+
+    private static async Task<Episodio> EpisodioUrgenciasAsync(IApplicationDbContext db, Guid episodioId, CancellationToken ct)
+    {
+        var e = await db.Episodios.FirstOrDefaultAsync(x => x.Id == episodioId, ct)
+            ?? throw new InvalidOperationException("El episodio no existe.");
+        if (e.Tipo != EpisodioTipo.Urgencias || !e.Activo) throw new InvalidOperationException("El episodio no es de urgencias.");
+        return e;
+    }
+
+    /// <summary>P2: la unidad es una Location activa de nivel Unidad, servicio Urgencias, de la sede del comando.</summary>
+    private static async Task ValidarUnidadAsync(IApplicationDbContext db, Guid unidadId, Guid sucursalId, CancellationToken ct)
+    {
+        var u = await db.Locations.AsNoTracking().FirstOrDefaultAsync(l => l.Id == unidadId, ct)
+            ?? throw new InvalidOperationException("La unidad de urgencias no existe.");
+        if (!u.Activo || u.Nivel != LocationNivel.Unidad || u.Servicio != LocationServicio.Urgencias)
+            throw new InvalidOperationException("La ubicacion elegida no es una unidad de urgencias activa.");
+        if (await SedeDeAsync(db, u, ct) != sucursalId)
+            throw new InvalidOperationException("La unidad de urgencias no pertenece a la sede.");
+    }
+
+    /// <summary>El box debe colgar de una unidad de urgencias de la sede del episodio.</summary>
+    private static async Task ValidarBoxAsync(IApplicationDbContext db, Guid boxId, Guid sucursalId, CancellationToken ct)
+    {
+        var box = await db.Locations.AsNoTracking().FirstOrDefaultAsync(l => l.Id == boxId, ct)
+            ?? throw new InvalidOperationException("El box no existe.");
+        var unidad = await EpisodiosDb.UnidadDeAsync(db, box, ct);
+        if (unidad is null || unidad.Servicio != LocationServicio.Urgencias)
+            throw new InvalidOperationException("El recurso no pertenece a una unidad de urgencias.");
+        if (await SedeDeAsync(db, unidad, ct) != sucursalId)
+            throw new InvalidOperationException("El box es de otra sede.");
+    }
+
+    /// <summary>SucursalId de la location o del primer ancestro que la tenga (las unidades y boxes heredan la de su Sede).</summary>
+    internal static async Task<Guid?> SedeDeAsync(IApplicationDbContext db, Location l, CancellationToken ct)
+    {
+        var actual = l;
+        for (var i = 0; i < 8 && actual is not null; i++)
+        {
+            if (actual.SucursalId is Guid s) return s;
+            if (actual.ParentId is null) return null;
+            actual = await db.Locations.AsNoTracking().FirstOrDefaultAsync(x => x.Id == actual.ParentId, ct);
+        }
+        return null;
+    }
+
+    /// <summary>P8: paciente provisional NN-yyyy-nnnnn (consecutivo por tenant y anio, en la transaccion del llamador).</summary>
+    private async Task<Guid> CrearPacienteNnAsync(IApplicationDbContext db, Guid tenantId, string? descripcion, CancellationToken ct)
+    {
+        var anio = TimeZoneInfo.ConvertTime(clock.GetUtcNow(), Bogota).Year;
+        var n = await consecutivos.SiguienteAsync(db, $"NN-{anio}", ct);
+        var numero = $"NN-{anio}-{n:00000}";
+        var desc = Txt(descripcion);
+        if (desc is { Length: > 80 }) desc = desc[..80];
+        var p = new Paciente
+        {
+            TenantId = tenantId,
+            TipoDocumento = "NN",
+            NumeroDocumento = numero,
+            NombreCompleto = desc is null ? $"NN {numero}" : $"NN {desc}",
+        };
+        db.Pacientes.Add(p);
+        await db.SaveChangesAsync(ct);
+        audit.Auditar(db, tenant, "urgencias.nn.crear_provisional", nameof(Paciente), p.Id, null, new { numero }, tenantId);
+        return p.Id;
+    }
+
+    private static EpisodioTipoIngreso TipoIngresoDe(MecanismoLlegada m) => m switch
+    {
+        MecanismoLlegada.Remitido => EpisodioTipoIngreso.Referido,
+        MecanismoLlegada.TrasladoInterno => EpisodioTipoIngreso.Traslado,
+        MecanismoLlegada.NacidoEnLaUnidad => EpisodioTipoIngreso.RecienNacido,
+        _ => EpisodioTipoIngreso.Urgencias,
+    };
+
+    private static string? Txt(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+
+    private static string Obligatorio(string? s, int min, string accion)
+    {
+        var t = Txt(s);
+        if (t is null || t.Length < min) throw new InvalidOperationException($"Indica el motivo para {accion} (minimo {min} caracteres).");
+        return t;
+    }
+}

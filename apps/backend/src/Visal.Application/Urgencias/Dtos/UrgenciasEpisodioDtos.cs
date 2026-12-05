@@ -1,0 +1,59 @@
+using Visal.Application.Episodios;
+using Visal.Domain.Entities;
+
+namespace Visal.Application.Urgencias;
+
+// Capa 8 doc 7 "Huecos" 1 y 3, en el alcance de la Ola 3 (desvios anotados en el doc 6): los campos de triaje,
+// alertas, codigos, saturacion y KPIs se agregan en las olas que los llenan (4, 5 y 7); aqui solo va lo que la
+// Ola 3 sabe calcular. Records posicionales: crecer en una ola posterior no rompe datos (no se persisten).
+
+/// <summary>Espejo de UrgenciasIngreso + el motivo de consulta del episodio.</summary>
+public sealed record UrgenciasIngresoDto(MecanismoLlegada MecanismoLlegada, string? AmbulanciaEmpresa, string? AmbulanciaPlaca,
+    string? InstitucionRemitente, string? NumeroRemision, DateTimeOffset? PrealertaEn, int? EtaMinutos, string? PrealertaResumen,
+    DateTimeOffset? LlegadaEn, string? MotivoConsulta, string? AcompananteNombre, string? AcompananteParentesco, string? AcompananteTelefono,
+    bool MenorSinAcompanante, bool PacientePrivadoLibertad, string? CustodiaEntidad, bool SospechaViolencia, ViolenciaTipo? ViolenciaTipo,
+    bool ConductaSuicida, string? Circuito, string? Observaciones);
+
+/// <summary>P4: solicitud de reconciliacion pendiente de confirmacion por un segundo usuario (Episodio.DatosExtraJson).</summary>
+public sealed record UrgenciasReconciliacionPendienteDto(Guid PacienteRealId, string PacienteRealNombre, string? PacienteRealDocumento,
+    string Motivo, Guid SolicitadoPorUsuarioId, DateTimeOffset SolicitadoEn);
+
+/// <summary>Pantallas 2, 3, M3. Ola 3: sin triaje, codigos, alertas ni episodio hijo (Olas 4-6).</summary>
+public sealed record UrgenciasEpisodioDto(
+    EpisodioDto Episodio,
+    Guid PacienteId, string PacienteNombre, string? TipoDocumento, string? NumeroDocumento, int? Edad, string? Sexo, string? AseguradoraNombre,
+    UrgenciasIngresoDto Ingreso,
+    string? BoxCodigo, Guid? BoxLocationId, DateTimeOffset? EnBoxDesde,
+    UrgenciasReconciliacionPendienteDto? ReconciliacionPendiente,
+    TimeSpan Duracion);
+
+public sealed record UrgenciasTableroContadoresDto(int Prealertas, int PendientesTriaje, int EnEspera, int EnBox, int BoxesTotal,
+    int EnObservacion, int ObservacionCapacidad, int AlertasAbiertas, int CodigosActivos);
+
+/// <summary>
+/// Tarjeta del tablero (doc 7). Agregados de la Ola 3: Estado, PrealertaEn/EtaMinutos/PrealertaResumen/AmbulanciaPlaca
+/// (tab Prealertas) y PacientePrivadoLibertad (chip, P6). Nivel, reevaluacion, medico, HC, ordenes y codigos quedan
+/// vacios hasta su ola.
+/// </summary>
+public sealed record UrgenciasTableroCardDto(Guid EpisodioId, string Numero, EpisodioEstado Estado, Guid PacienteId, string PacienteNombre,
+    bool EsNn, string? NnTemporalId, int? Edad, string? Sexo, DateTimeOffset? LlegadaEn, MecanismoLlegada? Mecanismo,
+    DateTimeOffset? PrealertaEn, int? EtaMinutos, string? PrealertaResumen, string? AmbulanciaPlaca,
+    int? NivelFinal, string? NivelNombre, string? NivelColor, DateTimeOffset? TriajeOcurridoEn, int? TiempoObjetivoMin, string? Circuito,
+    bool ExcedeTiempoObjetivo, bool ReevaluacionVencida, DateTimeOffset? ProximaReevaluacionEn, string? BoxCodigo,
+    string? MedicoTratanteNombre, bool HcAbierta, int OrdenesCount, IReadOnlyList<string> CodigosActivos,
+    bool MenorSinAcompanante, bool PacientePrivadoLibertad, bool NotificacionObligatoria);
+
+public sealed record UrgenciasTableroNivelDto(int Nivel, string Nombre, string Color, int TiempoObjetivoMin, IReadOnlyList<UrgenciasTableroCardDto> Episodios);
+
+public sealed record UrgenciasTableroBoxDto(Guid LocationId, string Codigo, LocationEstado Estado, DateTimeOffset? EstadoDesde, string? EstadoMotivo,
+    UrgenciasTableroCardDto? Ocupante);
+
+/// <summary>Doc 7 hueco 1, Ola 3: sin Saturacion, AlertasAbiertas ni KpisHoy (Olas 4, 5 y 7); con Prealertas (doc 4 seccion 3).</summary>
+public sealed record UrgenciasTableroDto(Guid UnidadLocationId, string UnidadNombre, string? UnidadCodigo, int BoxesActivos, DateTimeOffset GeneradoEn,
+    UrgenciasTableroContadoresDto Contadores,
+    IReadOnlyList<UrgenciasTableroCardDto> Prealertas,
+    IReadOnlyList<UrgenciasTableroCardDto> PendientesTriaje,
+    IReadOnlyList<UrgenciasTableroNivelDto> EnEspera,
+    IReadOnlyList<UrgenciasTableroBoxDto> Boxes,
+    IReadOnlyList<UrgenciasTableroCardDto> Observacion,
+    bool HabilitadoProduccion);

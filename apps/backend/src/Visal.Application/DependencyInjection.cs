@@ -225,6 +225,9 @@ public static class DependencyInjection
         services.AddScoped<Urgencias.IUrgenciasPolicyService, Urgencias.UrgenciasPolicyService>();
         services.AddScoped<Urgencias.IProtocoloTriajeService, Urgencias.ProtocoloTriajeService>();
         services.AddScoped<Urgencias.ICodigoActivacionService, Urgencias.CodigoActivacionService>();
+        // Capa 8 Ola 3A: episodio de urgencias (prealerta, llegada, box, NN) y tablero, sobre la Fase 8.1.
+        services.AddScoped<Urgencias.IUrgenciasEpisodioService, Urgencias.UrgenciasEpisodioService>();
+        services.AddScoped<Urgencias.IUrgenciasTableroService, Urgencias.UrgenciasTableroService>();
         // Tools MCP de solo lectura para el agente REVISOR CLINICO IA (Ola 5).
         services.AddScoped<Revision.Ia.IRevisionMcpToolsService, Revision.Ia.RevisionMcpToolsService>();
         // Orquestador del agente REVISOR CLINICO IA (Ola 5).

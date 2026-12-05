@@ -52,6 +52,52 @@ public sealed class UrgenciasConfigUiTests
     }
 
     [Fact]
+    public void Ola3A_operacion_fail_closed_sin_permisos()
+    {
+        var p = UrgenciasPermisos.Desde(Usuario(("tenant_role", "Advisor"), ("perms", "pacientes,cfg-urgencias")));
+        Assert.False(p.Ver);
+        Assert.False(p.Admitir);
+        Assert.False(p.Ubicar);
+        Assert.False(p.ReconciliarNn);
+        Assert.False(p.AutorizarReconciliarNn);
+        var vacio = UrgenciasPermisos.Desde(Usuario());
+        Assert.False(vacio.Ver || vacio.Admitir || vacio.Ubicar || vacio.ReconciliarNn || vacio.AutorizarReconciliarNn);
+    }
+
+    [Fact]
+    public void Ola3A_operacion_permiso_por_permiso()
+    {
+        var admisor = UrgenciasPermisos.Desde(Usuario(("tenant_role", "Advisor"), ("perms", "urgencias, URGENCIAS.ADMITIR")));
+        Assert.True(admisor.Ver);
+        Assert.True(admisor.Admitir);
+        Assert.False(admisor.Ubicar);
+        Assert.False(admisor.ReconciliarNn);
+
+        var enfermeria = UrgenciasPermisos.Desde(Usuario(("tenant_role", "Advisor"), ("perms", "urgencias,urgencias.ubicar")));
+        Assert.True(enfermeria.Ubicar);
+        Assert.False(enfermeria.Admitir);
+
+        var solicita = UrgenciasPermisos.Desde(Usuario(("tenant_role", "Advisor"), ("perms", "episodios.reconciliar_nn")));
+        Assert.True(solicita.ReconciliarNn);
+        Assert.False(solicita.AutorizarReconciliarNn);
+        Assert.False(solicita.Ver);
+        var autoriza = UrgenciasPermisos.Desde(Usuario(("tenant_role", "Advisor"), ("perms", "episodios.autorizar_reconciliar_nn")));
+        Assert.True(autoriza.AutorizarReconciliarNn);
+        Assert.False(autoriza.ReconciliarNn);
+    }
+
+    [Theory]
+    [InlineData("tenant_role", "Owner")]
+    [InlineData("rol_nombre", "Administrador")]
+    [InlineData("platform_role", "SuperAdmin")]
+    public void Ola3A_admin_opera_con_permisos_implicitos(string tipo, string valor)
+    {
+        var p = UrgenciasPermisos.Desde(Usuario((tipo, valor)));
+        Assert.True(p.Ver && p.Admitir && p.Ubicar && p.ReconciliarNn && p.AutorizarReconciliarNn);
+        Assert.False(p.ProtocoloAprobar);
+    }
+
+    [Fact]
     public void Menu_trae_configuracion_de_urgencias_y_aprobadores_con_su_permiso()
     {
         var cfg = Assert.Single(NavMenuCatalog.Items, i => i.Key == "cfg-urgencias");

@@ -8,12 +8,22 @@ namespace Visal.Application.Urgencias;
 /// Separacion de funciones (ADR-001 seccion 3): <c>cfg-urgencias</c> edita y NO aprueba. Para aprobar hace falta el
 /// permiso EXPLICITO <c>urgencias.protocolo_aprobar</c> (ni Owner/Admin ni SuperAdmin lo tienen implicito) y ademas
 /// una fila activa en aprobadores_clinicos para el ambito y la sede, que el servicio vuelve a validar.
+/// Ola 3A (B5): operacion del tablero con el mismo criterio fail-closed. Ver = urgencias; prealerta, llegada y datos =
+/// urgencias.admitir; box = urgencias.ubicar; reconciliacion NN = episodios.reconciliar_nn (solicita) y
+/// episodios.autorizar_reconciliar_nn (confirma). Owner/Admin/SuperAdmin los tienen implicitos (criterio de la 8.1 en
+/// IRolService); la separacion de la reconciliacion la garantiza el servicio (quien confirma es otro usuario).
 /// </summary>
-public sealed record UrgenciasPermisos(bool EsAdmin, bool CfgUrgencias, bool CfgAprobadoresClinicos, bool ProtocoloAprobar)
+public sealed record UrgenciasPermisos(bool EsAdmin, bool CfgUrgencias, bool CfgAprobadoresClinicos, bool ProtocoloAprobar,
+    bool Ver = false, bool Admitir = false, bool Ubicar = false, bool ReconciliarNn = false, bool AutorizarReconciliarNn = false)
 {
     public const string PermCfgUrgencias = "cfg-urgencias";
     public const string PermCfgAprobadoresClinicos = "cfg-aprobadores-clinicos";
     public const string PermProtocoloAprobar = "urgencias.protocolo_aprobar";
+    public const string PermVer = "urgencias";
+    public const string PermAdmitir = "urgencias.admitir";
+    public const string PermUbicar = "urgencias.ubicar";
+    public const string PermReconciliarNn = "episodios.reconciliar_nn";
+    public const string PermAutorizarReconciliarNn = "episodios.autorizar_reconciliar_nn";
 
     public static UrgenciasPermisos Desde(ClaimsPrincipal user)
     {
@@ -30,6 +40,11 @@ public sealed record UrgenciasPermisos(bool EsAdmin, bool CfgUrgencias, bool Cfg
             EsAdmin: esAdmin,
             CfgUrgencias: esAdmin || perms.Contains(PermCfgUrgencias),
             CfgAprobadoresClinicos: esAdmin || perms.Contains(PermCfgAprobadoresClinicos),
-            ProtocoloAprobar: perms.Contains(PermProtocoloAprobar));
+            ProtocoloAprobar: perms.Contains(PermProtocoloAprobar),
+            Ver: esAdmin || perms.Contains(PermVer),
+            Admitir: esAdmin || perms.Contains(PermAdmitir),
+            Ubicar: esAdmin || perms.Contains(PermUbicar),
+            ReconciliarNn: esAdmin || perms.Contains(PermReconciliarNn),
+            AutorizarReconciliarNn: esAdmin || perms.Contains(PermAutorizarReconciliarNn));
     }
 }

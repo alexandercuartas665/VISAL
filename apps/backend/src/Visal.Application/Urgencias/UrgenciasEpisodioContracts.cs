@@ -1,0 +1,77 @@
+using Visal.Application.Plataforma.Acceso;
+using Visal.Domain.Entities;
+
+namespace Visal.Application.Urgencias;
+
+/// <summary>
+/// Capa 8 Ola 3A (doc 4 seccion 3, alcance aprobado por nivel4 2026-12-05 con P1-P10 y B1-B9): prealerta, llegada,
+/// datos de ingreso, box y reconciliacion NN en dos pasos. Compone la Fase 8.1 (IEpisodioService,
+/// IEpisodioUbicacionService, IEpisodioNumeroService) en UNA transaccion propia por accion, con las sobrecargas db.
+/// Los permisos de pantalla (urgencias.admitir / urgencias.ubicar) los aplica la UI con <see cref="UrgenciasPermisos"/>;
+/// los de reconciliacion llegan como bool (patron 8.1). Cierre, triaje e inicio de atencion son de las Olas 4-6.
+/// </summary>
+public interface IUrgenciasEpisodioService
+{
+    /// <summary>Episodio Urgencias Planned + UrgenciasIngreso con prealerta. Sin paciente: crea el NN provisional (P1).</summary>
+    Task<UrgenciasEpisodioDto> PrealertarAsync(PrealertaCmd cmd, CancellationToken ct = default);
+
+    /// <summary>
+    /// Llegada directa (Arrived) o confirmacion de una prealerta (Planned -> Arrived). Si la prealerta era NN y llega
+    /// identificado, cambia el paciente del episodio (P1). EsNn sin paciente crea el NN provisional (P8).
+    /// </summary>
+    Task<UrgenciasEpisodioDto> RegistrarLlegadaAsync(LlegadaCmd cmd, CancellationToken ct = default);
+
+    /// <summary>Datos administrativos del ingreso (P7, D18). Nota obligatoria; LlegadaEn no se edita.</summary>
+    Task<UrgenciasEpisodioDto> ActualizarDatosIngresoAsync(DatosIngresoCmd cmd, CancellationToken ct = default);
+
+    /// <summary>Ubica en un box de una unidad de urgencias de la misma sede. No cambia el estado (P5).</summary>
+    Task<UrgenciasEpisodioDto> UbicarAsync(UbicarCmd cmd, CancellationToken ct = default);
+    Task<UrgenciasEpisodioDto> MoverAsync(MoverBoxCmd cmd, CancellationToken ct = default);
+    /// <summary>Saca al paciente del box a la sala de espera (D5: la sala no es Location). El box queda en Limpieza.</summary>
+    Task<UrgenciasEpisodioDto> LiberarASalaAsync(Guid episodioId, string? nota, CancellationToken ct = default);
+
+    /// <summary>Prealerta cancelada (Planned) o se fue antes del triaje (Arrived). Motivo obligatorio (B3).</summary>
+    Task<UrgenciasEpisodioDto> CancelarAsync(Guid episodioId, string motivo, CancellationToken ct = default);
+
+    // Reconciliacion NN en dos pasos (P4, D17). Reemplaza ReconciliarIdentidadAsync del doc 4: el segundo usuario
+    // confirma en lugar del "codigo generado en Autorizaciones" que preveia la 8.1.
+    Task<UrgenciasEpisodioDto> SolicitarReconciliacionAsync(Guid episodioId, Guid pacienteRealId, string motivo, bool tienePermisoReconciliar, CancellationToken ct = default);
+    Task<UrgenciasEpisodioDto> ConfirmarReconciliacionAsync(Guid episodioId, bool tienePermisoAutorizar, CancellationToken ct = default);
+    Task<UrgenciasEpisodioDto> CancelarSolicitudReconciliacionAsync(Guid episodioId, string motivo, bool tienePermiso, CancellationToken ct = default);
+
+    Task<UrgenciasEpisodioDto?> GetAsync(Guid episodioId, CancellationToken ct = default);
+    Task<PaginaDto<UrgenciasEpisodioDto>> ListarAsync(UrgenciasFiltro filtro, CancellationToken ct = default);
+}
+
+public sealed record PrealertaCmd(Guid SucursalId, Guid UnidadLocationId, Guid? PacienteId, bool EsNn, string? PrealertaResumen, int? EtaMinutos,
+    MecanismoLlegada Mecanismo, string? AmbulanciaEmpresa, string? AmbulanciaPlaca, string? InstitucionRemitente, string? NnDescripcion = null);
+
+public sealed record LlegadaCmd(Guid? EpisodioPrealertaId, Guid SucursalId, Guid UnidadLocationId, Guid? PacienteId, bool EsNn, string? NnDescripcion,
+    string MotivoConsulta, MecanismoLlegada Mecanismo, DateTimeOffset? LlegadaEn, string? AcompananteNombre, string? AcompananteParentesco,
+    string? AcompananteTelefono, bool MenorSinAcompanante, bool PacientePrivadoLibertad, Guid? AdmisorProfesionalId,
+    string? CustodiaEntidad = null, string? AmbulanciaEmpresa = null, string? AmbulanciaPlaca = null, string? InstitucionRemitente = null,
+    string? NumeroRemision = null);
+
+/// <summary>P7: solo campos de UrgenciasIngreso + el motivo de consulta del episodio. La aseguradora se corrige en la ficha.</summary>
+public sealed record DatosIngresoCmd(Guid EpisodioId, string? MotivoConsulta, MecanismoLlegada MecanismoLlegada, string? AmbulanciaEmpresa,
+    string? AmbulanciaPlaca, string? InstitucionRemitente, string? NumeroRemision, string? AcompananteNombre, string? AcompananteParentesco,
+    string? AcompananteTelefono, bool MenorSinAcompanante, bool PacientePrivadoLibertad, string? CustodiaEntidad, string? Observaciones,
+    string Nota);
+
+public sealed record UbicarCmd(Guid EpisodioId, Guid BoxLocationId, string? Nota);
+public sealed record MoverBoxCmd(Guid EpisodioId, Guid BoxDestinoId, UbicacionMotivo Motivo, string? Nota);
+
+/// <summary>NivelMin/NivelMax se aplican desde la Ola 4 (triaje); en la Ola 3 se aceptan y no filtran.</summary>
+public sealed record UrgenciasFiltro(Guid? SucursalId, Guid? UnidadLocationId, EpisodioEstado[]? Estados, int? NivelMin, int? NivelMax,
+    DateTimeOffset? Desde, DateTimeOffset? Hasta, string? Texto, bool SoloAbiertos = true,
+    int Pagina = 1, int Tamano = 50);
+
+public interface IUrgenciasTableroService
+{
+    /// <summary>
+    /// Columnas de la unidad (P2a: por Episodio.UnidadActualId): Prealertas (Planned), Pendientes de triaje (Arrived sin box),
+    /// En espera (Triaged sin box, por nivel: Ola 4), Boxes (ocupables de la unidad con su ocupante) y Observacion (Ola 6).
+    /// Numero fijo de consultas (sin N+1). Alertas, saturacion y KPIs llegan en las Olas 4, 5 y 7.
+    /// </summary>
+    Task<UrgenciasTableroDto> GetTableroAsync(Guid unidadLocationId, CancellationToken ct = default);
+}

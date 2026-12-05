@@ -1,0 +1,133 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Visal.Domain.Entities;
+
+namespace Visal.Application.Urgencias;
+
+/// <summary>
+/// Capa 8 Ola 6A (G15): datos del egreso SIN columna en doc 3, guardados en Episodio.DatosExtraJson (la bolsa de
+/// extensiones por tipo de la 8.1) con ActualizarDatosExtraAsync(db). Claves de primer nivel (la 8.1 mezcla por clave):
+/// - "egreso":                 { cerradoPor, nota, autorizacionMenorDocumentoId, documentoResponsabilidadId }
+/// - "fallecimiento":          { causaCodigo, causaNombre, certificanteProfesionalId, certificadoDane, causaSospechosa, fallecidoAlLlegar }
+/// - "pendientes":             { avisoAutoridadMenor, reporteViolencia }   (solo con el episodio cerrado; G6/G8)
+/// - "avisosAutoridad":        [ { motivo, canal, radicado, hora, nota, porUsuarioId, registradoEn } ]   (append; D37/D25)
+/// - "evaluacionPsiquiatrica": { en, porUsuarioId, historiaClinicaId, nota }   (D26)
+/// - "reconsultaDe":           { episodioId, numero, cerradoEn, sucursalId, mismaCausa, mismaCausaNota, mismaCausaPor, mismaCausaEn }   (D41)
+/// La migracion futura a columnas (USUARIO) parte de esta lista. Los ids de usuario son PlatformUserId (ITenantContext.UserId).
+/// </summary>
+internal static class UrgenciasDatosExtra
+{
+    public const string Egreso = "egreso";
+    public const string Fallecimiento = "fallecimiento";
+    public const string Pendientes = "pendientes";
+    public const string AvisosAutoridad = "avisosAutoridad";
+    public const string EvaluacionPsiquiatrica = "evaluacionPsiquiatrica";
+    public const string ReconsultaDe = "reconsultaDe";
+
+    public const string PendAvisoMenor = "avisoAutoridadMenor";
+    public const string PendReporteViolencia = "reporteViolencia";
+    public const string PendEvaluacion = "evaluacionPsiquiatrica";
+    public const string PendHcAbierta = "hcAbierta";
+    public const string PendDocumentoResponsabilidad = "documentoResponsabilidad";
+
+    public static JsonObject Leer(string? json)
+    {
+        try { return JsonNode.Parse(string.IsNullOrWhiteSpace(json) ? "{}" : json) as JsonObject ?? []; }
+        catch (JsonException) { return []; }
+    }
+
+    public static string Merge(params (string Clave, JsonNode? Valor)[] claves)
+    {
+        var o = new JsonObject();
+        foreach (var (k, v) in claves) o[k] = v;
+        return o.ToJsonString();
+    }
+
+    public static Guid? G(JsonNode? n) => Guid.TryParse(n?.ToString(), out var g) ? g : null;
+    public static string? S(JsonNode? n) => n is null ? null : n.ToString() is { Length: > 0 } s ? s : null;
+    public static bool B(JsonNode? n) => n is JsonValue v && v.TryGetValue<bool>(out var b) && b;
+    public static bool? BN(JsonNode? n) => n is JsonValue v && v.TryGetValue<bool>(out var b) ? b : null;
+    public static DateTimeOffset? D(JsonNode? n) => DateTimeOffset.TryParse(n?.ToString(), null, System.Globalization.DateTimeStyles.RoundtripKind, out var d) ? d : null;
+    public static string Iso(DateTimeOffset d) => d.ToUniversalTime().ToString("O");
+
+    public static IReadOnlyList<UrgenciasAvisoAutoridadDto> Avisos(JsonObject o)
+    {
+        if (o[AvisosAutoridad] is not JsonArray arr) return [];
+        var lista = new List<UrgenciasAvisoAutoridadDto>();
+        foreach (var n in arr.OfType<JsonObject>())
+        {
+            if (!Enum.TryParse<AvisoAutoridadMotivo>(S(n["motivo"]), out var motivo) || D(n["hora"]) is not DateTimeOffset hora) continue;
+            lista.Add(new UrgenciasAvisoAutoridadDto(motivo, S(n["canal"]) ?? "", S(n["radicado"]) ?? "", hora, S(n["nota"]),
+                G(n["porUsuarioId"]), D(n["registradoEn"]) ?? hora));
+        }
+        return lista.OrderBy(a => a.Hora).ToList();
+    }
+
+    public static bool TieneAviso(JsonObject o, AvisoAutoridadMotivo motivo) => Avisos(o).Any(a => a.Motivo == motivo);
+
+    public static UrgenciasEvaluacionPsiquiatricaDto? Evaluacion(JsonObject o) =>
+        o[EvaluacionPsiquiatrica] is JsonObject e && D(e["en"]) is DateTimeOffset en
+            ? new UrgenciasEvaluacionPsiquiatricaDto(en, G(e["porUsuarioId"]), G(e["historiaClinicaId"]), S(e["nota"]))
+            : null;
+
+    public static UrgenciasReconsultaDto? Reconsulta(JsonObject o) =>
+        o[ReconsultaDe] is JsonObject r && G(r["episodioId"]) is Guid id && D(r["cerradoEn"]) is DateTimeOffset en
+            ? new UrgenciasReconsultaDto(id, S(r["numero"]) ?? "", en, G(r["sucursalId"]) ?? Guid.Empty, BN(r["mismaCausa"]))
+            : null;
+
+    /// <summary>Usuario (PlatformUserId) que ejecuto el cierre de urgencias (Q10), o null si el episodio no se cerro por la Ola 6.</summary>
+    public static Guid? CerradoPor(string? json) => Leer(json)[Egreso] is JsonObject e ? G(e["cerradoPor"]) : null;
+
+    /// <summary>Banderas de pendientes persistidas al cerrar (G6, G8).</summary>
+    public static (bool AvisoMenor, bool ReporteViolencia) PendientesCierre(JsonObject o) =>
+        o[Pendientes] is JsonObject p ? (B(p[PendAvisoMenor]), B(p[PendReporteViolencia])) : (false, false);
+
+    /// <summary>
+    /// G12: tipos de alerta del episodio que siguen abiertos aunque el episodio este cerrado: las posteriores al cierre
+    /// siempre; MenorSinAcompanante y NotificacionObligatoria solo con su pendiente marcado.
+    /// </summary>
+    public static IReadOnlyCollection<string> TiposQueSobreviven(string? json)
+    {
+        var (menor, violencia) = PendientesCierre(Leer(json));
+        var tipos = new List<string>(UrgenciasEgresoAlertaTipos.PosterioresAlCierre);
+        if (menor) tipos.Add(Visal.Domain.Urgencias.UrgenciasAlertaTipos.MenorSinAcompanante);
+        if (violencia) tipos.Add(Visal.Domain.Urgencias.UrgenciasAlertaTipos.NotificacionObligatoria);
+        return tipos;
+    }
+
+    /// <summary>Egreso y pendientes para el DTO (G14), calculados desde el episodio, su ingreso y la HC abierta.</summary>
+    public static UrgenciasEgresoDto EgresoDto(Episodio e, UrgenciasIngreso? i, Guid? hcAbiertaId, IReadOnlyDictionary<Guid, string> profesionales)
+    {
+        var o = Leer(e.DatosExtraJson);
+        var terminal = e.Estado is EpisodioEstado.Finished or EpisodioEstado.Cancelled or EpisodioEstado.EnteredInError;
+        UrgenciasFallecimientoDto? f = null;
+        if (o[Fallecimiento] is JsonObject fo && G(fo["certificanteProfesionalId"]) is Guid cert)
+            f = new UrgenciasFallecimientoDto(S(fo["causaCodigo"]) ?? "", S(fo["causaNombre"]) ?? "", cert, profesionales.GetValueOrDefault(cert),
+                S(fo["certificadoDane"]), B(fo["causaSospechosa"]), B(fo["fallecidoAlLlegar"]));
+        var avisos = Avisos(o);
+        var evaluacion = Evaluacion(o);
+        var eg = o[Egreso] as JsonObject;
+        var pendientes = new List<string>();
+        if (terminal)
+        {
+            var (menor, violencia) = PendientesCierre(o);
+            if (menor && !avisos.Any(a => a.Motivo == AvisoAutoridadMotivo.MenorSinAcompanante)) pendientes.Add(PendAvisoMenor);
+            if (violencia && !avisos.Any(a => a.Motivo == AvisoAutoridadMotivo.Violencia)) pendientes.Add(PendReporteViolencia);
+            if (e.Estado == EpisodioEstado.Finished && i?.ConductaSuicida == true && evaluacion is null
+                && e.TipoEgreso is EpisodioTipoEgreso.Traslado or EpisodioTipoEgreso.Remision)
+                pendientes.Add(PendEvaluacion);   // Q7: la heredan como pendiente (solo aqui, no en otro episodio)
+            if (e.Estado == EpisodioEstado.Finished && hcAbiertaId is not null) pendientes.Add(PendHcAbierta);
+            if (e.TipoEgreso == EpisodioTipoEgreso.AltaVoluntaria && eg is not null && G(eg["documentoResponsabilidadId"]) is null)
+                pendientes.Add(PendDocumentoResponsabilidad);
+        }
+        else if (i is not null)
+        {
+            if (i.MenorSinAcompanante && !avisos.Any(a => a.Motivo == AvisoAutoridadMotivo.MenorSinAcompanante)) pendientes.Add(PendAvisoMenor);
+            if (i.SospechaViolencia && !avisos.Any(a => a.Motivo == AvisoAutoridadMotivo.Violencia)) pendientes.Add(PendReporteViolencia);
+            if (i.ConductaSuicida && evaluacion is null) pendientes.Add(PendEvaluacion);
+            if (hcAbiertaId is not null) pendientes.Add(PendHcAbierta);
+        }
+        return new UrgenciasEgresoDto(e.TipoEgreso, e.DestinoEgreso, e.FechaFin, eg is null ? null : S(eg["nota"]), f, avisos, evaluacion, pendientes,
+            eg is null ? null : G(eg["autorizacionMenorDocumentoId"]), eg is null ? null : G(eg["documentoResponsabilidadId"]));
+    }
+}

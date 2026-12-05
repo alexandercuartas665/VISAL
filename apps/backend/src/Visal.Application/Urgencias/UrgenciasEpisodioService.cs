@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Visal.Application.AlertasClinicas;
 using Visal.Application.Common;
 using Visal.Application.Episodios;
@@ -15,7 +16,7 @@ namespace Visal.Application.Urgencias;
 /// sobrecargas db (doc 4 seccion 3, D16). La 8.1 no se modifica (B7): esta capa escribe sobre Episodio solo lo que
 /// el alcance aprobado le asigna (P1 identificar la prealerta NN, P2 UnidadActualId al abrir, motivo de consulta).
 /// </summary>
-public sealed class UrgenciasEpisodioService(
+public sealed partial class UrgenciasEpisodioService(
     IApplicationDbContextFactory dbFactory,
     ITenantContext tenant,
     IAuditWriter audit,
@@ -24,7 +25,9 @@ public sealed class UrgenciasEpisodioService(
     IEpisodioUbicacionService ubicaciones,
     IConsecutivoService consecutivos,
     IAlertaClinicaService alertas,
-    IUrgenciasPolicyService politicas) : IUrgenciasEpisodioService
+    IUrgenciasPolicyService politicas,
+    IEnumerable<IUrgenciasEgresoListener>? egresoListeners = null,
+    ILogger<UrgenciasEpisodioService>? log = null) : IUrgenciasEpisodioService
 {
     public const string ClaveReconciliacion = "reconciliacionPendiente";
     private const int MotivoConsultaMin = 3;
@@ -165,6 +168,8 @@ public sealed class UrgenciasEpisodioService(
             var llegado = await db.Episodios.FirstAsync(x => x.Id == episodioId, ct);
             await UrgenciasAlertas.CerrarAsync(alertas, db, episodioId, "El paciente llego", ct, UrgenciasAlertaTipos.PrealertaSinLlegada);
             await UrgenciasAlertas.SincronizarIngresoAsync(alertas, db, llegado, ingreso, ct);
+            // Ola 6A (G11, D41): reconsulta en menos de 72 h (misma transaccion, alerta idempotente).
+            await DetectarReconsultaAsync(db, llegado, llegadaEn, ct);
             audit.Auditar(db, tenant, "urgencias.llegada", nameof(Episodio), episodioId,
                 cmd.EpisodioPrealertaId is null ? null : new { Estado = nameof(EpisodioEstado.Planned) },
                 new { Estado = nameof(EpisodioEstado.Arrived), LlegadaEn = llegadaEn, Mecanismo = cmd.Mecanismo.ToString(), cmd.UnidadLocationId,
@@ -644,6 +649,16 @@ public sealed class UrgenciasEpisodioService(
                 .Select(a => a.EpisodioId!.Value).ToListAsync(ct))
             .GroupBy(x => x).ToDictionary(g => g.Key, g => g.Count());
         var atencion = await AtencionDeEpisodiosAsync(db, ids, ct);
+        // Ola 6A (G14): certificantes del fallecimiento y unidades de observacion (dos consultas por lote).
+        var certIds = lista.Select(e => UrgenciasDatosExtra.Leer(e.DatosExtraJson)[UrgenciasDatosExtra.Fallecimiento] is JsonObject f
+                ? UrgenciasDatosExtra.G(f["certificanteProfesionalId"]) : null)
+            .OfType<Guid>().Distinct().ToList();
+        var certificantes = certIds.Count == 0 ? new Dictionary<Guid, string>()
+            : await db.Profesionales.AsNoTracking().Where(p => certIds.Contains(p.Id)).ToDictionaryAsync(p => p.Id, p => p.NombreCompleto, ct);
+        var unidadIds = lista.Where(e => e.UnidadActualId != null).Select(e => e.UnidadActualId!.Value).Distinct().ToList();
+        var unidadesObs = unidadIds.Count == 0 ? new HashSet<Guid>()
+            : (await db.Locations.AsNoTracking().Where(l => unidadIds.Contains(l.Id) && l.Servicio == LocationServicio.Observacion)
+                .Select(l => l.Id).ToListAsync(ct)).ToHashSet();
         var ahora = clock.GetUtcNow();
         return lista.Select((e, idx) =>
         {
@@ -668,7 +683,10 @@ public sealed class UrgenciasEpisodioService(
                 alertasPor.GetValueOrDefault(e.Id),
                 atencion.GetValueOrDefault(e.Id)?.MedicoTratanteNombre,
                 atencion.GetValueOrDefault(e.Id)?.HistoriaAbiertaId,
-                atencion.GetValueOrDefault(e.Id)?.CodigosActivos ?? []);
+                atencion.GetValueOrDefault(e.Id)?.CodigosActivos ?? [],
+                UrgenciasDatosExtra.EgresoDto(e, i, atencion.GetValueOrDefault(e.Id)?.HistoriaAbiertaId, certificantes),
+                UrgenciasDatosExtra.Reconsulta(UrgenciasDatosExtra.Leer(e.DatosExtraJson)),
+                e.UnidadActualId is Guid un && unidadesObs.Contains(un));
         }).ToList();
     }
 
@@ -756,7 +774,7 @@ public sealed class UrgenciasEpisodioService(
         return e.SucursalId;
     }
 
-    private static async Task<Episodio> EpisodioUrgenciasAsync(IApplicationDbContext db, Guid episodioId, CancellationToken ct)
+    internal static async Task<Episodio> EpisodioUrgenciasAsync(IApplicationDbContext db, Guid episodioId, CancellationToken ct)
     {
         var e = await db.Episodios.FirstOrDefaultAsync(x => x.Id == episodioId, ct)
             ?? throw new InvalidOperationException("El episodio no existe.");

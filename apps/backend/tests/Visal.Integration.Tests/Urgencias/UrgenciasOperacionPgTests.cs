@@ -5,6 +5,7 @@ using Visal.Application.Common;
 using Visal.Application.GobiernoClinico;
 using Visal.Application.Urgencias;
 using Visal.Domain.Entities;
+using Visal.Domain.Urgencias;
 using Visal.Integration.Tests.Episodios;
 
 namespace Visal.Integration.Tests.Urgencias;
@@ -118,5 +119,49 @@ public sealed class UrgenciasOperacionPgTests(EpisodiosPgFixture fx) : IClassFix
         Assert.Matches(@"^NN-\d{4}-00001$", nnB.NumeroDocumento!);   // otro tenant arranca en 1
         Assert.Empty((await b.Tablero.GetTableroAsync(uniB)).PendientesTriaje.Where(x => nnA.Any(n => n.Episodio.Id == x.EpisodioId)));
         await Assert.ThrowsAsync<InvalidOperationException>(() => b.Tablero.GetTableroAsync(uniA));   // B1
+    }
+
+    /// <summary>
+    /// Ola 6A (G2, G12, G11): el cierre compone la 8.1 (Finished + box a Limpieza) en UNA transaccion real, deja viva la
+    /// notificacion por violencia, el aviso posterior la cierra, y la nueva llegada del paciente se marca como reconsulta.
+    /// </summary>
+    [Fact]
+    public async Task Ola6A_cierre_en_transaccion_real_aviso_posterior_y_reconsulta()
+    {
+        var m = await MontarAsync();
+        var (suc, unidad, boxes, pac) = await fx.SembrarAsync(m.S, 1);
+        Guid medico;
+        await using (var c0 = fx.NewContext(m.S.TenantId))
+        {
+            var p = new Profesional { TenantId = m.S.TenantId, NumeroDocumento = "PG6A" + Guid.NewGuid().ToString("N")[..6], NombreCompleto = "MEDICO PG" };
+            c0.Profesionales.Add(p);
+            await c0.SaveChangesAsync();
+            medico = p.Id;
+        }
+        var ep = (await m.Urgencias.RegistrarLlegadaAsync(Llegada(suc, unidad, pac[0]) with { SospechaViolencia = true, PermisoCasosSensibles = true })).Episodio.Id;
+        await m.Urgencias.UbicarAsync(new UbicarCmd(ep, boxes[0], null));
+        await m.Urgencias.IniciarAtencionAsync(ep, medico, true);
+
+        var dto = await m.Urgencias.CerrarAsync(new CerrarUrgenciasCmd(ep, EpisodioTipoEgreso.AltaMedica, null, null, "Sale estable", false, null, null),
+            true, false, false);
+
+        Assert.Equal(EpisodioEstado.Finished, dto.Episodio.Estado);
+        Assert.Contains("reporteViolencia", dto.Egreso!.Pendientes);
+        await using (var c = fx.NewContext(m.S.TenantId))
+        {
+            Assert.Equal(LocationEstado.Limpieza, (await c.Locations.FirstAsync(l => l.Id == boxes[0])).Estado);
+            Assert.Equal(1, await c.AlertasClinicas.CountAsync(a => a.EpisodioId == ep && a.Tipo == UrgenciasAlertaTipos.NotificacionObligatoria
+                && a.Estado != AlertaEstado.Cerrada));
+            Assert.Equal(1, await c.SuperAdminAuditLogs.CountAsync(a => a.ActionName == "urgencias.cerrar" && a.EntityId == ep));
+        }
+
+        await m.Urgencias.RegistrarAvisoAutoridadAsync(new RegistrarAvisoAutoridadCmd(ep, AvisoAutoridadMotivo.Violencia, "SIVIGILA", "SIV-PG",
+            DateTimeOffset.UtcNow, null), true);
+        var segundo = await m.Urgencias.RegistrarLlegadaAsync(Llegada(suc, unidad, pac[0]));
+
+        Assert.Equal(ep, segundo.ReconsultaDe!.EpisodioId);
+        await using var v = fx.NewContext(m.S.TenantId);
+        Assert.Equal(0, await v.AlertasClinicas.CountAsync(a => a.EpisodioId == ep && a.Estado != AlertaEstado.Cerrada));
+        Assert.Equal(1, await v.AlertasClinicas.CountAsync(a => a.EpisodioId == segundo.Episodio.Id && a.Tipo == UrgenciasEgresoAlertaTipos.Reconsulta));
     }
 }

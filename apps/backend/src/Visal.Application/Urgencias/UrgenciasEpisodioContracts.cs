@@ -47,6 +47,30 @@ public interface IUrgenciasEpisodioService
 
     Task<UrgenciasEpisodioDto?> GetAsync(Guid episodioId, CancellationToken ct = default);
     Task<PaginaDto<UrgenciasEpisodioDto>> ListarAsync(UrgenciasFiltro filtro, CancellationToken ct = default);
+
+    // ---------- Ola 6A (alcance aprobado por nivel4 con G1-G18) ----------
+
+    /// <summary>
+    /// Cierre con destino en UNA transaccion (H5, G2): reglas por tipo de egreso (G4-G9), codigos activos (Q3), HC
+    /// abierta (Q4), cancela reevaluaciones, cierra alertas salvo las que sobreviven (G12), libera el box (8.1) y
+    /// guarda lo que no tiene columna en DatosExtraJson. Despues del commit invoca los IUrgenciasEgresoListener (D13).
+    /// AbrirEpisodioHijo = true se rechaza y se audita (G1, H1). Los tres permisos se validan antes de la transaccion.
+    /// </summary>
+    Task<UrgenciasEpisodioDto> CerrarAsync(CerrarUrgenciasCmd cmd, bool tienePermisoCerrar, bool tienePermisoSaltarLimpieza, bool tienePermisoEgresoMenor,
+        CancellationToken ct = default);
+    /// <summary>Q8: aviso a la autoridad (D37 menor, D25 violencia); tambien con el episodio cerrado. Permiso urgencias.ver_casos_sensibles.</summary>
+    Task<UrgenciasEpisodioDto> RegistrarAvisoAutoridadAsync(RegistrarAvisoAutoridadCmd cmd, bool tienePermiso, CancellationToken ct = default);
+    /// <summary>Q7 (D26): urgencias.atender + urgencias.ver_casos_sensibles; HC opcional del mismo paciente.</summary>
+    Task<UrgenciasEpisodioDto> RegistrarEvaluacionPsiquiatricaAsync(Guid episodioId, Guid? historiaClinicaId, string? nota, bool tienePermisoAtender,
+        bool tienePermisoCasosSensibles, CancellationToken ct = default);
+    /// <summary>Q10 (D41): el medico marca si la reconsulta es por la misma causa (urgencias.atender, nota obligatoria).</summary>
+    Task<UrgenciasEpisodioDto> MarcarReconsultaMismaCausaAsync(Guid episodioId, bool mismaCausa, string nota, bool tienePermisoAtender,
+        CancellationToken ct = default);
+    /// <summary>
+    /// Q1 c / G10: observacion SIN episodio hijo. El episodio InProgress pasa a un box Disponible de una unidad
+    /// Servicio = Observacion de su misma sede (8.1 MoverAsync u OcuparAsync). Volver = MoverAsync normal. urgencias.ubicar.
+    /// </summary>
+    Task<UrgenciasEpisodioDto> PasarAObservacionAsync(Guid episodioId, Guid boxLocationId, string? nota, bool tienePermisoUbicar, CancellationToken ct = default);
 }
 
 public sealed record PrealertaCmd(Guid SucursalId, Guid UnidadLocationId, Guid? PacienteId, bool EsNn, string? PrealertaResumen, int? EtaMinutos,

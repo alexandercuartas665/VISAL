@@ -36,7 +36,11 @@ public sealed record UrgenciasEpisodioDto(
     // Ola 5A (item 11, D-4A-8: opcionales al final): medico tratante vigente, HC abierta vinculada y codigos activos (claves del catalogo).
     string? MedicoTratanteNombre = null,
     Guid? HistoriaAbiertaId = null,
-    IReadOnlyList<string>? CodigosActivos = null);
+    IReadOnlyList<string>? CodigosActivos = null,
+    // Ola 6A (G14, D-4A-8: opcionales al final): egreso y pendientes, reconsulta D41 y si esta en una unidad de observacion (Q1 c).
+    UrgenciasEgresoDto? Egreso = null,
+    UrgenciasReconsultaDto? ReconsultaDe = null,
+    bool EnObservacion = false);
 
 public sealed record UrgenciasTableroContadoresDto(int Prealertas, int PendientesTriaje, int EnEspera, int EnBox, int BoxesTotal,
     int EnObservacion, int ObservacionCapacidad, int AlertasAbiertas, int CodigosActivos);

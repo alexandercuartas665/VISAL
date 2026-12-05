@@ -4,6 +4,7 @@ using Visal.Application.AlertasClinicas;
 using Visal.Application.Common;
 using Visal.Domain.Entities;
 using Visal.Domain.Episodios;
+using Visal.Domain.Urgencias;
 
 namespace Visal.Application.Urgencias;
 
@@ -28,13 +29,26 @@ public sealed class UrgenciasTableroService(
             throw new InvalidOperationException("La ubicacion elegida no es una unidad de urgencias.");
 
         var ocupables = await OcupablesDeUnidadAsync(db, unidadLocationId, ct);
+        var sede = await UrgenciasEpisodioService.SedeDeAsync(db, unidad, ct);
 
         var episodios = await db.Episodios.AsNoTracking()
             .Where(e => e.Tipo == EpisodioTipo.Urgencias && e.Activo && e.UnidadActualId == unidadLocationId
                 && e.Estado != EpisodioEstado.Finished && e.Estado != EpisodioEstado.Cancelled && e.Estado != EpisodioEstado.EnteredInError)
             .ToListAsync(ct);
-        var epIds = episodios.Select(e => e.Id).ToList();
-        var pacIds = episodios.Select(e => e.PacienteId).Distinct().ToList();
+        // Ola 6A (Q1 c, G10): columna Observacion = episodios de urgencias abiertos de la sede cuya unidad actual es de
+        // Servicio = Observacion (con o sin box); capacidad = ocupables activos de esas unidades.
+        var unidadesObs = await UnidadesObservacionAsync(db, sede, ct);
+        var obsIds = unidadesObs.Select(u => u.Id).ToList();
+        var enObservacion = obsIds.Count == 0 ? new List<Episodio>()
+            : await db.Episodios.AsNoTracking()
+                .Where(e => e.Tipo == EpisodioTipo.Urgencias && e.Activo && e.UnidadActualId != null && obsIds.Contains(e.UnidadActualId.Value)
+                    && e.Estado != EpisodioEstado.Finished && e.Estado != EpisodioEstado.Cancelled && e.Estado != EpisodioEstado.EnteredInError)
+                .ToListAsync(ct);
+        var ocupablesObs = new List<Location>();
+        foreach (var u in unidadesObs) ocupablesObs.AddRange(await OcupablesDeUnidadAsync(db, u.Id, ct));
+        var todos = episodios.Concat(enObservacion).ToList();
+        var epIds = todos.Select(e => e.Id).ToList();
+        var pacIds = todos.Select(e => e.PacienteId).Distinct().ToList();
         var pacs = pacIds.Count == 0 ? new Dictionary<Guid, PacienteFila>()
             : await db.Pacientes.AsNoTracking().Where(p => pacIds.Contains(p.Id))
                 .Select(p => new PacienteFila(p.Id, p.NombreCompleto, p.FechaNacimiento, p.Sexo)).ToDictionaryAsync(p => p.Id, ct);
@@ -46,11 +60,18 @@ public sealed class UrgenciasTableroService(
                 .Where(r => epIds.Contains(r.EpisodioId)
                     && (r.Estado == ReevaluacionEstado.Pendiente || (r.Estado == ReevaluacionEstado.Vencida && r.CumplidaConTriajeId == null)))
                 .Select(r => new ReevaluacionFila(r.EpisodioId, r.Estado, r.VenceEn)).ToListAsync(ct);
+        // Ola 6A (G12, Q9): tambien las que sobreviven al cierre de un episodio de la unidad (o de su observacion).
+        var unidadesBanda = obsIds.Append(unidadLocationId).ToList();
+        var sobreviven = UrgenciasEgresoAlertaTipos.PosterioresAlCierre
+            .Concat([UrgenciasAlertaTipos.MenorSinAcompanante, UrgenciasAlertaTipos.NotificacionObligatoria]).ToList();
         var alertas = Alertas(await AlertaClinicaService.DtosAsync(db, db.AlertasClinicas.AsNoTracking()
             .Where(a => a.Modulo == AlertaModulo.Urgencias && (a.Estado == AlertaEstado.Abierta || a.Estado == AlertaEstado.Escalada)
                 // O4 (Ola 4B): solo alertas de episodios ABIERTOS de la unidad, o de la unidad sin episodio.
-                && ((a.EpisodioId == null && a.UnidadLocationId == unidadLocationId) || (a.EpisodioId != null && epIds.Contains(a.EpisodioId.Value)))), ct));
-        var codigos = ocupables.ToDictionary(l => l.Id, l => l.Codigo ?? l.Nombre);
+                && ((a.EpisodioId == null && a.UnidadLocationId == unidadLocationId) || (a.EpisodioId != null && epIds.Contains(a.EpisodioId.Value))
+                    || (a.EpisodioId != null && a.UnidadLocationId != null && unidadesBanda.Contains(a.UnidadLocationId.Value) && sobreviven.Contains(a.Tipo)
+                        && db.Episodios.Any(x => x.Id == a.EpisodioId && (x.Estado == EpisodioEstado.Finished || x.Estado == EpisodioEstado.Cancelled
+                            || x.Estado == EpisodioEstado.EnteredInError))))), ct));
+        var codigos = ocupables.Concat(ocupablesObs).ToDictionary(l => l.Id, l => l.Codigo ?? l.Nombre);
         // Ola 5A (item 11): medico tratante, HC abierta y codigos activos de cada episodio; codigos activos de la unidad.
         var atencion = await UrgenciasEpisodioService.AtencionDeEpisodiosAsync(db, epIds, ct);
         var codigosUnidad = await db.CodigosActivacion.AsNoTracking()
@@ -58,7 +79,6 @@ public sealed class UrgenciasTableroService(
         var saturacionVigente = await db.EventosSaturacion.AsNoTracking().Where(x => x.UnidadLocationId == unidadLocationId && x.Fin == null)
             .OrderByDescending(x => x.Inicio).FirstOrDefaultAsync(ct);
 
-        var sede = await UrgenciasEpisodioService.SedeDeAsync(db, unidad, ct);
         var politica = sede is Guid s ? await politicas.GetAsync(s, ct) : UrgenciasPolicyDto.Defaults();
 
         var ahora = clock.GetUtcNow();
@@ -96,12 +116,16 @@ public sealed class UrgenciasTableroService(
         var boxes = ocupables.Select(l => new UrgenciasTableroBoxDto(l.Id, l.Codigo ?? l.Nombre, l.Estado, l.EstadoDesde, l.EstadoMotivo,
             porBox.TryGetValue(l.Id, out var ocupante) ? Card(ocupante) : null)).ToList();
 
+        var observacion = enObservacion.OrderBy(e => e.UbicacionActualId is Guid b ? codigos.GetValueOrDefault(b) : null)
+            .ThenBy(e => ingresos.GetValueOrDefault(e.Id)?.LlegadaEn ?? e.FechaInicio).Select(Card).ToList();
+        var capacidadObs = ocupablesObs.Count(l => l.Estado is not (LocationEstado.Bloqueada or LocationEstado.Mantenimiento));
+
         var enBox = boxes.Count(b => b.Ocupante is not null);
         var contadores = new UrgenciasTableroContadoresDto(prealertas.Count, pendientes.Count, enEspera.Sum(g => g.Episodios.Count), enBox, ocupables.Count,
-            0, 0, alertas.Count, codigosUnidad);
+            observacion.Count, capacidadObs, alertas.Count, codigosUnidad);
         var activos = ocupables.Count(l => l.Estado is not (LocationEstado.Bloqueada or LocationEstado.Mantenimiento));
         return new UrgenciasTableroDto(unidad.Id, unidad.Nombre, unidad.Codigo, activos, ahora, contadores,
-            prealertas, pendientes, enEspera, boxes, Array.Empty<UrgenciasTableroCardDto>(), politica.HabilitadoProduccion,
+            prealertas, pendientes, enEspera, boxes, observacion, politica.HabilitadoProduccion,
             alertas, politica.TableroRefrescoSeg, ObjetivoKpi(politica.KpiUmbralesJson, "llegadaTriajeP75Min"),
             saturacionVigente is null ? null : SaturacionService.Dto(saturacionVigente),
             await SaturacionService.CalcularAsync(db, unidadLocationId, politica, ct, ahora), enAtencionSinBox);
@@ -116,6 +140,18 @@ public sealed class UrgenciasTableroService(
             : await db.Locations.AsNoTracking().Where(l => l.ParentId != null && habIds.Contains(l.ParentId.Value) && l.Activo).ToListAsync(ct);
         return hijos.Concat(nietos).Where(l => LocationTransicionValidator.EsOcupable(l.Nivel))
             .OrderBy(l => l.Orden).ThenBy(l => l.Codigo ?? l.Nombre).ToList();
+    }
+
+    /// <summary>Ola 6A (G10): unidades activas de Servicio = Observacion de la sede (pocas; la sede se resuelve por ancestro).</summary>
+    internal static async Task<List<Location>> UnidadesObservacionAsync(IApplicationDbContext db, Guid? sede, CancellationToken ct)
+    {
+        if (sede is null) return [];
+        var candidatas = await db.Locations.AsNoTracking()
+            .Where(l => l.Activo && l.Nivel == LocationNivel.Unidad && l.Servicio == LocationServicio.Observacion).ToListAsync(ct);
+        var deLaSede = new List<Location>();
+        foreach (var u in candidatas)
+            if (await UrgenciasEpisodioService.SedeDeAsync(db, u, ct) == sede) deLaSede.Add(u);
+        return deLaSede;
     }
 
     /// <summary>C17: grupos por NivelFinal en el orden de la politica; dentro, por OcurridoEn del triaje vigente ascendente.</summary>

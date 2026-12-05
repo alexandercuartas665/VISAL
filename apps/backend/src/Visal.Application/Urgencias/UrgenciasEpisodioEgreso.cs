@@ -1,0 +1,487 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Visal.Application.AlertasClinicas;
+using Visal.Application.Common;
+using Visal.Application.Episodios;
+using Visal.Domain.Entities;
+using Visal.Domain.Enums;
+using Visal.Domain.Episodios;
+using Visal.Domain.Urgencias;
+using X = Visal.Application.Urgencias.UrgenciasDatosExtra;
+
+namespace Visal.Application.Urgencias;
+
+/// <summary>
+/// Capa 8 Ola 6A (alcance aprobado por nivel4 2026-12-05 con G1-G18): cierre con destino y reglas por tipo de egreso,
+/// aviso a la autoridad (D25/D37), evaluacion psiquiatrica (D26), reconsulta (D41) y observacion sin episodio hijo
+/// (Q1 c). El cierre es UNA transaccion (H5) que compone IEpisodioService.CerrarAsync(db) de la 8.1; los listeners
+/// (D13) van despues del commit. Lo que no tiene columna va en Episodio.DatosExtraJson (claves en UrgenciasDatosExtra).
+/// Auditoria y logs: solo ids, codigos y banderas (G16).
+/// </summary>
+public sealed partial class UrgenciasEpisodioService
+{
+    public const string MsgHijoNoDisponible =
+        "El traspaso con episodio hijo no esta disponible en esta instalacion: registra el egreso sin episodio hijo o pasa al paciente a observacion.";
+    public const string MotivoFugaAbandono = "Paciente se fue (fuga/abandono)";
+    public const string MotivoCerrado = "Episodio cerrado";
+    public const string MotivoNnSinIdentificar = "Episodio cerrado sin identificar";
+    public const int CertificadoDaneMax = 40;
+    private const int CausaCodigoMax = 20;
+    private const int CausaNombreMax = 300;
+    private const int NotaEgresoMax = 2000;
+    private const int CanalMax = 80;
+    private const int RadicadoMax = 60;
+    private const int NotaCortaMax = 500;
+
+    // ---------- cierre ----------
+
+    public async Task<UrgenciasEpisodioDto> CerrarAsync(CerrarUrgenciasCmd cmd, bool tienePermisoCerrar, bool tienePermisoSaltarLimpieza,
+        bool tienePermisoEgresoMenor, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(cmd);
+        // G1: permisos antes de abrir la transaccion (fail-closed).
+        if (!tienePermisoCerrar) throw new InvalidOperationException("Cerrar el episodio requiere el permiso urgencias.cerrar.");
+        if (cmd.SaltarLimpieza && !tienePermisoSaltarLimpieza)
+            throw new InvalidOperationException("Dejar el box disponible sin limpieza requiere el permiso ubicaciones.saltar_limpieza.");
+        if (cmd.AutorizacionMenorDocumentoId is not null && !tienePermisoEgresoMenor)
+            throw new InvalidOperationException("Autorizar el egreso de un menor sin acompanante requiere el permiso urgencias.egreso_menor_autorizar.");
+        if (cmd.AbrirEpisodioHijo)
+        {
+            // G1: fail-closed hasta que el USUARIO decida H1; el intento queda auditado.
+            await EnTransaccion(async db =>
+            {
+                audit.Auditar(db, tenant, "urgencias.cerrar_hijo_rechazado", nameof(Episodio), cmd.EpisodioId, null,
+                    new { TipoEgreso = cmd.TipoEgreso.ToString(), TipoHijo = cmd.TipoHijo?.ToString(), cmd.UnidadDestinoId }, EpisodiosDb.Tenant(tenant));
+                await db.SaveChangesAsync(ct);
+                return true;
+            }, ct);
+            throw new InvalidOperationException(MsgHijoNoDisponible);
+        }
+        var actor = Actor();
+        var ahora = clock.GetUtcNow();
+        var fin = (cmd.FechaFin ?? ahora).ToUniversalTime();
+        if (fin > ahora.AddMinutes(1)) throw new InvalidOperationException("La hora de egreso no puede ser futura.");
+        var dane = Txt(cmd.CertificadoDane);
+        if (dane is { Length: > CertificadoDaneMax })
+            throw new InvalidOperationException($"El numero del certificado de defuncion admite maximo {CertificadoDaneMax} caracteres.");
+        var nota = Txt(cmd.Nota);
+        if (nota is { Length: > NotaEgresoMax }) throw new InvalidOperationException($"La nota del egreso admite maximo {NotaEgresoMax} caracteres.");
+        var tipo = cmd.TipoEgreso;
+        var fugaAbandono = tipo is EpisodioTipoEgreso.Fuga or EpisodioTipoEgreso.Abandono;
+
+        await EnTransaccion(async db =>
+        {
+            var tenantId = EpisodiosDb.Tenant(tenant);
+            var e = await EpisodioUrgenciasAsync(db, cmd.EpisodioId, ct);
+            // G4: la 8.1 decide; aqui solo se traduce a un mensaje legible antes de tocar nada.
+            if (e.Estado == EpisodioEstado.Planned)
+                throw new InvalidOperationException("Una prealerta no se cierra: cancelala o registra la llegada.");
+            if (EpisodioTransicionValidator.EsTerminal(e.Estado)) throw new InvalidOperationException("El episodio ya esta cerrado.");
+            if (EpisodioTransicionValidator.ValidarEgreso(e.Tipo, e.Estado, tipo, cmd.DestinoEgreso) is { } errEgreso)
+                throw new InvalidOperationException(errEgreso);
+            var ingreso = await db.UrgenciasIngresos.FirstOrDefaultAsync(i => i.EpisodioId == e.Id, ct);
+            if (ingreso?.LlegadaEn is DateTimeOffset llegada && fin < llegada)
+                throw new InvalidOperationException("La hora de egreso no puede ser anterior a la llegada.");
+            var extra = X.Leer(e.DatosExtraJson);
+            var estadoAntes = e.Estado;
+
+            // Q3: codigos activos rechazan el cierre, salvo fuga/abandono (se cancelan con el egreso).
+            var codigos = await db.CodigosActivacion.Where(c => c.EpisodioId == e.Id && c.CanceladoEn == null && c.CerradoEn == null).ToListAsync(ct);
+            if (codigos.Count > 0 && !fugaAbandono)
+            {
+                var claves = codigos.Select(c => c.Tipo).Distinct().ToList();
+                var nombres = await db.CodigoActivacionTipos.AsNoTracking().Where(t => claves.Contains(t.Codigo)).ToDictionaryAsync(t => t.Codigo, t => t.Nombre, ct);
+                throw new InvalidOperationException("Cierra o cancela primero los codigos activos del episodio: "
+                    + string.Join(", ", claves.Select(k => nombres.GetValueOrDefault(k) ?? k)) + ".");
+            }
+
+            // Q4 / D12 a la letra: solo el alta medica exige que no haya HC abierta del episodio.
+            var hcAbierta = await db.HistoriasClinicas.AnyAsync(h => h.EpisodioId == e.Id && h.Estado == HistoriaClinicaEstado.Abierta, ct);
+            if (tipo == EpisodioTipoEgreso.AltaMedica && hcAbierta)
+                throw new InvalidOperationException("Para el alta medica cierra primero la historia clinica abierta del episodio.");
+
+            // D26 / Q7: alta a casa con conducta suicida exige la evaluacion psiquiatrica registrada.
+            var suicida = ingreso?.ConductaSuicida == true;
+            if (tipo == EpisodioTipoEgreso.AltaMedica && suicida && X.Evaluacion(extra) is null)
+                throw new InvalidOperationException("El alta de un paciente con conducta suicida exige la evaluacion psiquiatrica registrada.");
+
+            // G5: fallecimiento.
+            string? causaCodigo = null, causaNombre = null;
+            if (tipo == EpisodioTipoEgreso.Fallecimiento)
+            {
+                causaCodigo = Txt(cmd.CausaMuerteCodigo);
+                causaNombre = Txt(cmd.CausaMuerteNombre);
+                if (causaCodigo is null || causaNombre is null)
+                    throw new InvalidOperationException("Para el fallecimiento indica la causa basica (CIE-11).");
+                if (causaCodigo.Length > CausaCodigoMax || causaNombre.Length > CausaNombreMax)
+                    throw new InvalidOperationException("La causa basica no es valida.");
+                if (cmd.MedicoCertificanteProfesionalId is not Guid cert || !await db.Profesionales.AnyAsync(p => p.Id == cert, ct))
+                    throw new InvalidOperationException("Para el fallecimiento indica el medico certificante.");
+            }
+            else if (cmd.CausaSospechosa)
+                throw new InvalidOperationException("La causa violenta o sospechosa solo aplica al fallecimiento.");
+
+            // Q6: documentos firmados (consentimiento cerrado de una HC del mismo paciente).
+            if (cmd.AutorizacionMenorDocumentoId is Guid docMenor)
+                await ValidarDocumentoFirmadoAsync(db, docMenor, e.PacienteId, "La autorizacion del menor", ct);
+            if (cmd.DocumentoResponsabilidadId is Guid docResp)
+                await ValidarDocumentoFirmadoAsync(db, docResp, e.PacienteId, "El documento de responsabilidad", ct);
+
+            // G6 (D37 a la letra): menor sin acompanante.
+            var menor = ingreso?.MenorSinAcompanante == true;
+            var avisoMenor = X.TieneAviso(extra, AvisoAutoridadMotivo.MenorSinAcompanante);
+            var pendAvisoMenor = false;
+            if (menor && tipo is EpisodioTipoEgreso.AltaMedica or EpisodioTipoEgreso.AltaVoluntaria or EpisodioTipoEgreso.Remision)
+            {
+                var faltan = new List<string>();
+                if (cmd.AutorizacionMenorDocumentoId is null) faltan.Add("el documento de autorizacion firmado");
+                if (!tienePermisoEgresoMenor) faltan.Add("un usuario con el permiso urgencias.egreso_menor_autorizar");
+                if (!avisoMenor) faltan.Add("el aviso a la autoridad registrado");
+                if (faltan.Count > 0)
+                    throw new InvalidOperationException("El egreso de un menor sin acompanante exige " + string.Join(", ", faltan) + ".");
+            }
+            else if (menor && tipo is EpisodioTipoEgreso.Fallecimiento or EpisodioTipoEgreso.Fuga or EpisodioTipoEgreso.Abandono && !avisoMenor)
+                pendAvisoMenor = true;
+
+            // G8 (D25): la violencia no bloquea; el reporte queda pendiente.
+            var pendViolencia = ingreso?.SospechaViolencia == true && !X.TieneAviso(extra, AvisoAutoridadMotivo.Violencia);
+
+            // Q3: fuga/abandono cancela los codigos activos en esta misma transaccion.
+            foreach (var c in codigos)
+            {
+                c.CanceladoEn = ahora;
+                c.CanceladoPorUsuarioId = actor;
+                c.MotivoCancelacion = MotivoFugaAbandono;
+                audit.Auditar(db, tenant, "urgencias.codigo_cancelar", nameof(CodigoActivacion), c.Id, new { Activo = true },
+                    new { Activo = false, c.CanceladoEn, PorEgreso = true }, tenantId);
+            }
+            if (codigos.Count > 0)
+                await alertas.CerrarPorReferenciaAsync(db, AlertaModulo.Urgencias, codigos.Select(c => c.Id).ToList(), MotivoFugaAbandono, ct);
+
+            // 8.1: Finished, FechaFin, TipoEgreso, destino, box a Limpieza (o Disponible con permiso), participantes cerrados.
+            // La nota del usuario no viaja a la auditoria de la 8.1 (G16): queda en DatosExtraJson.egreso.nota.
+            await episodios.CerrarAsync(db, new CerrarEpisodioCmd(e.Id, tipo, Txt(cmd.DestinoEgreso), fin, "Egreso de urgencias", cmd.SaltarLimpieza),
+                tienePermisoSaltarLimpieza, ct);
+
+            var reevaluaciones = 0;
+            foreach (var r in await db.ReevaluacionesProgramadas.Where(x => x.EpisodioId == e.Id && x.Estado == ReevaluacionEstado.Pendiente).ToListAsync(ct))
+            {
+                r.Estado = ReevaluacionEstado.Cancelada;
+                r.CanceladaMotivo = MotivoCerrado;
+                reevaluaciones++;
+            }
+
+            // G9 (D31): NN cerrado sin identificar; el paciente provisional sigue activo (no aplica la limpieza P8).
+            if (e.EsNn && e.NnReconciliadoEn is null)
+                await UrgenciasAlertas.CerrarAsync(alertas, db, e.Id, MotivoNnSinIdentificar, ct, UrgenciasAlertaTipos.NnProlongado);
+
+            // G12: se cierran las alertas del episodio menos las que deben sobrevivir al cierre. Antes se guarda lo cerrado
+            // arriba (codigos, NN): la consulta va a la base y, sin guardar, las volveria a cerrar con otro motivo.
+            await db.SaveChangesAsync(ct);
+            // G13 defensivo: una reserva D29 solo existe en Planned (que no cierra) y la 8.1 cierra la ubicacion abierta;
+            // si aun quedara una, se revierte todo antes que dejar el box reservado a un episodio cerrado.
+            if (await ReservaAbiertaAsync(db, e.Id, ct) is not null)
+                throw new InvalidOperationException("El episodio tiene una reserva de box abierta: liberala antes de cerrar.");
+            var sobreviven = new HashSet<string>(UrgenciasEgresoAlertaTipos.PosterioresAlCierre);
+            if (pendAvisoMenor) sobreviven.Add(UrgenciasAlertaTipos.MenorSinAcompanante);
+            if (pendViolencia) sobreviven.Add(UrgenciasAlertaTipos.NotificacionObligatoria);
+            var vivas = await db.AlertasClinicas.Where(a => a.EpisodioId == e.Id && a.Modulo == AlertaModulo.Urgencias && a.Estado != AlertaEstado.Cerrada)
+                .Select(a => a.Tipo).Distinct().ToListAsync(ct);
+            var cerrar = vivas.Where(t => !sobreviven.Contains(t)).ToList();
+            var alertasCerradas = cerrar.Count == 0 ? 0 : await UrgenciasAlertas.CerrarAsync(alertas, db, e.Id, MotivoCerrado, ct, [.. cerrar]);
+
+            if (pendAvisoMenor)
+                await AlertaPendienteAsync(db, e, UrgenciasAlertaTipos.MenorSinAcompanante, AlertaSeveridad.Advertencia,
+                    $"Menor sin acompanante - {e.Numero}", "Registrar el aviso a la autoridad del egreso.",
+                    new { para = UrgenciasAlertaPara.TrabajoSocial, avisoPendiente = true }, ct);
+            if (pendViolencia)
+                await AlertaPendienteAsync(db, e, UrgenciasAlertaTipos.NotificacionObligatoria, AlertaSeveridad.Advertencia,
+                    UrgenciasAlertas.TituloNotificacion, UrgenciasAlertas.TituloNotificacion,
+                    new { causa = UrgenciasAlertas.Causa(ingreso!), para = UrgenciasAlertaPara.Calidad, reportePendiente = true }, ct);
+
+            // G5 / G7: alertas de unidad creadas por el cierre (titulos neutros; la causa solo en el payload, D33).
+            if (tipo == EpisodioTipoEgreso.Fallecimiento && cmd.CausaSospechosa)
+                await alertas.CrearSiNoExisteAsync(db, UrgenciasAlertas.Cmd(UrgenciasEgresoAlertaTipos.CausaSospechosa, AlertaSeveridad.Critica,
+                    $"No liberar el cuerpo sin autorizacion judicial - {e.Numero}", "Cadena de custodia y aviso a Medicina Legal.", e,
+                    payload: new { para = UrgenciasAlertaPara.Calidad }), ct);
+            if (suicida && tipo is EpisodioTipoEgreso.AltaVoluntaria or EpisodioTipoEgreso.Fuga or EpisodioTipoEgreso.Abandono)
+            {
+                await alertas.CrearSiNoExisteAsync(db, UrgenciasAlertas.Cmd(UrgenciasEgresoAlertaTipos.SaludMental, AlertaSeveridad.Critica,
+                    $"Seguimiento inmediato tras salida no prevista - {e.Numero}", "Aviso inmediato a Psiquiatria / salud mental.", e,
+                    payload: new { para = UrgenciasAlertaPara.Psiquiatria, causa = "conducta_suicida", tipoEgreso = tipo.ToString() }), ct);
+                await alertas.CrearSiNoExisteAsync(db, UrgenciasAlertas.Cmd(UrgenciasEgresoAlertaTipos.TrabajoSocial, AlertaSeveridad.Critica,
+                    $"Seguimiento inmediato tras salida no prevista - {e.Numero}", "Aviso inmediato a Trabajo Social.", e,
+                    payload: new { para = UrgenciasAlertaPara.TrabajoSocial, causa = "conducta_suicida", tipoEgreso = tipo.ToString() }), ct);
+            }
+
+            // G15: datos sin columna.
+            var egreso = new JsonObject
+            {
+                ["cerradoPor"] = actor.ToString(),
+                ["nota"] = nota,
+                ["autorizacionMenorDocumentoId"] = cmd.AutorizacionMenorDocumentoId?.ToString(),
+                ["documentoResponsabilidadId"] = cmd.DocumentoResponsabilidadId?.ToString(),
+            };
+            var merge = new List<(string, JsonNode?)> { (X.Egreso, egreso) };
+            var fallecidoAlLlegar = tipo == EpisodioTipoEgreso.Fallecimiento && estadoAntes == EpisodioEstado.Arrived;
+            if (tipo == EpisodioTipoEgreso.Fallecimiento)
+                merge.Add((X.Fallecimiento, new JsonObject
+                {
+                    ["causaCodigo"] = causaCodigo,
+                    ["causaNombre"] = causaNombre,
+                    ["certificanteProfesionalId"] = cmd.MedicoCertificanteProfesionalId!.Value.ToString(),
+                    ["certificadoDane"] = dane,
+                    ["causaSospechosa"] = cmd.CausaSospechosa,
+                    ["fallecidoAlLlegar"] = fallecidoAlLlegar,
+                }));
+            if (pendAvisoMenor || pendViolencia)
+                merge.Add((X.Pendientes, new JsonObject { [X.PendAvisoMenor] = pendAvisoMenor, [X.PendReporteViolencia] = pendViolencia }));
+            await episodios.ActualizarDatosExtraAsync(db, new ActualizarDatosExtraCmd(e.Id, X.Merge([.. merge])), ct);
+
+            audit.Auditar(db, tenant, "urgencias.cerrar", nameof(Episodio), e.Id, new { Estado = estadoAntes.ToString() },
+                new { Estado = nameof(EpisodioEstado.Finished), TipoEgreso = tipo.ToString(), FechaFin = fin, CodigosCancelados = codigos.Count,
+                    ReevaluacionesCanceladas = reevaluaciones, AlertasCerradas = alertasCerradas, PendienteAvisoMenor = pendAvisoMenor,
+                    PendienteReporteViolencia = pendViolencia, HcAbierta = hcAbierta, cmd.SaltarLimpieza, e.EsNn,
+                    DocumentoResponsabilidad = cmd.DocumentoResponsabilidadId is not null }, tenantId);
+            if (tipo == EpisodioTipoEgreso.Fallecimiento)
+                audit.Auditar(db, tenant, "urgencias.cerrar_fallecimiento", nameof(Episodio), e.Id, null,
+                    new { CausaCodigo = causaCodigo, CertificanteProfesionalId = cmd.MedicoCertificanteProfesionalId, FallecidoAlLlegar = fallecidoAlLlegar,
+                        cmd.CausaSospechosa, CertificadoDaneRegistrado = dane is not null }, tenantId);
+            if (menor && cmd.AutorizacionMenorDocumentoId is Guid autorizado)
+                audit.Auditar(db, tenant, "urgencias.egreso_menor_autorizar", nameof(Episodio), e.Id, null,
+                    new { DocumentoId = autorizado, AvisoRegistrado = avisoMenor, TipoEgreso = tipo.ToString() }, tenantId);
+            await db.SaveChangesAsync(ct);
+            return true;
+        }, ct);
+
+        var dto = (await GetAsync(cmd.EpisodioId, ct))!;
+        // G2 / D13: despues del commit, en orden de registro; uno que lanza no revierte ni frena a los demas.
+        foreach (var l in egresoListeners ?? [])
+        {
+            try { await l.OnEgresoAsync(dto, cmd, null, ct); }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                log?.LogWarning(ex, "Listener de egreso {Listener} fallo para el episodio {EpisodioId} (ignorado).", l.GetType().Name, cmd.EpisodioId);
+            }
+        }
+        return dto;
+    }
+
+    /// <summary>Q6: HistoriaClinicaDocumento Tipo CONSENTIMIENTO, Estado Cerrada, de una HC del mismo paciente.</summary>
+    private static async Task ValidarDocumentoFirmadoAsync(IApplicationDbContext db, Guid documentoId, Guid pacienteId, string que, CancellationToken ct)
+    {
+        var ok = await (from d in db.HistoriaClinicaDocumentos.AsNoTracking()
+                        join h in db.HistoriasClinicas.AsNoTracking() on d.HistoriaClinicaId equals h.Id
+                        where d.Id == documentoId && h.PacienteId == pacienteId && d.Tipo == "CONSENTIMIENTO" && d.Estado == HistoriaClinicaEstado.Cerrada
+                        select d.Id).AnyAsync(ct);
+        if (!ok) throw new InvalidOperationException($"{que} debe ser un consentimiento cerrado de una historia clinica del paciente.");
+    }
+
+    /// <summary>Deja viva la alerta pendiente del cierre (la crea si no existe) y marca su destino en el payload.</summary>
+    private async Task AlertaPendienteAsync(IApplicationDbContext db, Episodio e, string tipo, AlertaSeveridad severidad, string titulo, string detalle,
+        object payload, CancellationToken ct)
+    {
+        var cmd = UrgenciasAlertas.Cmd(tipo, severidad, titulo, detalle, e, payload: payload);
+        var r = await alertas.CrearSiNoExisteAsync(db, cmd, ct);
+        if (!r.Creada) await alertas.ActualizarPayloadAsync(db, r.AlertaId, cmd.PayloadJson, ct);
+    }
+
+    // ---------- aviso a la autoridad (Q8: D37 y D25) ----------
+
+    public async Task<UrgenciasEpisodioDto> RegistrarAvisoAutoridadAsync(RegistrarAvisoAutoridadCmd cmd, bool tienePermiso, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(cmd);
+        if (!tienePermiso) throw new InvalidOperationException("Registrar el aviso a la autoridad requiere el permiso urgencias.ver_casos_sensibles.");
+        var canal = Txt(cmd.Canal);
+        var radicado = Txt(cmd.Radicado);
+        if (canal is null) throw new InvalidOperationException("Indica el canal del aviso (llamada, oficio, plataforma...).");
+        if (radicado is null) throw new InvalidOperationException("Indica el radicado o numero del aviso.");
+        if (canal.Length > CanalMax || radicado.Length > RadicadoMax)
+            throw new InvalidOperationException($"El canal admite maximo {CanalMax} caracteres y el radicado {RadicadoMax}.");
+        var nota = Txt(cmd.Nota);
+        if (nota is { Length: > NotaCortaMax }) throw new InvalidOperationException($"La nota admite maximo {NotaCortaMax} caracteres.");
+        var actor = Actor();
+        var ahora = clock.GetUtcNow();
+        var hora = cmd.Hora.ToUniversalTime();
+        if (hora > ahora.AddMinutes(1)) throw new InvalidOperationException("La hora del aviso no puede ser futura.");
+
+        await EnTransaccion(async db =>
+        {
+            var tenantId = EpisodiosDb.Tenant(tenant);
+            var e = await EpisodioUrgenciasAsync(db, cmd.EpisodioId, ct);
+            if (e.Estado == EpisodioEstado.Planned) throw new InvalidOperationException("Registra la llegada antes del aviso a la autoridad.");
+            var i = await db.UrgenciasIngresos.FirstOrDefaultAsync(x => x.EpisodioId == e.Id, ct)
+                ?? throw new InvalidOperationException("El episodio no tiene datos de ingreso.");
+            if (hora < (i.LlegadaEn ?? e.FechaInicio)) throw new InvalidOperationException("La hora del aviso no puede ser anterior a la llegada.");
+            if (cmd.Motivo == AvisoAutoridadMotivo.MenorSinAcompanante && !i.MenorSinAcompanante)
+                throw new InvalidOperationException("El episodio no tiene la marca de menor sin acompanante.");
+            if (cmd.Motivo == AvisoAutoridadMotivo.Violencia && !i.SospechaViolencia)
+                throw new InvalidOperationException("El episodio no tiene la marca de sospecha de violencia.");
+            var terminal = EpisodioTransicionValidator.EsTerminal(e.Estado);
+            var extra = X.Leer(e.DatosExtraJson);
+            var avisos = extra[X.AvisosAutoridad] is JsonArray actuales ? (JsonArray)actuales.DeepClone() : [];
+            avisos.Add(new JsonObject
+            {
+                ["motivo"] = cmd.Motivo.ToString(),
+                ["canal"] = canal,
+                ["radicado"] = radicado,
+                ["hora"] = X.Iso(hora),
+                ["nota"] = nota,
+                ["porUsuarioId"] = actor.ToString(),
+                ["registradoEn"] = X.Iso(ahora),
+            });
+            var merge = new List<(string, JsonNode?)> { (X.AvisosAutoridad, avisos) };
+            if (extra[X.Pendientes] is JsonObject pend)
+            {
+                var p = (JsonObject)pend.DeepClone();
+                p[cmd.Motivo == AvisoAutoridadMotivo.MenorSinAcompanante ? X.PendAvisoMenor : X.PendReporteViolencia] = false;
+                merge.Add((X.Pendientes, p));
+            }
+            await episodios.ActualizarDatosExtraAsync(db, new ActualizarDatosExtraCmd(e.Id, X.Merge([.. merge])), ct);
+            if (cmd.Motivo == AvisoAutoridadMotivo.MenorSinAcompanante)
+                await UrgenciasAlertas.CerrarAsync(alertas, db, e.Id, "Aviso a la autoridad registrado", ct, UrgenciasAlertaTipos.MenorSinAcompanante);
+            else if (terminal || !i.ConductaSuicida)
+                // Con el episodio abierto y conducta suicida, la notificacion sigue por esa causa (se cierra con el egreso).
+                await UrgenciasAlertas.CerrarAsync(alertas, db, e.Id, "Reporte a la autoridad registrado", ct, UrgenciasAlertaTipos.NotificacionObligatoria);
+            audit.Auditar(db, tenant, "urgencias.aviso_autoridad", nameof(Episodio), e.Id, null,
+                new { Motivo = cmd.Motivo.ToString(), Hora = hora, EpisodioCerrado = terminal }, tenantId);
+            await db.SaveChangesAsync(ct);
+            return true;
+        }, ct);
+        return (await GetAsync(cmd.EpisodioId, ct))!;
+    }
+
+    // ---------- evaluacion psiquiatrica (Q7, D26) ----------
+
+    public async Task<UrgenciasEpisodioDto> RegistrarEvaluacionPsiquiatricaAsync(Guid episodioId, Guid? historiaClinicaId, string? nota,
+        bool tienePermisoAtender, bool tienePermisoCasosSensibles, CancellationToken ct = default)
+    {
+        if (!tienePermisoAtender || !tienePermisoCasosSensibles)
+            throw new InvalidOperationException("Registrar la evaluacion psiquiatrica requiere los permisos urgencias.atender y urgencias.ver_casos_sensibles.");
+        var n = Txt(nota);
+        if (n is { Length: > NotaCortaMax }) throw new InvalidOperationException($"La nota admite maximo {NotaCortaMax} caracteres.");
+        var actor = Actor();
+        await EnTransaccion(async db =>
+        {
+            var tenantId = EpisodiosDb.Tenant(tenant);
+            var e = await EpisodioUrgenciasAsync(db, episodioId, ct);
+            if (EpisodioTransicionValidator.EsTerminal(e.Estado)) throw new InvalidOperationException("El episodio esta cerrado.");
+            if (e.Estado == EpisodioEstado.Planned) throw new InvalidOperationException("Registra la llegada antes de la evaluacion.");
+            var i = await db.UrgenciasIngresos.AsNoTracking().FirstOrDefaultAsync(x => x.EpisodioId == e.Id, ct);
+            if (i?.ConductaSuicida != true) throw new InvalidOperationException("El episodio no tiene la marca de conducta suicida.");
+            if (historiaClinicaId is Guid hc && !await db.HistoriasClinicas.AnyAsync(h => h.Id == hc && h.PacienteId == e.PacienteId, ct))
+                throw new InvalidOperationException("La historia clinica no es del paciente del episodio.");
+            var eval = new JsonObject
+            {
+                ["en"] = X.Iso(clock.GetUtcNow()),
+                ["porUsuarioId"] = actor.ToString(),
+                ["historiaClinicaId"] = historiaClinicaId?.ToString(),
+                ["nota"] = n,
+            };
+            await episodios.ActualizarDatosExtraAsync(db, new ActualizarDatosExtraCmd(e.Id, X.Merge((X.EvaluacionPsiquiatrica, eval))), ct);
+            audit.Auditar(db, tenant, "urgencias.evaluacion_psiquiatrica", nameof(Episodio), e.Id, null, new { HistoriaClinicaId = historiaClinicaId }, tenantId);
+            await db.SaveChangesAsync(ct);
+            return true;
+        }, ct);
+        return (await GetAsync(episodioId, ct))!;
+    }
+
+    // ---------- reconsulta (Q10, G11, D41) ----------
+
+    /// <summary>
+    /// En la transaccion de la llegada: si el paciente identificado tiene un episodio de urgencias Finished en las 72 h
+    /// previas (cualquier sede del tenant; los cancelados no cuentan), guarda reconsultaDe y crea la alerta Info al
+    /// usuario que cerro el anterior (si sigue activo; si no, alerta de la unidad). Idempotente por ReferenciaId.
+    /// </summary>
+    private async Task DetectarReconsultaAsync(IApplicationDbContext db, Episodio e, DateTimeOffset llegadaEn, CancellationToken ct)
+    {
+        if (e.EsNn) return;
+        var desde = llegadaEn.AddHours(-72);
+        var previo = await db.Episodios.AsNoTracking()
+            .Where(x => x.Tipo == EpisodioTipo.Urgencias && x.PacienteId == e.PacienteId && x.Id != e.Id && x.Activo
+                && x.Estado == EpisodioEstado.Finished && x.FechaFin != null && x.FechaFin >= desde && x.FechaFin <= llegadaEn)
+            .OrderByDescending(x => x.FechaFin)
+            .Select(x => new { x.Id, x.Numero, x.FechaFin, x.SucursalId, x.DatosExtraJson }).FirstOrDefaultAsync(ct);
+        if (previo is null) return;
+        var r = new JsonObject
+        {
+            ["episodioId"] = previo.Id.ToString(),
+            ["numero"] = previo.Numero,
+            ["cerradoEn"] = X.Iso(previo.FechaFin!.Value),
+            ["sucursalId"] = previo.SucursalId.ToString(),
+        };
+        await episodios.ActualizarDatosExtraAsync(db, new ActualizarDatosExtraCmd(e.Id, X.Merge((X.ReconsultaDe, r))), ct);
+        Guid? destinatario = null;
+        if (X.CerradoPor(previo.DatosExtraJson) is Guid cerro
+            && await db.TenantUsers.AnyAsync(t => t.PlatformUserId == cerro && t.Status == PlatformUserStatus.Active, ct))
+            destinatario = cerro;
+        await alertas.CrearSiNoExisteAsync(db, new CrearAlertaCmd(AlertaModulo.Urgencias, UrgenciasEgresoAlertaTipos.Reconsulta, AlertaSeveridad.Info,
+            $"Reconsulta en menos de 72 h - {e.Numero}", $"El paciente vuelve a consultar; episodio anterior {previo.Numero}.",
+            e.Id, e.PacienteId, e.UnidadActualId, e.Id, nameof(Episodio),
+            JsonSerializer.Serialize(new { episodioAnteriorId = previo.Id, numeroAnterior = previo.Numero }), null, destinatario), ct);
+        audit.Auditar(db, tenant, "urgencias.reconsulta_detectada", nameof(Episodio), e.Id, null,
+            new { EpisodioAnteriorId = previo.Id, AlertaAlMedico = destinatario is not null }, EpisodiosDb.Tenant(tenant));
+    }
+
+    public async Task<UrgenciasEpisodioDto> MarcarReconsultaMismaCausaAsync(Guid episodioId, bool mismaCausa, string nota, bool tienePermisoAtender,
+        CancellationToken ct = default)
+    {
+        if (!tienePermisoAtender) throw new InvalidOperationException("Marcar la reconsulta requiere el permiso urgencias.atender.");
+        var n = Obligatorio(nota, NotaMin, "marcar la reconsulta");
+        if (n.Length > NotaCortaMax) throw new InvalidOperationException($"La nota admite maximo {NotaCortaMax} caracteres.");
+        var actor = Actor();
+        await EnTransaccion(async db =>
+        {
+            var e = await EpisodioUrgenciasAsync(db, episodioId, ct);
+            if (X.Leer(e.DatosExtraJson)[X.ReconsultaDe] is not JsonObject actual)
+                throw new InvalidOperationException("El episodio no es una reconsulta de menos de 72 horas.");
+            var r = (JsonObject)actual.DeepClone();
+            r["mismaCausa"] = mismaCausa;
+            r["mismaCausaNota"] = n;
+            r["mismaCausaPor"] = actor.ToString();
+            r["mismaCausaEn"] = X.Iso(clock.GetUtcNow());
+            await episodios.ActualizarDatosExtraAsync(db, new ActualizarDatosExtraCmd(e.Id, X.Merge((X.ReconsultaDe, r))), ct);
+            audit.Auditar(db, tenant, "urgencias.reconsulta_misma_causa", nameof(Episodio), e.Id, null, new { MismaCausa = mismaCausa },
+                EpisodiosDb.Tenant(tenant));
+            await db.SaveChangesAsync(ct);
+            return true;
+        }, ct);
+        return (await GetAsync(episodioId, ct))!;
+    }
+
+    // ---------- observacion sin episodio hijo (Q1 c, G10) ----------
+
+    public async Task<UrgenciasEpisodioDto> PasarAObservacionAsync(Guid episodioId, Guid boxLocationId, string? nota, bool tienePermisoUbicar,
+        CancellationToken ct = default)
+    {
+        if (!tienePermisoUbicar) throw new InvalidOperationException("Pasar a observacion requiere el permiso urgencias.ubicar.");
+        await EnTransaccion(async db =>
+        {
+            var tenantId = EpisodiosDb.Tenant(tenant);
+            var e = await EpisodioUrgenciasAsync(db, episodioId, ct);
+            if (e.Estado != EpisodioEstado.InProgress)
+                throw new InvalidOperationException("Solo un paciente en atencion medica pasa a observacion.");
+            var box = await db.Locations.AsNoTracking().FirstOrDefaultAsync(l => l.Id == boxLocationId, ct)
+                ?? throw new InvalidOperationException("El box no existe.");
+            var unidad = await EpisodiosDb.UnidadDeAsync(db, box, ct);
+            if (unidad is null || unidad.Servicio != LocationServicio.Observacion || !unidad.Activo)
+                throw new InvalidOperationException("El recurso no pertenece a una unidad de observacion activa.");
+            if (await SedeDeAsync(db, unidad, ct) != e.SucursalId) throw new InvalidOperationException("La unidad de observacion es de otra sede.");
+            if (box.Estado != LocationEstado.Disponible) throw new InvalidOperationException("El box de observacion no esta disponible.");
+            var antes = new { e.UnidadActualId, e.UbicacionActualId };
+            var conBox = await db.EpisodioUbicaciones.AnyAsync(u => u.EpisodioId == e.Id && u.Hasta == null && !u.EsReserva, ct);
+            // 8.1: el box de origen pasa a Limpieza y UnidadActualId se recalcula desde el box de observacion.
+            if (conBox)
+                await ubicaciones.MoverAsync(db, new MoverUbicacionCmd(e.Id, boxLocationId, UbicacionMotivo.Traslado, Txt(nota), false), false, ct);
+            else
+                await ubicaciones.OcuparAsync(db, new OcuparUbicacionCmd(e.Id, boxLocationId, UbicacionMotivo.Traslado, Txt(nota)), ct);
+            audit.Auditar(db, tenant, "urgencias.observacion_pasar", nameof(Episodio), e.Id, antes, new { e.UnidadActualId, e.UbicacionActualId }, tenantId);
+            await db.SaveChangesAsync(ct);
+            return true;
+        }, ct);
+        return (await GetAsync(episodioId, ct))!;
+    }
+}

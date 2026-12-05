@@ -18,14 +18,18 @@ namespace Visal.Application.Urgencias;
 /// </summary>
 public interface IUrgenciasVencimientosService
 {
-    /// <summary>Unidades activas nivel Unidad, servicio Urgencias, del tenant ambiente.</summary>
+    /// <summary>
+    /// Unidades activas nivel Unidad, servicio Urgencias, del tenant ambiente. Ola 6A (G10): tambien las de servicio
+    /// Observacion, donde siguen los episodios de urgencias pasados a observacion sin hijo (reevaluaciones, NN, barrido).
+    /// </summary>
     Task<IReadOnlyList<Guid>> ListarUnidadesAsync(CancellationToken ct = default);
     Task<VencimientosResultado> ProcesarUnidadAsync(Guid unidadLocationId, CancellationToken ct = default);
 }
 
 /// <param name="IntervaloSeg">WorkerIntervaloSeg de la politica de la sede de la unidad (cuando volver a correrla).</param>
 public sealed record VencimientosResultado(int ReevaluacionesVencidas, int TiempoObjetivo, int CriticosSinUbicacion, int NnProlongados,
-    int PrealertasSinLlegada, int Escaladas, int PasosConError, int IntervaloSeg, int SaturacionDeclarada = 0, int HitosVencidos = 0)
+    int PrealertasSinLlegada, int Escaladas, int PasosConError, int IntervaloSeg, int SaturacionDeclarada = 0, int HitosVencidos = 0,
+    int TerminalesBarridos = 0)
 {
     public int AlertasCreadas => ReevaluacionesVencidas + TiempoObjetivo + CriticosSinUbicacion + NnProlongados + PrealertasSinLlegada + HitosVencidos;
 }
@@ -45,17 +49,20 @@ public sealed class UrgenciasVencimientosService(
     {
         using var db = dbFactory.Create();
         return await db.Locations.AsNoTracking()
-            .Where(l => l.Activo && l.Nivel == LocationNivel.Unidad && l.Servicio == LocationServicio.Urgencias)
+            .Where(l => l.Activo && l.Nivel == LocationNivel.Unidad
+                && (l.Servicio == LocationServicio.Urgencias || l.Servicio == LocationServicio.Observacion))
             .OrderBy(l => l.Id).Select(l => l.Id).ToListAsync(ct);
     }
 
     public async Task<VencimientosResultado> ProcesarUnidadAsync(Guid unidadLocationId, CancellationToken ct = default)
     {
         UrgenciasPolicyDto politica;
+        bool esUrgencias;
         using (var db = dbFactory.Create())
         {
             var unidad = await db.Locations.AsNoTracking().FirstOrDefaultAsync(l => l.Id == unidadLocationId, ct)
                 ?? throw new InvalidOperationException("La unidad de urgencias no existe.");
+            esUrgencias = unidad.Servicio == LocationServicio.Urgencias;
             var sede = await UrgenciasEpisodioService.SedeDeAsync(db, unidad, ct)
                 ?? throw new InvalidOperationException("La unidad de urgencias no tiene sede.");
             politica = await politicas.GetAsync(sede, ct);
@@ -88,9 +95,11 @@ public sealed class UrgenciasVencimientosService(
         var r4 = await Paso("nn_prolongado", db => NnProlongadoAsync(db, unidadLocationId, politica, ct));
         var r5 = await Paso("prealerta_sin_llegada", db => PrealertaSinLlegadaAsync(db, unidadLocationId, politica, ct));
         var r6 = await Paso("escalamiento", db => EscalarAsync(db, unidadLocationId, politica, ct));
-        var r7 = await Paso("saturacion", db => saturacion.DeclararAutomaticoAsync(db, unidadLocationId, politica, ct));
+        // La saturacion es de la unidad de urgencias; una unidad de observacion no la declara (Ola 6A, G10).
+        var r7 = esUrgencias ? await Paso("saturacion", db => saturacion.DeclararAutomaticoAsync(db, unidadLocationId, politica, ct)) : 0;
         var r8 = await Paso("hitos_codigos", db => HitosVencidosAsync(db, unidadLocationId, ct));
-        return new VencimientosResultado(r1, r2, r3, r4, r5, r6, errores, politica.WorkerIntervaloSeg, r7, r8);
+        var r9 = await Paso("barrido_terminales", db => BarrerTerminalesAsync(db, unidadLocationId, ct));
+        return new VencimientosResultado(r1, r2, r3, r4, r5, r6, errores, politica.WorkerIntervaloSeg, r7, r8, r9);
     }
 
     // ---------- pasos ----------
@@ -268,6 +277,60 @@ public sealed class UrgenciasVencimientosService(
 
     public static bool EsCritico(int nivel, UrgenciasPolicyDto politica) =>
         politica.OrdenNivelesAscendente ? nivel <= politica.NivelCriticoMax : nivel >= politica.NivelCriticoMax;
+
+    /// <summary>
+    /// Paso 9 (Ola 6A, Q11, resuelve la O3 de la 5A): episodios de urgencias TERMINALES de la unidad que quedaron con
+    /// codigos activos, reevaluaciones pendientes o alertas abiertas (p. ej. si fallo la 2a transaccion de CancelarAsync,
+    /// o el episodio se cerro/anulo por fuera de urgencias). Los cierra con "Episodio terminado" y auditoria. Respeta las
+    /// alertas que sobreviven al cierre (G12). Nunca toca HC ni la 8.1. Idempotente: la segunda pasada no encuentra nada.
+    /// </summary>
+    private async Task<int> BarrerTerminalesAsync(IApplicationDbContext db, Guid unidad, CancellationToken ct)
+    {
+        const string motivo = "Episodio terminado";
+        var terminales = db.Episodios.Where(e => e.Tipo == EpisodioTipo.Urgencias && e.UnidadActualId == unidad
+            && (e.Estado == EpisodioEstado.Finished || e.Estado == EpisodioEstado.Cancelled || e.Estado == EpisodioEstado.EnteredInError));
+        var tenantId = EpisodiosDb.Tenant(tenant);
+        var ahora = clock.GetUtcNow();
+        var n = 0;
+        var codigos = await db.CodigosActivacion
+            .Where(c => c.EpisodioId != null && c.CanceladoEn == null && c.CerradoEn == null && terminales.Any(e => e.Id == c.EpisodioId)).ToListAsync(ct);
+        foreach (var c in codigos)
+        {
+            c.CanceladoEn = ahora;
+            c.MotivoCancelacion = motivo;
+            audit.Auditar(db, tenant, "urgencias.codigo_cancelar", nameof(CodigoActivacion), c.Id, new { Activo = true },
+                new { Activo = false, c.CanceladoEn, PorBarrido = true }, tenantId);
+            n++;
+        }
+        foreach (var r in await db.ReevaluacionesProgramadas
+                     .Where(r => r.Estado == ReevaluacionEstado.Pendiente && terminales.Any(e => e.Id == r.EpisodioId)).ToListAsync(ct))
+        {
+            r.Estado = ReevaluacionEstado.Cancelada;
+            r.CanceladaMotivo = motivo;
+            n++;
+        }
+        if (codigos.Count > 0)
+        {
+            await alertas.CerrarPorReferenciaAsync(db, AlertaModulo.Urgencias, codigos.Select(c => c.Id).ToList(), motivo, ct);
+            await db.SaveChangesAsync(ct);   // la consulta de vivas va a la base: sin guardar las volveria a cerrar
+        }
+        var vivas = await db.AlertasClinicas
+            .Where(a => a.Modulo == AlertaModulo.Urgencias && a.Estado != AlertaEstado.Cerrada && a.EpisodioId != null
+                && terminales.Any(e => e.Id == a.EpisodioId))
+            .Select(a => new { a.EpisodioId, a.Tipo }).ToListAsync(ct);
+        if (vivas.Count > 0)
+        {
+            var epIds = vivas.Select(a => a.EpisodioId!.Value).Distinct().ToList();
+            var extras = await db.Episodios.AsNoTracking().Where(e => epIds.Contains(e.Id)).ToDictionaryAsync(e => e.Id, e => e.DatosExtraJson, ct);
+            foreach (var g in vivas.GroupBy(a => a.EpisodioId!.Value))
+            {
+                var sobreviven = UrgenciasDatosExtra.TiposQueSobreviven(extras.GetValueOrDefault(g.Key));
+                var tipos = g.Select(a => a.Tipo).Distinct().Where(t => !sobreviven.Contains(t)).ToList();
+                if (tipos.Count > 0) n += await alertas.CerrarPorEpisodioAsync(db, g.Key, AlertaModulo.Urgencias, tipos, motivo, ct);
+            }
+        }
+        return n;
+    }
 
     private static IQueryable<Episodio> AbiertosDeUnidad(IApplicationDbContext db, Guid unidad) =>
         db.Episodios.Where(e => e.Tipo == EpisodioTipo.Urgencias && e.Activo && e.UnidadActualId == unidad

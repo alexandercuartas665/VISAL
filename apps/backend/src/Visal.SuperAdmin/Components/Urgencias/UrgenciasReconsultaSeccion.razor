@@ -1,0 +1,62 @@
+@using Visal.Application.Urgencias
+@inject IUrgenciasEpisodioService Urg
+
+@*
+    Capa 8 Ola 6B (D41, Q10, G11): el episodio es una reconsulta de menos de 72 h. El medico marca si es por la misma
+    causa (urgencias.atender, nota obligatoria); la marca queda auditada sin la nota. Solo se pinta si hay ReconsultaDe.
+*@
+
+@if (Episodio.ReconsultaDe is { } r)
+{
+    <div class="urg-sec" data-testid="urg-ep-reconsulta">
+        <div class="urg-sec-t"><span>Reconsulta en menos de 72 h</span></div>
+        <div class="urg-txt">
+            Episodio anterior <b>@r.Numero</b>, egreso @UrgenciasUi.FechaHora(r.CerradoEn)@(r.SucursalId == Episodio.Episodio.SucursalId ? "" : " (otra sede)").
+            <span data-testid="urg-ep-reconsulta-marca">
+                @(r.MismaCausa switch { true => "Marcada: misma causa.", false => "Marcada: otra causa.", null => "Sin marcar por el medico." })
+            </span>
+        </div>
+        @if (Permisos.Atender)
+        {
+            <div class="urg-grid" style="margin-top:6px">
+                <label>Es por la misma causa?
+                    <select class="form-select form-select-sm" @bind="_misma" data-testid="urg-ep-reconsulta-sel">
+                        <option value="">Elige...</option>
+                        <option value="si">Si, la misma causa</option>
+                        <option value="no">No, otra causa</option>
+                    </select>
+                </label>
+                <label><span class="urg-req">Nota</span><input class="form-control form-control-sm" @bind="_nota" maxlength="500" data-testid="urg-ep-reconsulta-nota" /></label>
+            </div>
+            <div style="display:flex; justify-content:flex-end; margin-top:8px">
+                <button class="btn btn-outline-primary btn-sm" disabled="@(_ocupado || _misma.Length == 0)" @onclick="MarcarAsync" data-testid="urg-ep-reconsulta-guardar">Guardar marca</button>
+            </div>
+        }
+        @if (_error is not null) { <div class="urg-err" style="margin-top:6px">@_error</div> }
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public UrgenciasEpisodioDto Episodio { get; set; } = default!;
+    [Parameter, EditorRequired] public UrgenciasPermisos Permisos { get; set; } = default!;
+    [Parameter] public EventCallback OnCambio { get; set; }
+
+    private string _misma = "";
+    private string? _nota, _error;
+    private bool _ocupado;
+
+    private async Task MarcarAsync()
+    {
+        _ocupado = true;
+        _error = null;
+        try
+        {
+            await Urg.MarcarReconsultaMismaCausaAsync(Episodio.Episodio.Id, _misma == "si", _nota ?? "", Permisos.Atender);
+            _misma = "";
+            _nota = null;
+            await OnCambio.InvokeAsync();
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+        finally { _ocupado = false; }
+    }
+}

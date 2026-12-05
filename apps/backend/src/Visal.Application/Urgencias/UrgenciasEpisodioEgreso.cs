@@ -452,6 +452,35 @@ public sealed partial class UrgenciasEpisodioService
         return (await GetAsync(episodioId, ct))!;
     }
 
+    // ---------- consultas para la UI (Ola 6B) ----------
+
+    public async Task<IReadOnlyList<UrgenciasDocumentoFirmadoDto>> ListarDocumentosFirmadosAsync(Guid episodioId, CancellationToken ct = default)
+    {
+        using var db = dbFactory.Create();
+        var e = await EpisodioUrgenciasAsync(db, episodioId, ct);
+        // Mismo criterio que ValidarDocumentoFirmadoAsync (Q6): consentimiento cerrado de una HC del paciente.
+        return await (from d in db.HistoriaClinicaDocumentos.AsNoTracking()
+                      join h in db.HistoriasClinicas.AsNoTracking() on d.HistoriaClinicaId equals h.Id
+                      join f in db.FormDefinitions.AsNoTracking() on d.FormDefinitionId equals f.Id into fs
+                      from f in fs.DefaultIfEmpty()
+                      where h.PacienteId == e.PacienteId && d.Tipo == "CONSENTIMIENTO" && d.Estado == HistoriaClinicaEstado.Cerrada
+                      orderby d.FechaCierre descending
+                      select new UrgenciasDocumentoFirmadoDto(d.Id, d.Consecutivo, f == null ? "Consentimiento" : f.Nombre, d.FechaCierre, h.EpisodioId == e.Id))
+            .Take(50).ToListAsync(ct);
+    }
+
+    public async Task<IReadOnlyList<UrgenciasBoxObservacionDto>> ListarBoxesObservacionAsync(Guid episodioId, CancellationToken ct = default)
+    {
+        using var db = dbFactory.Create();
+        var e = await EpisodioUrgenciasAsync(db, episodioId, ct);
+        var unidades = await UrgenciasTableroService.UnidadesObservacionAsync(db, e.SucursalId, ct);
+        var lista = new List<UrgenciasBoxObservacionDto>();
+        foreach (var u in unidades)
+            foreach (var b in await UrgenciasTableroService.OcupablesDeUnidadAsync(db, u.Id, ct))
+                lista.Add(new UrgenciasBoxObservacionDto(b.Id, b.Codigo ?? b.Nombre, u.Nombre, b.Estado));
+        return lista.OrderBy(b => b.UnidadNombre, StringComparer.OrdinalIgnoreCase).ThenBy(b => b.Codigo, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
     // ---------- observacion sin episodio hijo (Q1 c, G10) ----------
 
     public async Task<UrgenciasEpisodioDto> PasarAObservacionAsync(Guid episodioId, Guid boxLocationId, string? nota, bool tienePermisoUbicar,

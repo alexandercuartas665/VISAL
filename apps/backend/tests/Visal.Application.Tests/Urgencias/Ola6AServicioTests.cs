@@ -702,6 +702,57 @@ public sealed class Ola6AServicioTests
         Assert.Equal(LocationEstado.Ocupada, m.K.Location(obsBoxes[0]).Estado);
     }
 
+    // ---------- Ola 6B: consultas para la UI ----------
+
+    [Fact]
+    public async Task Ola6B_documentos_firmados_con_el_criterio_de_Q6_y_boxes_de_observacion_de_la_sede()
+    {
+        var m = await MontarAsync();
+        var ep = await EnAtencionAsync(m, await LlegarAsync(m));
+        var pac = PacienteDe(m.K, ep);
+        var (_, delEpisodio) = Hc(m.K, pac, ep);
+        var (_, otraHc) = Hc(m.K, pac);
+        Hc(m.K, pac, tipoDoc: "EVOLUCION");
+        Hc(m.K, pac, estadoDoc: HistoriaClinicaEstado.Abierta);
+        Hc(m.K, m.K.Paciente("9000").Id);
+
+        var docs = await m.K.Urgencias.ListarDocumentosFirmadosAsync(ep);
+        Assert.Equal(new[] { delEpisodio, otraHc }.OrderBy(x => x), docs.Select(d => d.Id).OrderBy(x => x));
+        Assert.True(docs.Single(d => d.Id == delEpisodio).DelEpisodio);
+        Assert.False(docs.Single(d => d.Id == otraHc).DelEpisodio);
+
+        Assert.Empty(await m.K.Urgencias.ListarBoxesObservacionAsync(ep));   // sin unidad de observacion no se ofrece (G10)
+        var (_, obsBoxes) = await m.K.UnidadAsync(m.Suc, "OBS", LocationServicio.Observacion, boxes: 2);
+        var otraSede = m.K.Sucursal("SPS", "PASTO");
+        await m.K.UnidadAsync(otraSede, "OBS", LocationServicio.Observacion, boxes: 1);
+        await m.K.Urgencias.PasarAObservacionAsync(ep, obsBoxes[0], null, true);
+
+        var boxes = await m.K.Urgencias.ListarBoxesObservacionAsync(ep);
+        Assert.Equal(obsBoxes.OrderBy(x => x), boxes.Select(b => b.BoxId).OrderBy(x => x));
+        Assert.Equal(LocationEstado.Ocupada, boxes.Single(b => b.BoxId == obsBoxes[0]).Estado);
+        Assert.Equal(LocationEstado.Disponible, boxes.Single(b => b.BoxId == obsBoxes[1]).Estado);
+    }
+
+    [Fact]
+    public async Task Ola6B_la_lista_de_la_unidad_incluye_observacion_de_su_sede_abierto_y_cerrado()
+    {
+        var m = await MontarAsync();
+        var (_, obsBoxes) = await m.K.UnidadAsync(m.Suc, "OBS", LocationServicio.Observacion, boxes: 1);
+        var otraSede = m.K.Sucursal("SPS", "PASTO");
+        await m.K.UnidadAsync(otraSede, "OBS", LocationServicio.Observacion, boxes: 1);
+        var ep = await EnAtencionAsync(m, await LlegarAsync(m));
+        var enUnidad = await LlegarAsync(m, "2000");
+        await m.K.Urgencias.PasarAObservacionAsync(ep, obsBoxes[0], null, true);
+
+        var abiertos = await m.K.Urgencias.ListarAsync(new UrgenciasFiltro(null, m.Unidad, null, null, null, null, null, null));
+        Assert.Equal(new[] { ep, enUnidad }.OrderBy(x => x), abiertos.Items.Select(x => x.Episodio.Id).OrderBy(x => x));
+
+        await CerrarAsync(m, Cmd(ep, EpisodioTipoEgreso.AltaMedica));
+        var todos = await m.K.Urgencias.ListarAsync(new UrgenciasFiltro(null, m.Unidad, null, null, null, null, null, null, SoloAbiertos: false));
+        Assert.Contains(todos.Items, x => x.Episodio.Id == ep);
+        Assert.Equal(2, todos.Total);
+    }
+
     // ---------- paso 9 del worker ----------
 
     [Fact]

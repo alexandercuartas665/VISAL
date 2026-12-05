@@ -70,6 +70,10 @@ public interface IUrgenciasEpisodioService
     /// Q1 c / G10: observacion SIN episodio hijo. El episodio InProgress pasa a un box Disponible de una unidad
     /// Servicio = Observacion de su misma sede (8.1 MoverAsync u OcuparAsync). Volver = MoverAsync normal. urgencias.ubicar.
     /// </summary>
+    /// <summary>Ola 6B: consentimientos cerrados de las HC del paciente (criterio de Q6), para el egreso. Solo lectura.</summary>
+    Task<IReadOnlyList<UrgenciasDocumentoFirmadoDto>> ListarDocumentosFirmadosAsync(Guid episodioId, CancellationToken ct = default);
+    /// <summary>Ola 6B (G10): boxes de las unidades de observacion activas de la sede del episodio (vacio = la sede no tiene). Solo lectura.</summary>
+    Task<IReadOnlyList<UrgenciasBoxObservacionDto>> ListarBoxesObservacionAsync(Guid episodioId, CancellationToken ct = default);
     Task<UrgenciasEpisodioDto> PasarAObservacionAsync(Guid episodioId, Guid boxLocationId, string? nota, bool tienePermisoUbicar, CancellationToken ct = default);
 }
 

@@ -601,7 +601,15 @@ public sealed partial class UrgenciasEpisodioService(
         using var db = dbFactory.Create();
         var q = db.Episodios.AsNoTracking().Where(e => e.Tipo == EpisodioTipo.Urgencias && e.Activo);
         if (filtro.SucursalId is Guid suc) q = q.Where(e => e.SucursalId == suc);
-        if (filtro.UnidadLocationId is Guid uni) q = q.Where(e => e.UnidadActualId == uni);
+        if (filtro.UnidadLocationId is Guid uni)
+        {
+            // Ola 6B: la unidad incluye las unidades de Observacion de su sede (D-6A-12; el tablero ya las muestra como columna),
+            // asi el paciente en observacion y el que se cerro desde alli siguen en la lista de la unidad.
+            var ids = new List<Guid> { uni };
+            if (await db.Locations.AsNoTracking().FirstOrDefaultAsync(l => l.Id == uni, ct) is { } unidad)
+                ids.AddRange((await UrgenciasTableroService.UnidadesObservacionAsync(db, await SedeDeAsync(db, unidad, ct), ct)).Select(u => u.Id));
+            q = q.Where(e => e.UnidadActualId != null && ids.Contains(e.UnidadActualId.Value));
+        }
         if (filtro.Estados is { Length: > 0 } estados) q = q.Where(e => estados.Contains(e.Estado));
         if (filtro.SoloAbiertos)
             q = q.Where(e => e.Estado != EpisodioEstado.Finished && e.Estado != EpisodioEstado.Cancelled && e.Estado != EpisodioEstado.EnteredInError);

@@ -11,6 +11,8 @@
     episodio en el tab Triaje (urgencias.triaje); el "!" de Pendientes solo si la politica trae LlegadaTriajeObjetivoMin.
     Ola 5B: medico tratante en el box, chips de codigos (nombre del catalogo) y "HC abierta"; grupo "En atencion sin box"
     (D46: critico atendido sin box) en la columna de boxes, ubicable desde un box libre como los demas sin box.
+    Ola 6B (G10, P9): columna Observacion = episodios de urgencias abiertos de la sede en unidades de Observacion (mismo
+    episodio, sin hijo), con box, medico y tiempo desde la llegada; cabecera "en observacion / capacidad".
 *@
 
 @if (Tablero is null)
@@ -129,8 +131,23 @@ else
         </div>
 
         <div class="urg-col" data-testid="urg-col-observacion">
-            <div class="urg-col-h"><span>Observacion</span><span>@Tablero.Contadores.EnObservacion</span></div>
-            <div class="urg-col-vacia">Los pacientes en observacion apareceran aqui (llega con el cierre con destino).</div>
+            <div class="urg-col-h"><span>Observacion</span><span title="En observacion / capacidad">@Tablero.Contadores.EnObservacion / @Tablero.Contadores.ObservacionCapacidad</span></div>
+            @if (Tablero.Observacion.Count == 0)
+            {
+                <div class="urg-col-vacia">@(Tablero.Contadores.ObservacionCapacidad == 0 ? "La sede no tiene unidad de observacion." : "Nadie en observacion.")</div>
+            }
+            @foreach (var c in Tablero.Observacion)
+            {
+                <div class="urg-card @(c.EsNn ? "urg-card-nn" : "")" @onclick="() => OnAbrir.InvokeAsync(c.EpisodioId)" data-testid="urg-card-obs">
+                    <div class="urg-card-num">@c.Numero @(c.BoxCodigo is null ? "" : "- " + c.BoxCodigo)</div>
+                    <div class="urg-card-nom">@c.PacienteNombre</div>
+                    <div class="urg-card-pie">
+                        <span>@(c.MedicoTratanteNombre is null ? Edad(c) : "Dr(a). " + c.MedicoTratanteNombre)</span>
+                        <span title="Desde la llegada">@UrgenciasUi.Transcurrido(c.LlegadaEn, Ahora)</span>
+                    </div>
+                    <UrgenciasChips Card="c" NombresCodigo="NombresCodigo" />
+                </div>
+            }
         </div>
     </div>
 }

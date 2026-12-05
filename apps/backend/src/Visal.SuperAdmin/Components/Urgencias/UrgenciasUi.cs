@@ -172,6 +172,16 @@ internal static class UrgenciasUi
         ["urgencias.atencion_iniciar"] = "Inicio de la atencion medica",
         ["urgencias.reserva_liberada"] = "Reserva de box liberada",
         ["urgencias.reserva_trauma_vencida"] = "Reserva de box vencida (la prealerta no llego)",
+        // Ola 6B: acciones de la Ola 6A auditadas sobre el episodio (sin datos sensibles en la auditoria, G16).
+        ["urgencias.cerrar"] = "Egreso de urgencias",
+        ["urgencias.cerrar_fallecimiento"] = "Fallecimiento registrado",
+        ["urgencias.egreso_menor_autorizar"] = "Egreso de menor sin acompanante autorizado",
+        ["urgencias.cerrar_hijo_rechazado"] = "Intento de traspaso con episodio hijo (no disponible)",
+        ["urgencias.aviso_autoridad"] = "Aviso a la autoridad registrado",
+        ["urgencias.evaluacion_psiquiatrica"] = "Evaluacion psiquiatrica registrada",
+        ["urgencias.reconsulta_detectada"] = "Reconsulta en menos de 72 h",
+        ["urgencias.reconsulta_misma_causa"] = "Reconsulta marcada por el medico",
+        ["urgencias.observacion_pasar"] = "Pasa a observacion",
     };
 
     /// <summary>Ola 5B (D-5A-11): las claves de codigo del tablero y del DTO se muestran con el nombre del catalogo.</summary>
@@ -198,4 +208,53 @@ internal static class UrgenciasUi
     };
 
     public static readonly SaturacionNivel[] NivelesSaturacion = [SaturacionNivel.Verde, SaturacionNivel.Amarilla, SaturacionNivel.Roja, SaturacionNivel.Negra];
+
+    // ---------- Ola 6B ----------
+
+    public static string TipoEgreso(EpisodioTipoEgreso? t) => t switch
+    {
+        EpisodioTipoEgreso.AltaMedica => "Alta medica",
+        EpisodioTipoEgreso.AltaVoluntaria => "Alta voluntaria",
+        EpisodioTipoEgreso.Traslado => "Traslado a otra institucion",
+        EpisodioTipoEgreso.Remision => "Remision",
+        EpisodioTipoEgreso.Fallecimiento => "Fallecimiento",
+        EpisodioTipoEgreso.Abandono => "Abandono (se fue sin alta)",
+        EpisodioTipoEgreso.Fuga => "Fuga",
+        EpisodioTipoEgreso.CierreContractual => "Cierre contractual",
+        null => "-",
+        _ => t.ToString()!,
+    };
+
+    /// <summary>Egresos que ofrece urgencias (Q1 b: sin episodio hijo). Las reglas por estado las decide el servicio (G4).</summary>
+    public static readonly EpisodioTipoEgreso[] TiposEgreso =
+    [
+        EpisodioTipoEgreso.AltaMedica, EpisodioTipoEgreso.AltaVoluntaria, EpisodioTipoEgreso.Traslado, EpisodioTipoEgreso.Remision,
+        EpisodioTipoEgreso.Fallecimiento, EpisodioTipoEgreso.Abandono, EpisodioTipoEgreso.Fuga,
+    ];
+
+    public static bool PideDestino(EpisodioTipoEgreso t) => t is EpisodioTipoEgreso.Traslado or EpisodioTipoEgreso.Remision;
+
+    /// <summary>
+    /// Texto de una clave de Egreso.Pendientes (la calcula el servicio; la UI no la recalcula). Las de casos sensibles
+    /// (D33/C9) se muestran neutras sin urgencias.ver_casos_sensibles.
+    /// </summary>
+    public static string Pendiente(string clave, bool sensibles, bool cerrado) => clave switch
+    {
+        "avisoAutoridadMenor" => cerrado ? "Menor sin acompanante: falta registrar el aviso a la autoridad."
+            : "Menor sin acompanante: el alta, el alta voluntaria y la remision exigen el aviso a la autoridad, el documento firmado y el permiso de autorizar.",
+        "reporteViolencia" => sensibles ? "Sospecha de violencia: falta registrar el reporte a la autoridad." : "Notificacion obligatoria pendiente.",
+        "evaluacionPsiquiatrica" => sensibles
+            ? (cerrado ? "Conducta suicida: el traslado quedo sin evaluacion psiquiatrica registrada." : "Conducta suicida: el alta medica exige la evaluacion psiquiatrica registrada.")
+            : "Valoracion pendiente (caso sensible).",
+        "hcAbierta" => cerrado ? "Quedo una historia clinica abierta del episodio." : "Hay una historia clinica abierta del episodio: el alta medica exige cerrarla.",
+        "documentoResponsabilidad" => "Alta voluntaria sin documento de responsabilidad firmado.",
+        _ => clave,
+    };
+
+    public static string MotivoAviso(Visal.Application.Urgencias.AvisoAutoridadMotivo m) => m switch
+    {
+        Visal.Application.Urgencias.AvisoAutoridadMotivo.MenorSinAcompanante => "Menor sin acompanante",
+        Visal.Application.Urgencias.AvisoAutoridadMotivo.Violencia => "Sospecha de violencia",
+        _ => m.ToString(),
+    };
 }

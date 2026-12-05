@@ -88,5 +88,11 @@ public sealed record UrgenciasEgresoDto(EpisodioTipoEgreso? TipoEgreso, string? 
     UrgenciasEvaluacionPsiquiatricaDto? EvaluacionPsiquiatrica, IReadOnlyList<string> Pendientes,
     Guid? AutorizacionMenorDocumentoId, Guid? DocumentoResponsabilidadId);
 
+/// <summary>Ola 6B: consentimiento cerrado de una HC del paciente, para elegir el documento del egreso (Q6). DelEpisodio = la HC es de este episodio.</summary>
+public sealed record UrgenciasDocumentoFirmadoDto(Guid Id, long Consecutivo, string Formato, DateTimeOffset? FechaCierre, bool DelEpisodio);
+
+/// <summary>Ola 6B (G10): box de una unidad de observacion activa de la sede del episodio, con su estado (solo Disponible se ofrece).</summary>
+public sealed record UrgenciasBoxObservacionDto(Guid BoxId, string Codigo, string UnidadNombre, LocationEstado Estado);
+
 /// <summary>D41: episodio anterior cerrado en las ultimas 72 h; MismaCausa la marca el medico (null = sin marcar).</summary>
 public sealed record UrgenciasReconsultaDto(Guid EpisodioId, string Numero, DateTimeOffset CerradoEn, Guid SucursalId, bool? MismaCausa);

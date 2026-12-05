@@ -21,6 +21,9 @@
     urgencias.ver_casos_sensibles (O3, Q1); sin ese permiso se manda null (no se pisan). Timeline con etiquetas (C13).
     Ola 5B: tabs Atencion (iniciar atencion, abrir HC con EpisodioId, E1 casillas sensibles con urgencias.atender) y
     Codigos (activar, hitos, cancelar, cerrar); chips de los codigos activos en la cabecera (nombre del catalogo).
+    Ola 6B: tab Destino (UrgenciasDestinoPanel: egreso M3.8, observacion, aviso a la autoridad, evaluacion); seccion de
+    reconsulta en Resumen; chips "Observacion" y "Reconsulta 72 h"; un episodio egresado abre en Destino (solo lectura).
+    En observacion, "Mover" ofrece los boxes de la unidad de urgencias de la pantalla (volver, G10).
 *@
 
 <div class="urg-backdrop"></div>
@@ -37,10 +40,13 @@
                     @if (_d.Episodio.EsNn) { <span class="urg-chip urg-chip-nn">NN</span> }
                     @if (_d.Nivel is { } nv) { <span class="urg-chip" style="@UrgenciasUi.EstiloNivel(nv.Color)" data-testid="urg-ep-nivel">@UrgenciasUi.Nivel(nv.NivelFinal, nv.Nombre)</span> }
                     @foreach (var k in _d.CodigosActivos ?? []) { <span class="urg-chip urg-chip-codigo" data-testid="urg-ep-chip-codigo">@UrgenciasUi.NombreCodigo(k, NombresCodigo)</span> }
+                    @if (_d.EnObservacion && !Terminal) { <span class="urg-chip" data-testid="urg-ep-chip-obs">Observacion</span> }
+                    @if (_d.ReconsultaDe is not null) { <span class="urg-chip urg-chip-alerta" data-testid="urg-ep-chip-reconsulta">Reconsulta 72 h</span> }
                 </h3>
                 <small>
                     <span data-testid="urg-ep-estado">@UrgenciasUi.Estado(_d.Episodio.Estado)</span>
-                    - @(_d.BoxCodigo is null ? (_d.Episodio.Estado == EpisodioEstado.Planned ? "sin llegar" : "en sala de espera") : "box " + _d.BoxCodigo)
+                    @if (_d.Episodio.Estado == EpisodioEstado.Finished) { <span data-testid="urg-ep-egreso">(@UrgenciasUi.TipoEgreso(_d.Episodio.TipoEgreso))</span> }
+                    @if (!Terminal) { <text>- @(_d.BoxCodigo is null ? (_d.Episodio.Estado == EpisodioEstado.Planned ? "sin llegar" : "en sala de espera") : "box " + _d.BoxCodigo)</text> }
                     - duracion @UrgenciasUi.Duracion(_d.Duracion)
                 </small>
             </div>
@@ -58,6 +64,9 @@
         <button class="urg-tab @(_tab == "codigos" ? "sel" : "")" @onclick='() => _tab = "codigos"' data-testid="urg-ep-tab-codigos">
             Codigos @if (_d is { CodigosActivos.Count: > 0 }) { <span class="urg-badge">@_d.CodigosActivos.Count</span> }
         </button>
+        <button class="urg-tab @(_tab == "destino" ? "sel" : "")" @onclick='() => _tab = "destino"' data-testid="urg-ep-tab-destino">
+            Destino @if (_d is { Egreso.Pendientes.Count: > 0 }) { <span class="urg-badge">@_d.Egreso.Pendientes.Count</span> }
+        </button>
         <button class="urg-tab @(_tab == "ubicacion" ? "sel" : "")" @onclick='() => _tab = "ubicacion"' data-testid="urg-ep-tab-ubicacion">Ubicacion</button>
     </div>
     <div class="urg-mb">
@@ -70,6 +79,11 @@
         else if (_tab == "atencion")
         {
             <UrgenciasAtencionPanel Episodio="_d" Permisos="Permisos" ProfesionalId="ProfesionalId" OnCambio="CambioHijoAsync" OnAbrirHc="h => { _hcPaciente = h.Paciente; _hcFormato = h.FormatoCodigo; }" />
+        }
+        else if (_tab == "destino")
+        {
+            <UrgenciasDestinoPanel Episodio="_d" Permisos="Permisos" ProfesionalId="ProfesionalId" NombresCodigo="NombresCodigo"
+                                   OnCambio="CambioHijoAsync" OnIrATab="t => _tab = t" />
         }
         else if (_tab == "codigos")
         {
@@ -111,6 +125,7 @@
             {
                 <div class="urg-sec">
                     <div class="urg-sec-t">@(_d.BoxCodigo is null ? "Ubicar en box" : "Mover a otro box")</div>
+                    @if (_d.EnObservacion) { <div class="text-muted" style="margin-bottom:6px">En observacion: para volver elige un box libre de la unidad de urgencias.</div> }
                     @if (_libres.Count == 0)
                     {
                         <div class="text-muted">No hay boxes libres en la unidad.</div>
@@ -240,6 +255,8 @@
                 }
             </div>
 
+            <UrgenciasReconsultaSeccion Episodio="_d" Permisos="Permisos" OnCambio="CambioHijoAsync" />
+
             @if (MuestraReconciliacion)
             {
                 <div class="urg-sec" data-testid="urg-ep-reconciliacion">
@@ -333,6 +350,8 @@
     [Parameter] public string? TabInicial { get; set; }
     /// <summary>Ola 5B (D-5A-11): nombres del catalogo de codigos por clave, para los chips.</summary>
     [Parameter] public IReadOnlyDictionary<string, string>? NombresCodigo { get; set; }
+    /// <summary>Ola 6B (G10): unidad de urgencias de la pantalla; desde observacion "Mover" ofrece sus boxes libres.</summary>
+    [Parameter] public Guid? UnidadUrgenciasId { get; set; }
 
     private const string AccionCancelar = "cancelar";
     private const string AccionCancelarSolicitud = "cancelar-solicitud";
@@ -367,6 +386,7 @@
         if (_d?.Episodio.Id == EpisodioId) { return; }
         _tab = TabInicial ?? "resumen";
         await CargarAsync();
+        if (TabInicial is null && _d?.Episodio.Estado == EpisodioEstado.Finished) { _tab = "destino"; }
     }
 
     private async Task CargarAsync()
@@ -375,8 +395,9 @@
         try
         {
             _d = await Urg.GetAsync(EpisodioId);
-            _libres = _d?.Episodio.UnidadActualId is Guid u && !Terminal
-                ? (await Locations.ListarOcupablesDisponiblesAsync(u, null, _d.Sexo)).ToList()
+            var unidadBoxes = _d is { EnObservacion: true } ? UnidadUrgenciasId : _d?.Episodio.UnidadActualId;
+            _libres = unidadBoxes is Guid u && !Terminal
+                ? (await Locations.ListarOcupablesDisponiblesAsync(u, null, _d!.Sexo)).ToList()
                 : [];
             _boxDestinoTxt = "";
             _version++;

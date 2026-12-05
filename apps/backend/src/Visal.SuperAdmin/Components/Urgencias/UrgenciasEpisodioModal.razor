@@ -3,6 +3,7 @@
 @using Visal.Application.Urgencias
 @using Visal.Domain.Entities
 @inject IUrgenciasEpisodioService Urg
+@inject ITriajeService TriajeSvc
 @inject ILocationService Locations
 @inject ITenantContext Tenant
 
@@ -14,6 +15,9 @@
     - Ubicacion: ubicar en box libre, mover (el origen queda en limpieza), sacar a sala de espera (urgencias.ubicar).
       No cambia el estado del episodio (P5). Historial con EpisodioTimeline de la 8.1.
     Terminal (egresado/cancelado/anulado): solo lectura.
+    Ola 4B: tabs Triaje (TriajePanel, M3.2), Signos (SignosVitalesPanel compartido, M3.3) y Alertas (M3.7); nivel en la
+    cabecera; casillas de casos sensibles en "Editar datos administrativos" solo con urgencias.admitir +
+    urgencias.ver_casos_sensibles (O3, Q1); sin ese permiso se manda null (no se pisan). Timeline con etiquetas (C13).
 *@
 
 <div class="urg-backdrop"></div>
@@ -28,6 +32,7 @@
             <div>
                 <h3><span class="urg-num" data-testid="urg-ep-numero">@_d.Episodio.Numero</span> - @_d.PacienteNombre
                     @if (_d.Episodio.EsNn) { <span class="urg-chip urg-chip-nn">NN</span> }
+                    @if (_d.Nivel is { } nv) { <span class="urg-chip" style="@UrgenciasUi.EstiloNivel(nv.Color)" data-testid="urg-ep-nivel">@UrgenciasUi.Nivel(nv.NivelFinal, nv.Nombre)</span> }
                 </h3>
                 <small>
                     <span data-testid="urg-ep-estado">@UrgenciasUi.Estado(_d.Episodio.Estado)</span>
@@ -40,6 +45,11 @@
     </div>
     <div class="urg-mtabs">
         <button class="urg-tab @(_tab == "resumen" ? "sel" : "")" @onclick='() => _tab = "resumen"' data-testid="urg-ep-tab-resumen">Resumen</button>
+        <button class="urg-tab @(_tab == "triaje" ? "sel" : "")" @onclick='() => _tab = "triaje"' data-testid="urg-ep-tab-triaje">Triaje</button>
+        <button class="urg-tab @(_tab == "signos" ? "sel" : "")" @onclick='() => _tab = "signos"' data-testid="urg-ep-tab-signos">Signos</button>
+        <button class="urg-tab @(_tab == "alertas" ? "sel" : "")" @onclick='() => _tab = "alertas"' data-testid="urg-ep-tab-alertas">
+            Alertas @if (_d is { AlertasAbiertas: > 0 }) { <span class="urg-badge">@_d.AlertasAbiertas</span> }
+        </button>
         <button class="urg-tab @(_tab == "ubicacion" ? "sel" : "")" @onclick='() => _tab = "ubicacion"' data-testid="urg-ep-tab-ubicacion">Ubicacion</button>
     </div>
     <div class="urg-mb">
@@ -48,6 +58,22 @@
         @if (_d is null)
         {
             <div>@(_cargando ? "Cargando..." : "El episodio no existe o no es de urgencias.")</div>
+        }
+        else if (_tab == "triaje")
+        {
+            <TriajePanel Episodio="_d" Permisos="Permisos" ProfesionalId="ProfesionalId" SedeId="SedeId" OnCambio="CambioHijoAsync" />
+        }
+        else if (_tab == "signos")
+        {
+            <SignosVitalesPanel EpisodioId="_d.Episodio.Id" PuedeEditar="@(Permisos.Triaje && ProfesionalId is not null && !Terminal)"
+                                Cargar="() => TriajeSvc.ListarSignosAsync(_d.Episodio.Id)"
+                                Registrar="(t, v, h) => TriajeSvc.RegistrarSignoAsync(new RegistrarSignoCmd(_d.Episodio.Id, t, v, h?.ToUniversalTime(), ProfesionalId!.Value), Permisos.Triaje)"
+                                Anular="(id, motivo) => TriajeSvc.AnularSignoAsync(id, motivo, Permisos.Triaje)" />
+            @if (Permisos.Triaje && ProfesionalId is null) { <small class="text-muted">Tu usuario no esta vinculado a un profesional: no puedes registrar signos.</small> }
+        }
+        else if (_tab == "alertas")
+        {
+            <UrgenciasAlertasEpisodio EpisodioId="_d.Episodio.Id" Permisos="Permisos" OnCambio="CambioHijoAsync" />
         }
         else if (_tab == "ubicacion")
         {
@@ -107,7 +133,7 @@
             }
             <div class="urg-sec">
                 <div class="urg-sec-t">Historial del episodio</div>
-                <EpisodioTimeline EpisodioId="_d.Episodio.Id" @key="_version" />
+                <EpisodioTimeline EpisodioId="_d.Episodio.Id" Etiquetas="UrgenciasUi.EtiquetasTimeline" @key="_version" />
             </div>
         }
         else
@@ -138,6 +164,11 @@
                         <label>Telefono de contacto<input class="form-control form-control-sm" @bind="_f.AcompTelefono" maxlength="30" /></label>
                         <label class="urg-check"><input type="checkbox" @bind="_f.MenorSolo" /> Menor sin acompanante</label>
                         <label class="urg-check"><input type="checkbox" @bind="_f.Privado" /> Privado de la libertad</label>
+                        @if (PuedeCasosSensibles)
+                        {
+                            <label class="urg-check"><input type="checkbox" @bind="_f.Violencia" data-testid="urg-ep-f-violencia" /> Sospecha de violencia</label>
+                            <label class="urg-check"><input type="checkbox" @bind="_f.Suicida" data-testid="urg-ep-f-suicida" /> Conducta suicida</label>
+                        }
                         <label>Entidad de custodia<input class="form-control form-control-sm" @bind="_f.Custodia" maxlength="100" /></label>
                         <label style="grid-column: 1 / -1">Observaciones<textarea class="form-control form-control-sm" rows="2" @bind="_f.Observaciones" maxlength="2000"></textarea></label>
                         <label style="grid-column: 1 / -1"><span class="urg-req">Nota del cambio</span>
@@ -164,12 +195,21 @@
                         <dt>Motivo de consulta</dt><dd>@(_d.Ingreso.MotivoConsulta ?? "-")</dd>
                         <dt>Mecanismo</dt><dd>@UrgenciasUi.Mecanismo(_d.Ingreso.MecanismoLlegada) @Extra()</dd>
                         <dt>Acompanante</dt><dd data-testid="urg-ep-acomp">@(_d.Ingreso.AcompananteNombre ?? "-") @(_d.Ingreso.AcompananteParentesco is null ? "" : "(" + _d.Ingreso.AcompananteParentesco + ")") @_d.Ingreso.AcompananteTelefono</dd>
-                        @if (_d.Ingreso.MenorSinAcompanante || _d.Ingreso.PacientePrivadoLibertad)
+                        @if (_d.Ingreso.MenorSinAcompanante || _d.Ingreso.PacientePrivadoLibertad || Notificacion)
                         {
                             <dt>Condiciones</dt>
                             <dd>
                                 @if (_d.Ingreso.MenorSinAcompanante) { <span class="urg-chip urg-chip-alerta">menor sin acompanante</span> }
                                 @if (_d.Ingreso.PacientePrivadoLibertad) { <span class="urg-chip urg-chip-alerta">privado de libertad @_d.Ingreso.CustodiaEntidad</span> }
+                                @if (Notificacion)
+                                {
+                                    @* D33/C9: chip neutro para todos; la causa solo con ver_casos_sensibles. *@
+                                    <span class="urg-chip urg-chip-alerta" data-testid="urg-ep-notificacion">Notificacion obligatoria</span>
+                                    @if (Permisos.VerCasosSensibles)
+                                    {
+                                        <small class="text-muted">(@string.Join(" y ", new[] { _d.Ingreso.SospechaViolencia ? "sospecha de violencia" : null, _d.Ingreso.ConductaSuicida ? "conducta suicida" : null }.Where(x => x is not null)))</small>
+                                    }
+                                }
                             </dd>
                         }
                         @if (!string.IsNullOrWhiteSpace(_d.Ingreso.Observaciones)) { <dt>Observaciones</dt><dd>@_d.Ingreso.Observaciones</dd> }
@@ -246,6 +286,10 @@
     [Parameter, EditorRequired] public UrgenciasPermisos Permisos { get; set; } = default!;
     [Parameter] public EventCallback OnCerrar { get; set; }
     [Parameter] public EventCallback OnCambio { get; set; }
+    /// <summary>Ola 4B: sede de la unidad (politica para el override en la UI), profesional del usuario y tab inicial (E5: [Triar]).</summary>
+    [Parameter] public Guid? SedeId { get; set; }
+    [Parameter] public Guid? ProfesionalId { get; set; }
+    [Parameter] public string? TabInicial { get; set; }
 
     private const string AccionCancelar = "cancelar";
     private const string AccionCancelarSolicitud = "cancelar-solicitud";
@@ -267,6 +311,8 @@
     private string? _motivoRec;
     private string? _motivoAccion;
 
+    private bool PuedeCasosSensibles => Permisos.Admitir && Permisos.VerCasosSensibles;
+    private bool Notificacion => _d is not null && (_d.Ingreso.SospechaViolencia || _d.Ingreso.ConductaSuicida);
     private bool Terminal => _d?.Episodio.Estado is EpisodioEstado.Finished or EpisodioEstado.Cancelled or EpisodioEstado.EnteredInError;
     private bool MuestraReconciliacion => _d is { Episodio.EsNn: true } && !Terminal && _d.Episodio.Estado != EpisodioEstado.Planned;
     private bool EsSolicitante(UrgenciasReconciliacionPendienteDto s) => Tenant.UserId == s.SolicitadoPorUsuarioId;
@@ -274,6 +320,7 @@
     protected override async Task OnParametersSetAsync()
     {
         if (_d?.Episodio.Id == EpisodioId) { return; }
+        _tab = TabInicial ?? "resumen";
         await CargarAsync();
     }
 
@@ -300,6 +347,13 @@
         var partes = new[] { i.AmbulanciaEmpresa, i.AmbulanciaPlaca, i.InstitucionRemitente, i.NumeroRemision }.Where(x => !string.IsNullOrWhiteSpace(x));
         var s = string.Join(" - ", partes);
         return s.Length == 0 ? "" : "(" + s + ")";
+    }
+
+    /// <summary>Un tab hijo (triaje, alertas) cambio datos: recarga la ficha y avisa al tablero.</summary>
+    private async Task CambioHijoAsync()
+    {
+        await CargarAsync();
+        await OnCambio.InvokeAsync();
     }
 
     private async Task Ejecutar(Func<Task<UrgenciasEpisodioDto>> accion, string ok)
@@ -359,6 +413,7 @@
             Institucion = i.InstitucionRemitente, Remision = i.NumeroRemision, AcompNombre = i.AcompananteNombre,
             AcompParentesco = i.AcompananteParentesco, AcompTelefono = i.AcompananteTelefono, MenorSolo = i.MenorSinAcompanante,
             Privado = i.PacientePrivadoLibertad, Custodia = i.CustodiaEntidad, Observaciones = i.Observaciones,
+            Violencia = i.SospechaViolencia, Suicida = i.ConductaSuicida,
         };
         _editando = true;
     }
@@ -369,7 +424,9 @@
         await Ejecutar(() => Urg.ActualizarDatosIngresoAsync(new DatosIngresoCmd(_d!.Episodio.Id, UrgenciasUi.Vacio(_f.Motivo), _f.Mecanismo,
             UrgenciasUi.Vacio(_f.AmbEmpresa), UrgenciasUi.Vacio(_f.AmbPlaca), UrgenciasUi.Vacio(_f.Institucion), UrgenciasUi.Vacio(_f.Remision),
             UrgenciasUi.Vacio(_f.AcompNombre), UrgenciasUi.Vacio(_f.AcompParentesco), UrgenciasUi.Vacio(_f.AcompTelefono), _f.MenorSolo, _f.Privado,
-            UrgenciasUi.Vacio(_f.Custodia), UrgenciasUi.Vacio(_f.Observaciones), _f.Nota!.Trim())), "Datos actualizados.");
+            UrgenciasUi.Vacio(_f.Custodia), UrgenciasUi.Vacio(_f.Observaciones), _f.Nota!.Trim(),
+            // O3/Q1: sin ver_casos_sensibles se manda null (no se pisan); el servicio exige el permiso si vienen con valor.
+            PuedeCasosSensibles ? _f.Violencia : null, PuedeCasosSensibles ? _f.Suicida : null, PuedeCasosSensibles)), "Datos actualizados.");
         if (_error is null) { _editando = false; }
     }
 
@@ -377,6 +434,6 @@
     {
         public string? Motivo, AmbEmpresa, AmbPlaca, Institucion, Remision, AcompNombre, AcompParentesco, AcompTelefono, Custodia, Observaciones, Nota;
         public MecanismoLlegada Mecanismo;
-        public bool MenorSolo, Privado;
+        public bool MenorSolo, Privado, Violencia, Suicida;
     }
 }

@@ -1,0 +1,102 @@
+@using Visal.Application.AlertasClinicas
+@using Visal.Application.Common
+@using Visal.Application.Urgencias
+@using Visal.Domain.Entities
+@inject IAlertaClinicaService AlertasSvc
+@inject ITenantContext Tenant
+
+@*
+    Capa 8 Ola 4B (wireframe 0, banda de alertas): alertas abiertas o escaladas de la unidad que trae el tablero (O4:
+    solo de episodios abiertos o de la unidad), criticas primero. Plegada muestra el conteo por severidad; desplegada,
+    la lista con acuse de una o varias (urgencias.alertas). Clic en la alerta abre el episodio en el tab Alertas.
+    Titulos neutros (C9): la causa de una notificacion obligatoria solo se ve en el episodio con ver_casos_sensibles.
+*@
+
+@if (Alertas is { Count: > 0 })
+{
+    <div class="urg-banda @(Alertas.Any(a => a.Severidad == AlertaSeveridad.Critica) ? "urg-banda-critica" : "")" data-testid="urg-banda-alertas">
+        <div class="urg-banda-h" @onclick="() => _abierta = !_abierta">
+            <span><b>@Alertas.Count alerta(s) sin acuse</b>
+                @foreach (var g in Alertas.GroupBy(a => a.Severidad).OrderByDescending(g => g.Key))
+                {
+                    <span class="urg-chip urg-sev-@((int)g.Key)">@g.Count() @UrgenciasUi.Severidad(g.Key).ToLowerInvariant()</span>
+                }
+            </span>
+            <span>@(_abierta ? "Ocultar" : "Ver")</span>
+        </div>
+        @if (_abierta)
+        {
+            @if (_error is not null) { <div class="urg-err">@_error</div> }
+            <table class="table table-sm urg-tbl mb-1">
+                <tbody>
+                    @foreach (var a in Alertas)
+                    {
+                        <tr data-testid="urg-banda-alerta">
+                            @if (Permisos.Alertas)
+                            {
+                                <td style="width:28px"><input type="checkbox" checked="@_sel.Contains(a.Id)" @onchange="e => Marcar(a.Id, e)" /></td>
+                            }
+                            <td><span class="urg-chip urg-sev-@((int)a.Severidad)">@UrgenciasUi.Severidad(a.Severidad)</span></td>
+                            <td class="clic" @onclick="() => OnAbrir.InvokeAsync(a)">
+                                <b>@a.Titulo</b>
+                                @if (a.EpisodioNumero is not null && !a.Titulo.Contains(a.EpisodioNumero, StringComparison.Ordinal)) { <span class="urg-num"> @a.EpisodioNumero</span> }
+                                @if (a.Estado == AlertaEstado.Escalada) { <small class="text-muted"> - escalada a @a.EscaladaA</small> }
+                            </td>
+                            <td class="text-nowrap text-muted">@UrgenciasUi.Hora(a.CreadaEn)</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+            @if (Permisos.Alertas)
+            {
+                <div class="urg-alerta-acuse">
+                    <input class="form-control form-control-sm" placeholder="Nota del acuse (opcional)" maxlength="500" @bind="_nota" />
+                    <button class="btn btn-outline-primary btn-sm" disabled="@(_ocupado || _sel.Count == 0)" @onclick="AcusarAsync" data-testid="urg-banda-acusar">
+                        Acusar seleccionadas (@_sel.Count)
+                    </button>
+                </div>
+            }
+        }
+    </div>
+}
+
+@code {
+    [Parameter] public IReadOnlyList<AlertaClinicaDto>? Alertas { get; set; }
+    [Parameter, EditorRequired] public UrgenciasPermisos Permisos { get; set; } = default!;
+    [Parameter] public EventCallback<AlertaClinicaDto> OnAbrir { get; set; }
+    [Parameter] public EventCallback OnCambio { get; set; }
+
+    private bool _abierta;
+    private readonly HashSet<Guid> _sel = new();
+    private string? _nota;
+    private bool _ocupado;
+    private string? _error;
+
+    protected override void OnParametersSet()
+    {
+        // El refresco del tablero puede quitar alertas ya acusadas por otro usuario.
+        var vivas = Alertas?.Select(a => a.Id).ToHashSet() ?? [];
+        _sel.RemoveWhere(id => !vivas.Contains(id));
+    }
+
+    private void Marcar(Guid id, ChangeEventArgs e)
+    {
+        if (e.Value is true) { _sel.Add(id); } else { _sel.Remove(id); }
+    }
+
+    private async Task AcusarAsync()
+    {
+        if (Tenant.UserId is not Guid usuario) { _error = "No se pudo identificar tu usuario."; return; }
+        _ocupado = true;
+        _error = null;
+        try
+        {
+            await AlertasSvc.AcusarVariosAsync(_sel.ToList(), usuario, UrgenciasUi.Vacio(_nota));
+            _sel.Clear();
+            _nota = null;
+            await OnCambio.InvokeAsync();
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+        finally { _ocupado = false; }
+    }
+}

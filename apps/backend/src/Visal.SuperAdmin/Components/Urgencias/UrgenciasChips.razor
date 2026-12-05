@@ -1,9 +1,19 @@
 @using Visal.Application.Urgencias
 
-@* Capa 8 Ola 3B (P6): chips de la tarjeta. Las alertas clinicas llegan con la Ola 4. *@
-@if (Card.EsNn || Card.MenorSinAcompanante || Card.PacientePrivadoLibertad)
+@*
+    Capa 8 Ola 3B (P6): chips de la tarjeta. Ola 4B: nivel vigente (color del protocolo), reevaluacion vencida y
+    "Notificacion obligatoria" NEUTRO para todos (O3, D33: la causa no sale en el tablero).
+*@
+@if (Card.EsNn || Card.MenorSinAcompanante || Card.PacientePrivadoLibertad || Card.NotificacionObligatoria || Card.ReevaluacionVencida
+    || (MostrarNivel && Card.NivelFinal is not null))
 {
     <div style="display:flex; gap:4px; flex-wrap:wrap; margin-top:3px">
+        @if (MostrarNivel && Card.NivelFinal is not null)
+        {
+            <span class="urg-chip" style="@UrgenciasUi.EstiloNivel(Card.NivelColor)" data-testid="urg-chip-nivel">@UrgenciasUi.Nivel(Card.NivelFinal, Card.NivelNombre)</span>
+        }
+        @if (Card.ReevaluacionVencida) { <span class="urg-chip urg-chip-alerta" data-testid="urg-chip-reev">reevaluacion vencida</span> }
+        @if (Card.NotificacionObligatoria) { <span class="urg-chip urg-chip-alerta" data-testid="urg-chip-notificacion">Notificacion obligatoria</span> }
         @if (Card.EsNn) { <span class="urg-chip urg-chip-nn">NN</span> }
         @if (Card.MenorSinAcompanante) { <span class="urg-chip urg-chip-alerta">menor sin acompanante</span> }
         @if (Card.PacientePrivadoLibertad) { <span class="urg-chip urg-chip-alerta">privado de libertad</span> }
@@ -12,4 +22,6 @@
 
 @code {
     [Parameter, EditorRequired] public UrgenciasTableroCardDto Card { get; set; } = default!;
+    /// <summary>En "En espera" el nivel ya va en la cabecera del grupo.</summary>
+    [Parameter] public bool MostrarNivel { get; set; } = true;
 }

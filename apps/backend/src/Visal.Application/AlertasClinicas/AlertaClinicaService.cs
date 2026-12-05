@@ -151,6 +151,22 @@ public sealed class AlertaClinicaService(
         return true;
     }
 
+    public async Task<bool> ActualizarPayloadAsync(IApplicationDbContext db, Guid alertaId, string? payloadJson, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        var a = await db.AlertasClinicas.FirstOrDefaultAsync(x => x.Id == alertaId, ct)
+            ?? throw new InvalidOperationException("La alerta no existe.");
+        if (a.Estado == AlertaEstado.Cerrada) return false;
+        // Mezcla: las claves nuevas pisan, las demas (p. ej. escaladaARolId) se conservan.
+        var actual = ParsearObjeto(a.PayloadJson);
+        foreach (var (k, v) in ParsearObjeto(payloadJson)) actual[k] = v?.DeepClone();
+        var nuevo = actual.ToJsonString();
+        if (string.Equals(a.PayloadJson, nuevo, StringComparison.Ordinal)) return false;
+        a.PayloadJson = nuevo;
+        Auditar(db, a, "actualizar", null, new { PayloadActualizado = true }, null);
+        return true;
+    }
+
     // ---------- cerrar ----------
 
     public async Task CerrarAsync(Guid alertaId, string? motivo, CancellationToken ct = default)

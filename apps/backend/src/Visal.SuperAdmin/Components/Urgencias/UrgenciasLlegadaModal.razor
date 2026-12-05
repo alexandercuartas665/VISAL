@@ -9,6 +9,8 @@
     prealerta es NN y llega identificado, al elegir el paciente el episodio pasa al paciente real (P1). La hora de
     llegada no puede ser futura ni anterior a la prealerta (P3; el servicio lo revalida). Admisor = profesional del
     usuario (claim profesional_id), si lo tiene.
+    Ola 4B (O3, Q1): casillas Sospecha de violencia / Conducta suicida solo con urgencias.admitir +
+    urgencias.ver_casos_sensibles; sin ese permiso se manda null y el servicio no toca los flags.
 *@
 
 <div class="urg-backdrop"></div>
@@ -89,6 +91,11 @@
                     <label class="urg-check"><input type="checkbox" @bind="_menorSolo" /> Menor sin acompanante</label>
                     <label class="urg-check"><input type="checkbox" @bind="_privado" /> Privado de la libertad</label>
                     @if (_privado) { <label>Entidad de custodia<input class="form-control form-control-sm" @bind="_custodia" maxlength="100" placeholder="Ej: INPEC" /></label> }
+                    @if (PuedeCasosSensibles)
+                    {
+                        <label class="urg-check"><input type="checkbox" @bind="_violencia" data-testid="urg-llegada-violencia" /> Sospecha de violencia</label>
+                        <label class="urg-check"><input type="checkbox" @bind="_suicida" data-testid="urg-llegada-suicida" /> Conducta suicida</label>
+                    }
                 </div>
             </div>
             @if (AdmisorProfesionalId is null)
@@ -109,6 +116,8 @@
     [Parameter, EditorRequired] public Guid UnidadId { get; set; }
     [Parameter] public Guid? PrealertaId { get; set; }
     [Parameter] public Guid? AdmisorProfesionalId { get; set; }
+    /// <summary>Ola 4B: para mostrar las casillas de casos sensibles (Admitir + VerCasosSensibles).</summary>
+    [Parameter] public UrgenciasPermisos? Permisos { get; set; }
     [Parameter] public EventCallback OnCerrar { get; set; }
     [Parameter] public EventCallback<UrgenciasEpisodioDto> OnGuardado { get; set; }
 
@@ -123,7 +132,8 @@
     private DateTime _llegadaEn = UrgenciasUi.ABogota(DateTimeOffset.UtcNow).DateTime;
     private MecanismoLlegada _mecanismo = MecanismoLlegada.Espontaneo;
     private string? _ambEmpresa, _ambPlaca, _institucion, _remision, _acompNombre, _acompParentesco, _acompTelefono, _custodia;
-    private bool _menorSolo, _privado;
+    private bool _menorSolo, _privado, _violencia, _suicida;
+    private bool PuedeCasosSensibles => Permisos is { Admitir: true, VerCasosSensibles: true };
 
     protected override async Task OnInitializedAsync()
     {
@@ -162,7 +172,8 @@
                 UrgenciasUi.EsAmbulancia(_mecanismo) ? UrgenciasUi.Vacio(_ambEmpresa) : null,
                 UrgenciasUi.EsAmbulancia(_mecanismo) ? UrgenciasUi.Vacio(_ambPlaca) : null,
                 _mecanismo == MecanismoLlegada.Remitido ? UrgenciasUi.Vacio(_institucion) : null,
-                _mecanismo == MecanismoLlegada.Remitido ? UrgenciasUi.Vacio(_remision) : null);
+                _mecanismo == MecanismoLlegada.Remitido ? UrgenciasUi.Vacio(_remision) : null,
+                PuedeCasosSensibles ? _violencia : null, PuedeCasosSensibles ? _suicida : null, PuedeCasosSensibles);
             var d = await Urg.RegistrarLlegadaAsync(cmd);
             await OnGuardado.InvokeAsync(d);
         }

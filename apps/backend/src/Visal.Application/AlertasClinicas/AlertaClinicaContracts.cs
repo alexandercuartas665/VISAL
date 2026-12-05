@@ -25,6 +25,12 @@ public interface IAlertaClinicaService
     /// <summary>Dentro de la transaccion del llamador; el id del rol destino queda en PayloadJson.escaladaARolId. False si ya no esta Abierta.</summary>
     Task<bool> EscalarAsync(IApplicationDbContext db, Guid alertaId, string escaladaA, Guid? escaladaARolId, CancellationToken ct = default);
 
+    /// <summary>
+    /// Ola 4B (E2): mezcla las claves de payloadJson en el PayloadJson de una alerta viva (no Cerrada), dentro de la
+    /// transaccion del llamador; auditada sin el contenido. False si la alerta ya esta cerrada o el payload no cambia.
+    /// </summary>
+    Task<bool> ActualizarPayloadAsync(IApplicationDbContext db, Guid alertaId, string? payloadJson, CancellationToken ct = default);
+
     Task CerrarAsync(Guid alertaId, string? motivo, CancellationToken ct = default);
     Task CerrarPorEpisodioAsync(Guid episodioId, AlertaModulo? modulo, string? tipo, CancellationToken ct = default);
     /// <summary>Cierra las alertas vivas del episodio (filtradas por modulo/tipo). Devuelve cuantas cerro.</summary>

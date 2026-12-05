@@ -1,0 +1,92 @@
+@using Visal.Application.Urgencias
+@inject ITriajeService TriajeSvc
+
+@*
+    Capa 8 Ola 4B (wireframe M4, C6, C7, C14): cambio de nivel de triaje (urgencias.override). Select con los niveles de
+    la version del triaje vigente en el orden de la politica de la sede de la unidad (NivelesAsync), sin el vigente;
+    motivo con el minimo OverrideMinChars de la politica. Con OverrideRequiereSegundoUsuario el boton queda deshabilitado
+    con el texto de C6 (la doble validacion usa el codigo de Autorizaciones, IMP-34). Sin selector de segundo usuario.
+*@
+
+<div class="urg-backdrop urg-backdrop-sm"></div>
+<div class="urg-modal urg-modal-sm" role="dialog" data-testid="urg-override-modal">
+    <div class="urg-mh">
+        <div>
+            <h3>Cambiar nivel de triaje</h3>
+            <small>Nivel vigente:
+                <span class="urg-chip" style="@UrgenciasUi.EstiloNivel(Vigente.NivelColor)">@UrgenciasUi.Nivel(Vigente.NivelFinal, Vigente.NivelNombre)</span>
+                - calculado N@(Vigente.NivelCalculado)</small>
+        </div>
+        <button class="urg-x" @onclick="() => OnCerrar.InvokeAsync()">&times;</button>
+    </div>
+    <div class="urg-mb">
+        @if (RequiereSegundoUsuario)
+        {
+            <div class="urg-aviso" data-testid="urg-override-c6">@TriajeService.MsgOverrideSegundoUsuario</div>
+        }
+        <label class="urg-campo"><span class="urg-req">Nuevo nivel</span>
+            <select class="form-select form-select-sm" @bind="_nivelTxt" disabled="@RequiereSegundoUsuario" data-testid="urg-override-nivel">
+                <option value="">Elige el nivel...</option>
+                @foreach (var n in _niveles.Where(n => n.Nivel != Vigente.NivelFinal))
+                {
+                    <option value="@n.Nivel">@UrgenciasUi.Nivel(n.Nivel, n.Nombre) - objetivo @n.TiempoObjetivoMin min</option>
+                }
+            </select>
+        </label>
+        <label class="urg-campo"><span class="urg-req">Justificacion clinica</span>
+            <textarea class="form-control form-control-sm" rows="3" @bind="_motivo" @bind:event="oninput" maxlength="2000" disabled="@RequiereSegundoUsuario"
+                      placeholder="Por que el nivel debe ser otro (queda en el historial y en la auditoria)" data-testid="urg-override-motivo"></textarea>
+            <small class="text-muted">Minimo @MotivoMinimo caracteres (@((_motivo ?? "").Trim().Length) escritos). El nivel calculado se conserva; la
+                reevaluacion pendiente se reprograma con la cadencia del nuevo nivel.</small>
+        </label>
+        @if (ProfesionalId is null)
+        {
+            <div class="urg-aviso">Tu usuario no esta vinculado a un profesional: no puedes registrar el cambio de nivel.</div>
+        }
+    </div>
+    <div class="urg-mf">
+        @if (_error is not null) { <span class="urg-err" data-testid="urg-override-error">@_error</span> }
+        <button class="btn btn-light btn-sm" @onclick="() => OnCerrar.InvokeAsync()">Cerrar</button>
+        <button class="btn btn-primary btn-sm" disabled="@(!PuedeGuardar)" @onclick="GuardarAsync" data-testid="urg-override-guardar">Cambiar nivel</button>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Guid EpisodioId { get; set; }
+    [Parameter, EditorRequired] public TriajeDto Vigente { get; set; } = default!;
+    [Parameter] public Guid? ProfesionalId { get; set; }
+    [Parameter] public bool TienePermiso { get; set; }
+    [Parameter] public int MotivoMinimo { get; set; } = 10;
+    [Parameter] public bool RequiereSegundoUsuario { get; set; }
+    [Parameter] public EventCallback OnCerrar { get; set; }
+    [Parameter] public EventCallback<TriajeDto> OnGuardado { get; set; }
+
+    private IReadOnlyList<TriajeNivelDto> _niveles = [];
+    private string _nivelTxt = "";
+    private string? _motivo;
+    private string? _error;
+    private bool _ocupado;
+
+    private bool PuedeGuardar => !_ocupado && !RequiereSegundoUsuario && TienePermiso && ProfesionalId is not null
+        && int.TryParse(_nivelTxt, out _) && (_motivo ?? "").Trim().Length >= MotivoMinimo;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try { _niveles = await TriajeSvc.NivelesAsync(EpisodioId, Vigente.ProtocoloVersionId); }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+    }
+
+    private async Task GuardarAsync()
+    {
+        if (!int.TryParse(_nivelTxt, out var nivel) || ProfesionalId is not Guid prof) { return; }
+        _ocupado = true;
+        _error = null;
+        try
+        {
+            var t = await TriajeSvc.OverrideAsync(new OverrideTriajeCmd(EpisodioId, nivel, _motivo!.Trim(), prof, null), TienePermiso);
+            await OnGuardado.InvokeAsync(t);
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+        finally { _ocupado = false; }
+    }
+}

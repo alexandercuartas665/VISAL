@@ -1,0 +1,102 @@
+@using Visal.Application.AlertasClinicas
+@using Visal.Application.Common
+@using Visal.Application.Urgencias
+@using Visal.Domain.Entities
+@using Visal.Domain.Urgencias
+@inject IAlertaClinicaService AlertasSvc
+@inject ITenantContext Tenant
+
+@*
+    Capa 8 Ola 4B (wireframe M3.7): alertas del episodio, todas las de su historia (abiertas primero). Acuse con nota
+    (urgencias.alertas). NotificacionObligatoria: titulo y detalle neutros para todos; la causa (PayloadJson.causa)
+    solo con urgencias.ver_casos_sensibles (D33, C9).
+*@
+
+<div data-testid="urg-alertas-episodio">
+    @if (_error is not null) { <div class="ase-alert">@_error</div> }
+    @if (_alertas is null)
+    {
+        <div class="ase-empty">Cargando alertas...</div>
+    }
+    else if (_alertas.Count == 0)
+    {
+        <div class="ase-empty">El episodio no tiene alertas.</div>
+    }
+    else
+    {
+        @foreach (var a in _alertas)
+        {
+            var viva = a.Estado is AlertaEstado.Abierta or AlertaEstado.Escalada;
+            <div class="urg-alerta urg-alerta-@((int)a.Severidad) @(viva ? "" : "urg-alerta-off")" data-testid="urg-alerta">
+                <div class="urg-alerta-h">
+                    <span><b>@a.Titulo</b> <span class="urg-chip">@UrgenciasUi.Severidad(a.Severidad)</span> <span class="urg-chip">@UrgenciasUi.EstadoAlerta(a.Estado)</span></span>
+                    <small class="text-muted">@UrgenciasUi.FechaHora(a.CreadaEn)</small>
+                </div>
+                @if (!string.IsNullOrWhiteSpace(a.Detalle) && a.Detalle != a.Titulo) { <div>@a.Detalle</div> }
+                @if (a.Tipo == UrgenciasAlertaTipos.NotificacionObligatoria && Permisos.VerCasosSensibles && UrgenciasUi.CausaNotificacion(a.PayloadJson) is { } causa)
+                {
+                    <div class="urg-aviso" data-testid="urg-alerta-causa">Causa: @causa</div>
+                }
+                <small class="text-muted">
+                    @if (a.EscaladaEn is not null) { <span>Escalada a @a.EscaladaA @UrgenciasUi.FechaHora(a.EscaladaEn). </span> }
+                    @if (a.AcusadaEn is not null) { <span>Acusada @UrgenciasUi.FechaHora(a.AcusadaEn)@(string.IsNullOrWhiteSpace(a.AcuseNota) ? "" : ": " + a.AcuseNota). </span> }
+                    @if (a.CerradaEn is not null) { <span>Cerrada @UrgenciasUi.FechaHora(a.CerradaEn)@(string.IsNullOrWhiteSpace(a.CerradaMotivo) ? "" : ": " + a.CerradaMotivo).</span> }
+                </small>
+                @if (viva && Permisos.Alertas)
+                {
+                    <div class="urg-alerta-acuse">
+                        <input class="form-control form-control-sm" placeholder="Nota del acuse (opcional)" maxlength="500"
+                               value="@_notas.GetValueOrDefault(a.Id)" @onchange="e => _notas[a.Id] = e.Value?.ToString()" />
+                        <button class="btn btn-outline-primary btn-sm" disabled="@_ocupado" @onclick="() => AcusarAsync(a.Id)" data-testid="urg-alerta-acusar">Acusar</button>
+                    </div>
+                }
+            </div>
+        }
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Guid EpisodioId { get; set; }
+    [Parameter, EditorRequired] public UrgenciasPermisos Permisos { get; set; } = default!;
+    [Parameter] public EventCallback OnCambio { get; set; }
+
+    private IReadOnlyList<AlertaClinicaDto>? _alertas;
+    private readonly Dictionary<Guid, string?> _notas = new();
+    private bool _ocupado;
+    private string? _error;
+    private Guid _cargado;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_cargado == EpisodioId) { return; }
+        _cargado = EpisodioId;
+        await CargarAsync();
+    }
+
+    private async Task CargarAsync()
+    {
+        try
+        {
+            _alertas = (await AlertasSvc.ListarPorEpisodioAsync(EpisodioId))
+                .OrderBy(a => a.Estado is AlertaEstado.Abierta or AlertaEstado.Escalada ? 0 : 1)
+                .ThenByDescending(a => a.Severidad).ThenByDescending(a => a.CreadaEn).ToList();
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; _alertas = []; }
+    }
+
+    private async Task AcusarAsync(Guid id)
+    {
+        if (Tenant.UserId is not Guid usuario) { _error = "No se pudo identificar tu usuario."; return; }
+        _ocupado = true;
+        _error = null;
+        try
+        {
+            await AlertasSvc.AcusarAsync(id, usuario, UrgenciasUi.Vacio(_notas.GetValueOrDefault(id)));
+            _notas.Remove(id);
+            await CargarAsync();
+            await OnCambio.InvokeAsync();
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+        finally { _ocupado = false; }
+    }
+}

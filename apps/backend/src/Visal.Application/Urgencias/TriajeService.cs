@@ -190,7 +190,9 @@ public sealed class TriajeService(
             r.Estado = ReevaluacionEstado.Cancelada;
             r.CanceladaMotivo = MotivoReprogramada;
         }
-        Programar(db, tenantId, e.Id, t.Id, ahora, nivel.ReevaluacionCadaMin);
+        // O2 (Ola 4B): en atencion solo se reprograma si la politica sigue reevaluando (igual que RegistrarAsync).
+        if (e.Estado == EpisodioEstado.Triaged || politica.SeguirReevaluandoEnAtencion)
+            Programar(db, tenantId, e.Id, t.Id, ahora, nivel.ReevaluacionCadaMin);
 
         audit.Auditar(db, tenant, "urgencias.triaje.override", nameof(Triaje), t.Id,
             new { vigente.NivelCalculado, vigente.NivelFinal, TriajePrevioId = vigente.Id },
@@ -230,6 +232,37 @@ public sealed class TriajeService(
             ?? throw new InvalidOperationException("El protocolo no existe.");
         var politica = v.SucursalId is Guid s ? await politicas.GetAsync(s, ct) : await politicas.GetDelTenantAsync(ct);
         return TriajeRuleEngine.Evaluar(v.DefinicionJson, string.IsNullOrWhiteSpace(respuestasJson) ? "{}" : respuestasJson, politica.OrdenNivelesAscendente);
+    }
+
+    public async Task<TriajeEvaluacion> PrevisualizarAsync(Guid episodioId, Guid protocoloVersionId, string respuestasJson, bool tienePermisoTriaje,
+        CancellationToken ct = default)
+    {
+        if (!tienePermisoTriaje) throw new InvalidOperationException("Ver el nivel calculado requiere el permiso urgencias.triaje.");
+        var (definicion, politica) = await DefinicionYPoliticaDeUnidadAsync(episodioId, protocoloVersionId, ct);
+        return TriajeRuleEngine.Evaluar(definicion, string.IsNullOrWhiteSpace(respuestasJson) ? "{}" : respuestasJson, politica.OrdenNivelesAscendente);
+    }
+
+    public async Task<IReadOnlyList<TriajeNivelDto>> NivelesAsync(Guid episodioId, Guid protocoloVersionId, CancellationToken ct = default)
+    {
+        var (definicion, politica) = await DefinicionYPoliticaDeUnidadAsync(episodioId, protocoloVersionId, ct);
+        var niveles = ProtocoloDefinicion.Niveles(definicion)
+            .Select(n => new TriajeNivelDto(n.Numero, n.Nombre, n.Color, n.TiempoObjetivoMin, n.ReevaluacionCadaMin, n.Circuito));
+        return (politica.OrdenNivelesAscendente ? niveles.OrderBy(n => n.Nivel) : niveles.OrderByDescending(n => n.Nivel)).ToList();
+    }
+
+    private async Task<(string Definicion, UrgenciasPolicyDto Politica)> DefinicionYPoliticaDeUnidadAsync(Guid episodioId, Guid protocoloVersionId,
+        CancellationToken ct)
+    {
+        Guid sede;
+        string definicion;
+        using (var db = dbFactory.Create())
+        {
+            var e = await EpisodioAsync(db, episodioId, ct);
+            sede = await SedeAsync(db, e, ct);
+            definicion = await db.ProtocolosTriajeVersion.AsNoTracking().Where(p => p.Id == protocoloVersionId).Select(p => p.DefinicionJson)
+                .FirstOrDefaultAsync(ct) ?? throw new InvalidOperationException("El protocolo no existe.");
+        }
+        return (definicion, await politicas.GetAsync(sede, ct));
     }
 
     public async Task<IReadOnlyList<ProtocoloTriajeVersionDto>> ProtocolosDisponiblesAsync(Guid episodioId, CancellationToken ct = default)

@@ -6,6 +6,9 @@
     Capa 8 Ola 3B (wireframe 1, P9): 4 columnas. Pendientes de triaje = Arrived sin box (D-3A-6); En espera (Triaged por
     nivel) llega con la Ola 4; Observacion con la Ola 6. Box libre: "Ubicar" lista los pacientes sin box de la unidad
     (urgencias.ubicar). Un paciente en box sin triaje lleva el chip "sin triaje" (O3 de nivel4, para que no se pierda).
+    Ola 4B (C17, E5, O1 3B): En espera agrupada por nivel en el orden de la politica (lo arma el servicio) con "!" si
+    excede el tiempo objetivo, reevaluacion vencida y proxima; chip de nivel en la tarjeta del box; [Triar] abre el
+    episodio en el tab Triaje (urgencias.triaje); el "!" de Pendientes solo si la politica trae LlegadaTriajeObjetivoMin.
 *@
 
 @if (Tablero is null)
@@ -20,7 +23,7 @@ else
             @if (Tablero.PendientesTriaje.Count == 0) { <div class="urg-col-vacia">Nadie esperando triaje.</div> }
             @foreach (var c in Tablero.PendientesTriaje)
             {
-                var tarde = c.LlegadaEn is { } l && Ahora - l > TimeSpan.FromMinutes(10);
+                var tarde = Tablero.LlegadaTriajeObjetivoMin is int obj && c.LlegadaEn is { } l && Ahora - l > TimeSpan.FromMinutes(obj);
                 <div class="urg-card @(c.EsNn ? "urg-card-nn" : "") @(tarde ? "urg-card-tarde" : "")" @onclick="() => OnAbrir.InvokeAsync(c.EpisodioId)" data-testid="urg-card">
                     <div class="urg-card-num">@c.Numero</div>
                     <div class="urg-card-nom">@c.PacienteNombre</div>
@@ -29,13 +32,43 @@ else
                         <span class="@(tarde ? "urg-tarde" : "")" title="Desde la llegada">@(tarde ? "! " : "")@UrgenciasUi.Transcurrido(c.LlegadaEn, Ahora)</span>
                     </div>
                     <UrgenciasChips Card="c" />
+                    @if (Permisos.Triaje)
+                    {
+                        <div style="text-align:right; margin-top:3px">
+                            <button class="btn btn-outline-primary btn-sm py-0" @onclick:stopPropagation="true" @onclick="() => OnTriar.InvokeAsync(c.EpisodioId)" data-testid="urg-btn-triar">Triar</button>
+                        </div>
+                    }
                 </div>
             }
         </div>
 
         <div class="urg-col" data-testid="urg-col-espera">
             <div class="urg-col-h"><span>En espera</span><span>@Tablero.Contadores.EnEspera</span></div>
-            <div class="urg-col-vacia">Los pacientes triados esperando box apareceran aqui por nivel (llega con el triaje).</div>
+            @if (Tablero.EnEspera.Count == 0) { <div class="urg-col-vacia">Nadie triado esperando box.</div> }
+            @foreach (var g in Tablero.EnEspera)
+            {
+                <div class="urg-nivel" data-testid="urg-espera-nivel" data-nivel="@g.Nivel">
+                    <div class="urg-nivel-h" style="@UrgenciasUi.EstiloNivel(g.Color)">
+                        <span>@UrgenciasUi.Nivel(g.Nivel, g.Nombre)</span><span>@g.Episodios.Count - objetivo @g.TiempoObjetivoMin min</span>
+                    </div>
+                    @foreach (var c in g.Episodios)
+                    {
+                        <div class="urg-card @(c.EsNn ? "urg-card-nn" : "") @(c.ExcedeTiempoObjetivo ? "urg-card-tarde" : "")" @onclick="() => OnAbrir.InvokeAsync(c.EpisodioId)" data-testid="urg-card-espera">
+                            <div class="urg-card-num">@c.Numero</div>
+                            <div class="urg-card-nom">@c.PacienteNombre</div>
+                            <div class="urg-card-pie">
+                                <span>@EdadYMecanismo(c)</span>
+                                <span class="@(c.ExcedeTiempoObjetivo ? "urg-tarde" : "")" title="Desde el triaje">@(c.ExcedeTiempoObjetivo ? "! " : "")@UrgenciasUi.Transcurrido(c.TriajeOcurridoEn, Ahora)</span>
+                            </div>
+                            @if (c.ProximaReevaluacionEn is { } prox && !c.ReevaluacionVencida)
+                            {
+                                <div class="urg-card-pie"><span>Reevaluar @UrgenciasUi.Hora(prox)</span></div>
+                            }
+                            <UrgenciasChips Card="c" MostrarNivel="false" />
+                        </div>
+                    }
+                </div>
+            }
         </div>
 
         <div class="urg-col" data-testid="urg-col-boxes">
@@ -85,6 +118,8 @@ else
     [Parameter] public DateTimeOffset Ahora { get; set; }
     [Parameter, EditorRequired] public UrgenciasPermisos Permisos { get; set; } = default!;
     [Parameter] public EventCallback<Guid> OnAbrir { get; set; }
+    /// <summary>E5: abre el episodio directo en el tab Triaje.</summary>
+    [Parameter] public EventCallback<Guid> OnTriar { get; set; }
     [Parameter] public EventCallback OnCambio { get; set; }
 
     private string? _error;

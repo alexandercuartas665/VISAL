@@ -2,6 +2,7 @@
 @attribute [Authorize]
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
 @implements IDisposable
+@using Visal.Application.AlertasClinicas
 @using Visal.Application.Episodios
 @using Visal.Application.Tenancy
 @using Visal.Application.Urgencias
@@ -17,7 +18,9 @@
     por unidad. Gate de la pagina: urgencias (Ver), FAIL-CLOSED via UrgenciasPermisos leido del ClaimsPrincipal del
     servidor (B5). Prealerta, llegada, datos y cancelar = urgencias.admitir; box = urgencias.ubicar; reconciliacion NN
     = episodios.reconciliar_nn / episodios.autorizar_reconciliar_nn (dos usuarios, lo impone el servicio).
-    El tablero se refresca cada 30 s. Triaje, alertas, codigos, saturacion y KPIs llegan en las Olas 4-7.
+    Ola 4B: banda de alertas (O4: solo episodios abiertos) con acuse; [Triar] abre el episodio en el tab Triaje (E5);
+    refresco cada TableroRefrescoSeg de la politica de la sede (C12), todo el tick dentro del try y el timer detenido
+    antes de liberarlo (cierra O2 de la 3B). Codigos, saturacion y KPIs llegan en las Olas 5-7.
 *@
 
 <PageTitle>Urgencias - Visal</PageTitle>
@@ -81,6 +84,8 @@ else
         </div>
     }
 
+    <UrgenciasAlertasBanda Alertas="_tablero?.AlertasAbiertas" Permisos="_perm" OnAbrir="AbrirAlerta" OnCambio="RecargarAsync" />
+
     <div class="urg-tabs" role="tablist">
         <button class="urg-tab @(_tab == "tablero" ? "sel" : "")" role="tab" @onclick='() => _tab = "tablero"' data-testid="urg-tab-tablero">Tablero</button>
         <button class="urg-tab @(_tab == "lista" ? "sel" : "")" role="tab" @onclick='() => _tab = "lista"' data-testid="urg-tab-lista">Lista</button>
@@ -100,14 +105,14 @@ else
                                  OnLlego="id => AbrirLlegada(id)" OnCambio="RecargarAsync" />
             break;
         default:
-            <UrgenciasTablero Tablero="_tablero" Ahora="_ahora" Permisos="_perm" OnAbrir="AbrirEpisodio" OnCambio="RecargarAsync" />
+            <UrgenciasTablero Tablero="_tablero" Ahora="_ahora" Permisos="_perm" OnAbrir="AbrirEpisodio" OnTriar="AbrirTriaje" OnCambio="RecargarAsync" />
             break;
     }
 }
 
 @if (_llegadaAbierta && _sedeId is Guid sl && _unidadId is Guid ul)
 {
-    <UrgenciasLlegadaModal SucursalId="sl" UnidadId="ul" PrealertaId="_llegadaPrealertaId" AdmisorProfesionalId="_admisorId"
+    <UrgenciasLlegadaModal SucursalId="sl" UnidadId="ul" PrealertaId="_llegadaPrealertaId" AdmisorProfesionalId="_admisorId" Permisos="_perm"
                            OnCerrar="() => _llegadaAbierta = false" OnGuardado="LlegadaGuardadaAsync" />
 }
 @if (_prealertaAbierta && _sedeId is Guid sp && _unidadId is Guid up)
@@ -116,7 +121,8 @@ else
 }
 @if (_episodioId is Guid eid && _perm is not null)
 {
-    <UrgenciasEpisodioModal EpisodioId="eid" Permisos="_perm" OnCerrar="() => _episodioId = null" OnCambio="RecargarAsync" />
+    <UrgenciasEpisodioModal EpisodioId="eid" Permisos="_perm" SedeId="_sedeId" ProfesionalId="_admisorId" TabInicial="@_episodioTab"
+                            OnCerrar="() => _episodioId = null" OnCambio="RecargarAsync" />
 }
 
 <style>
@@ -187,6 +193,21 @@ else
     .urg-dl dt { color: #64748b; font-weight: 400; }
     .urg-dl dd { margin: 0; color: #0f172a; }
     .urg-mtabs { display: flex; gap: 4px; border-bottom: 1px solid #e2e8f0; padding: 0 18px; }
+    .urg-nivel { margin-bottom: 8px; }
+    .urg-nivel-h { display: flex; justify-content: space-between; gap: 6px; border-radius: 6px; padding: 2px 8px; font-size: 11.5px; font-weight: 600; margin-bottom: 5px; }
+    .urg-banda { border: 1px solid #fdba74; background: #fff7ed; border-radius: 8px; padding: 6px 10px; margin-bottom: 10px; font-size: 13px; }
+    .urg-banda-critica { border-color: #fca5a5; background: #fef2f2; }
+    .urg-banda-h { display: flex; justify-content: space-between; gap: 8px; cursor: pointer; align-items: center; }
+    .urg-banda .clic { cursor: pointer; }
+    .urg-sev-2 { border-color: #dc2626; color: #fff; background: #dc2626; }
+    .urg-sev-1 { border-color: #f59e0b; color: #78350f; background: #fef3c7; }
+    .urg-sev-0 { border-color: #93c5fd; color: #1e3a8a; background: #eff6ff; }
+    .urg-alerta { border: 1px solid #e2e8f0; border-left: 4px solid #93c5fd; border-radius: 8px; padding: 7px 10px; margin-bottom: 7px; font-size: 12.5px; }
+    .urg-alerta-2 { border-left-color: #dc2626; }
+    .urg-alerta-1 { border-left-color: #f59e0b; }
+    .urg-alerta-off { opacity: .65; }
+    .urg-alerta-h { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+    .urg-alerta-acuse { display: flex; gap: 6px; align-items: center; margin-top: 6px; }
     .urg-aviso { font-size: 12.5px; color: #92400e; background: #fff7ed; border: 1px solid #fdba74; border-radius: 6px; padding: 6px 10px; }
 </style>
 
@@ -209,6 +230,9 @@ else
     private Guid? _llegadaPrealertaId;
     private bool _prealertaAbierta;
     private Guid? _episodioId;
+    private string? _episodioTab;
+    private int _refrescoSeg;
+    private bool _dispuesto;
 
     protected override async Task OnInitializedAsync()
     {
@@ -223,7 +247,8 @@ else
             _sedeId = _sedes.FirstOrDefault(s => s.Id == Tenant.SucursalId)?.Id ?? _sedes.FirstOrDefault()?.Id;
             await CargarUnidadesAsync();
             await RecargarAsync();
-            _timer = new Timer(_ => _ = InvokeAsync(TickAsync), null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
+            _timer = new Timer(_ => _ = InvokeAsync(TickAsync), null, Timeout.Infinite, Timeout.Infinite);
+            ProgramarTimer();
         }
         catch (Exception ex) { _error = ex.Message; }
         finally { _cargando = false; }
@@ -257,15 +282,31 @@ else
             _tablero = await TableroSvc.GetTableroAsync(u);
             _ahora = _tablero.GeneradoEn;
             _error = null;
+            ProgramarTimer();
         }
         catch (InvalidOperationException ex) { _error = ex.Message; }
     }
 
+    /// <summary>C12: cada TableroRefrescoSeg de la politica de la sede (minimo 5 s); solo se reprograma si cambio.</summary>
+    private void ProgramarTimer()
+    {
+        var seg = Math.Max(5, _tablero?.TableroRefrescoSeg ?? 10);
+        if (_timer is null || _dispuesto || seg == _refrescoSeg) { return; }
+        _refrescoSeg = seg;
+        try { _timer.Change(TimeSpan.FromSeconds(seg), TimeSpan.FromSeconds(seg)); } catch (ObjectDisposedException) { }
+    }
+
+    /// <summary>O2 de la 3B: todo el tick dentro del try (el circuito puede haberse desconectado).</summary>
     private async Task TickAsync()
     {
-        if (_cargando || _perm is not { Ver: true }) { return; }
-        try { await RecargarAsync(); } catch (Exception ex) { _error = ex.Message; }
-        StateHasChanged();
+        try
+        {
+            if (_dispuesto || _cargando || _perm is not { Ver: true }) { return; }
+            await RecargarAsync();
+            StateHasChanged();
+        }
+        catch (ObjectDisposedException) { }
+        catch (Exception ex) { _error = ex.Message; }
     }
 
     private async Task CambiarSedeAsync(ChangeEventArgs e)
@@ -287,12 +328,31 @@ else
         _llegadaAbierta = true;
     }
 
-    private void AbrirEpisodio(Guid id) => _episodioId = id;
+    private void AbrirEpisodio(Guid id)
+    {
+        _episodioTab = null;
+        _episodioId = id;
+    }
+
+    /// <summary>E5: [Triar] de Pendientes abre el episodio directo en el tab Triaje.</summary>
+    private void AbrirTriaje(Guid id)
+    {
+        _episodioTab = "triaje";
+        _episodioId = id;
+    }
+
+    private void AbrirAlerta(AlertaClinicaDto a)
+    {
+        if (a.EpisodioId is not Guid id) { return; }
+        _episodioTab = "alertas";
+        _episodioId = id;
+    }
 
     private async Task LlegadaGuardadaAsync(UrgenciasEpisodioDto d)
     {
         _llegadaAbierta = false;
         await RecargarAsync();
+        _episodioTab = null;
         _episodioId = d.Episodio.Id;   // M1 -> abre M3 en Resumen
     }
 
@@ -303,5 +363,10 @@ else
         await RecargarAsync();
     }
 
-    public void Dispose() => _timer?.Dispose();
+    public void Dispose()
+    {
+        _dispuesto = true;
+        try { _timer?.Change(Timeout.Infinite, Timeout.Infinite); } catch (ObjectDisposedException) { }   // detener antes de liberar (O2 3B)
+        _timer?.Dispose();
+    }
 }

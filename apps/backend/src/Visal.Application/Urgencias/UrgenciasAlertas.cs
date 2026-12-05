@@ -34,10 +34,22 @@ internal static class UrgenciasAlertas
             await alertas.CerrarPorEpisodioAsync(db, e.Id, AlertaModulo.Urgencias, [UrgenciasAlertaTipos.MenorSinAcompanante], "Acompanante registrado", ct);
 
         if (i.SospechaViolencia || i.ConductaSuicida)
-            await alertas.CrearSiNoExisteAsync(db, Cmd(UrgenciasAlertaTipos.NotificacionObligatoria, AlertaSeveridad.Advertencia,
-                TituloNotificacion, TituloNotificacion, e,
-                payload: new { causa = i.ConductaSuicida && i.SospechaViolencia ? "violencia,conducta_suicida" : i.ConductaSuicida ? "conducta_suicida" : "violencia" }), ct);
+        {
+            // E2 (Ola 4B): si ya estaba abierta, la causa se actualiza a los flags que quedan.
+            var cmd = Cmd(UrgenciasAlertaTipos.NotificacionObligatoria, AlertaSeveridad.Advertencia, TituloNotificacion, TituloNotificacion, e,
+                payload: new { causa = Causa(i) });
+            var r = await alertas.CrearSiNoExisteAsync(db, cmd, ct);
+            if (!r.Creada) await alertas.ActualizarPayloadAsync(db, r.AlertaId, cmd.PayloadJson, ct);
+        }
+        else
+            // Q2 (Ola 4B): apagar AMBOS flags (captura erronea) cierra la notificacion; el cierre queda auditado.
+            await alertas.CerrarPorEpisodioAsync(db, e.Id, AlertaModulo.Urgencias, [UrgenciasAlertaTipos.NotificacionObligatoria], MotivoDesmarcado, ct);
     }
+
+    internal const string MotivoDesmarcado = "Desmarcado en datos de ingreso";
+
+    internal static string Causa(UrgenciasIngreso i) =>
+        i.ConductaSuicida && i.SospechaViolencia ? "violencia,conducta_suicida" : i.ConductaSuicida ? "conducta_suicida" : "violencia";
 
     internal static Task<int> CerrarAsync(IAlertaClinicaService alertas, IApplicationDbContext db, Guid episodioId, string motivo, CancellationToken ct,
         params string[] tipos) =>

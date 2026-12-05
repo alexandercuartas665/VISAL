@@ -54,7 +54,8 @@ public sealed class UrgenciasTableroService(
                 .Select(r => new ReevaluacionFila(r.EpisodioId, r.Estado, r.VenceEn)).ToListAsync(ct);
         var alertas = Alertas(await AlertaClinicaService.DtosAsync(db, db.AlertasClinicas.AsNoTracking()
             .Where(a => a.Modulo == AlertaModulo.Urgencias && (a.Estado == AlertaEstado.Abierta || a.Estado == AlertaEstado.Escalada)
-                && (a.UnidadLocationId == unidadLocationId || (a.EpisodioId != null && epIds.Contains(a.EpisodioId.Value)))), ct));
+                // O4 (Ola 4B): solo alertas de episodios ABIERTOS de la unidad, o de la unidad sin episodio.
+                && ((a.EpisodioId == null && a.UnidadLocationId == unidadLocationId) || (a.EpisodioId != null && epIds.Contains(a.EpisodioId.Value)))), ct));
         var codigos = ocupables.ToDictionary(l => l.Id, l => l.Codigo ?? l.Nombre);
 
         var sede = await UrgenciasEpisodioService.SedeDeAsync(db, unidad, ct);

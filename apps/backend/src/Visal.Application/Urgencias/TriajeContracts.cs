@@ -30,6 +30,16 @@ public interface ITriajeService
     /// <summary>Solo evalua (nivel en vivo en la UI). No persiste.</summary>
     Task<TriajeEvaluacion> PrevisualizarAsync(Guid protocoloVersionId, string respuestasJson, bool tienePermisoTriaje, CancellationToken ct = default);
 
+    /// <summary>
+    /// O1 (Ola 4B): nivel en vivo del tab Triaje con la politica de la sede de la UNIDAD del episodio (la misma que usa
+    /// RegistrarAsync), asi lo previsualizado coincide con lo guardado.
+    /// </summary>
+    Task<TriajeEvaluacion> PrevisualizarAsync(Guid episodioId, Guid protocoloVersionId, string respuestasJson, bool tienePermisoTriaje,
+        CancellationToken ct = default);
+
+    /// <summary>Niveles de la version (select del override, M4), en el orden de la politica de la sede de la unidad del episodio.</summary>
+    Task<IReadOnlyList<TriajeNivelDto>> NivelesAsync(Guid episodioId, Guid protocoloVersionId, CancellationToken ct = default);
+
     /// <summary>Protocolos activos que el triador puede usar para el episodio (C4): uno por poblacion resoluble en la sede de la unidad.</summary>
     Task<IReadOnlyList<ProtocoloTriajeVersionDto>> ProtocolosDisponiblesAsync(Guid episodioId, CancellationToken ct = default);
 
@@ -55,6 +65,8 @@ public sealed record TriajeDto(Guid Id, Guid EpisodioId, Guid ProtocoloVersionId
 
 public sealed record SignoVitalDto(Guid Id, Guid EpisodioId, Guid? TriajeId, SignoVitalTipo Tipo, decimal Valor, string Unidad, DateTimeOffset TomadoEn,
     SignoVitalFuente Fuente, Guid? ProfesionalId, string? ProfesionalNombre, bool Anulado, string? AnuladoMotivo);
+
+public sealed record TriajeNivelDto(int Nivel, string? Nombre, string? Color, int TiempoObjetivoMin, int ReevaluacionCadaMin, string? Circuito);
 
 /// <summary>Resumen del nivel vigente para listas y cabeceras (doc 7: NivelColor, NivelNombre).</summary>
 public sealed record UrgenciasNivelDto(int NivelFinal, string? Nombre, string? Color, DateTimeOffset OcurridoEn, int TiempoObjetivoMin, bool EsOverride);

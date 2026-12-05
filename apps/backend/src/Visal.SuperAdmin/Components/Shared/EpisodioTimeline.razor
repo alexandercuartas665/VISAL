@@ -46,7 +46,7 @@ else
                     <div class="ept-linea1">
                         <span class="mono ept-hora">@Hora(it.En)</span>
                         <span class="ept-tipo">@TipoNombre(it.Tipo)</span>
-                        <span class="ept-tit">@it.Titulo</span>
+                        <span class="ept-tit">@Etiqueta(it.Titulo)</span>
                     </div>
                     @if (!string.IsNullOrWhiteSpace(it.Detalle) || Actor(it.ActorUsuarioId) is not null)
                     {
@@ -84,6 +84,11 @@ else
 
 @code {
     [Parameter, EditorRequired] public Guid EpisodioId { get; set; }
+    /// <summary>
+    /// Capa 8 Ola 4B (C13): texto opcional por titulo/accion (p. ej. "urgencias.llegada" -> "Llegada a urgencias") que pone
+    /// la pantalla que embebe. Null (por defecto) = comportamiento y markup de la 8.1 sin cambios.
+    /// </summary>
+    [Parameter] public IReadOnlyDictionary<string, string>? Etiquetas { get; set; }
 
     private const int Pagina = 500;
     /// <summary>Colombia no tiene horario de verano: las horas se muestran en UTC-5 fijo.</summary>
@@ -129,6 +134,8 @@ else
 
     private string? Actor(Guid? id) =>
         id is Guid g && g != Guid.Empty && _actores.TryGetValue(g, out var n) ? n : null;
+
+    private string Etiqueta(string titulo) => Etiquetas is not null && Etiquetas.TryGetValue(titulo, out var t) ? t : titulo;
 
     private static string Capitalizar(string s) => s.Length == 0 ? s : char.ToUpperInvariant(s[0]) + s[1..];
 

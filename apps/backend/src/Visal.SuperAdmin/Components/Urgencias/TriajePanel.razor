@@ -1,0 +1,304 @@
+@using System.Text.Json
+@using Visal.Application.Tenancy
+@using Visal.Application.Tenancy.Forms
+@using Visal.Application.Urgencias
+@using Visal.Domain.Entities
+@using Visal.Domain.Urgencias
+@using Visal.SuperAdmin.Components.Forms
+@implements IDisposable
+@inject ITriajeService TriajeSvc
+@inject IFormDefinitionService FormsSvc
+@inject IUrgenciasPolicyService Politicas
+
+@*
+    Capa 8 Ola 4B (wireframe M3.2, C4, C8, C14, O1, E6): tab Triaje del episodio (urgencias.triaje).
+    - Protocolo: uno por poblacion resoluble en la sede de la unidad (ProtocolosDisponiblesAsync); se propone por edad
+      (menor de 18 = Pediatria si existe; si no Adulto; si no General) y se puede cambiar.
+    - FormViewer del formato de la version; nivel en vivo con PrevisualizarAsync por episodio (O1: misma politica que al
+      guardar), con espera corta tras cada cambio; reglas disparadas y campos que faltan.
+    - Registrar triaje (Arrived) o Reevaluar (Triaged / En atencion; el servicio aplica SeguirReevaluandoEnAtencion).
+      Hora opcional en hora de Colombia (vacio = ahora; la tolerancia la aplica el servicio). Triador = claim profesional_id.
+    - Historial (calculado -> final si hubo cambio de nivel, motivo, quien) y "Cambiar nivel" (urgencias.override, M4).
+*@
+
+<div data-testid="urg-triaje-panel">
+    @if (_error is not null) { <div class="ase-alert" data-testid="urg-triaje-error">@_error</div> }
+    @if (_ok is not null) { <div class="urg-ok">@_ok</div> }
+
+    @if (_vigente is not null)
+    {
+        <div class="urg-sec">
+            <div class="urg-sec-t">
+                <span>Nivel vigente
+                    <span class="urg-chip" style="@UrgenciasUi.EstiloNivel(_vigente.NivelColor)" data-testid="urg-triaje-vigente">@UrgenciasUi.Nivel(_vigente.NivelFinal, _vigente.NivelNombre)</span>
+                    @if (_vigente.EsOverride) { <small class="text-muted">(calculado N@(_vigente.NivelCalculado))</small> }
+                </span>
+                @if (Permisos.Override && PuedeCambiarNivel)
+                {
+                    <button class="btn btn-outline-primary btn-sm" @onclick="() => _overrideAbierto = true" data-testid="urg-triaje-override">Cambiar nivel</button>
+                }
+            </div>
+            <small class="text-muted">
+                @UrgenciasUi.TipoTriaje(_vigente.Tipo) @UrgenciasUi.FechaHora(_vigente.OcurridoEn) - objetivo @_vigente.TiempoObjetivoMin min
+                @(_vigente.Circuito is null ? "" : " - circuito " + _vigente.Circuito) - @_vigente.ProtocoloCodigo v@(_vigente.ProtocoloVersion)
+            </small>
+        </div>
+    }
+
+    @if (!Permisos.Triaje)
+    {
+        <div class="text-muted">Sin permiso para triar (urgencias.triaje).</div>
+    }
+    else if (PuedeTriar)
+    {
+        <div class="urg-sec">
+            <div class="urg-sec-t"><span>@(EsInicial ? "Triaje inicial" : "Reevaluacion")</span></div>
+            @if (_protocolos.Count == 0)
+            {
+                <div class="urg-aviso">No hay un protocolo de triaje activo para la sede de esta unidad. Configuralo en la politica de urgencias.</div>
+            }
+            else
+            {
+                <div class="urg-grid">
+                    <label>Protocolo (poblacion)
+                        <select class="form-select form-select-sm" value="@_versionId" @onchange="CambiarProtocoloAsync" data-testid="urg-triaje-protocolo">
+                            @foreach (var p in _protocolos)
+                            {
+                                <option value="@p.Id">@UrgenciasUi.Poblacion(p.Poblacion) - @p.Codigo v@(p.Version)@(p.AprobadoEn is null ? " (no aprobado)" : "")</option>
+                            }
+                        </select>
+                    </label>
+                    <label>Hora del triaje <small class="text-muted">(vacio = ahora)</small>
+                        <input type="datetime-local" class="form-control form-control-sm" @bind="_hora" data-testid="urg-triaje-hora" />
+                    </label>
+                </div>
+                @if (_schema is not null)
+                {
+                    <div class="urg-triaje-form" @key="_formKey">
+                        <FormViewer Schema="_schema" Valores="_valores" OnValueChanged="ValorCambiado" />
+                    </div>
+                }
+                <div class="urg-triaje-vivo" data-testid="urg-triaje-vivo">
+                    @if (_eval is null)
+                    {
+                        <span class="text-muted">Diligencia el formulario para ver el nivel calculado.</span>
+                    }
+                    else
+                    {
+                        <span>Nivel calculado:
+                            <span class="urg-chip" style="@UrgenciasUi.EstiloNivel(ColorDe(_eval.Nivel))" data-testid="urg-triaje-nivel-vivo">@UrgenciasUi.Nivel(_eval.Nivel, NombreDe(_eval.Nivel))</span>
+                            - objetivo @_eval.TiempoObjetivoMin min - reevaluar cada @_eval.ReevaluacionCadaMin min
+                        </span>
+                        @if (_eval.Reglas.Count > 0)
+                        {
+                            <div><small>Reglas: @string.Join("; ", _eval.Reglas.Select(r => r.Etiqueta ?? r.Id))</small></div>
+                        }
+                        @if (_eval.CamposFaltantes.Count > 0)
+                        {
+                            <div class="urg-err" data-testid="urg-triaje-faltantes">Faltan: @string.Join(", ", _eval.CamposFaltantes)</div>
+                        }
+                    }
+                </div>
+                @if (ProfesionalId is null)
+                {
+                    <div class="urg-aviso">Tu usuario no esta vinculado a un profesional: no puedes registrar el triaje.</div>
+                }
+                <div style="display:flex; justify-content:flex-end; margin-top:8px">
+                    <button class="btn btn-primary btn-sm" disabled="@(_ocupado || ProfesionalId is null || _versionId is null)" @onclick="RegistrarAsync" data-testid="urg-triaje-registrar">
+                        @(EsInicial ? "Registrar triaje" : "Registrar reevaluacion")
+                    </button>
+                </div>
+            }
+        </div>
+    }
+    else if (Episodio.Episodio.Estado == EpisodioEstado.Planned)
+    {
+        <div class="text-muted">El paciente aun no llega: el triaje se registra despues de la llegada.</div>
+    }
+
+    <div class="urg-sec">
+        <div class="urg-sec-t">Historial de triaje</div>
+        @if (_historial.Count == 0)
+        {
+            <div class="text-muted">Sin triajes.</div>
+        }
+        else
+        {
+            <table class="table table-sm urg-tbl" data-testid="urg-triaje-historial">
+                <thead><tr><th>#</th><th>Tipo</th><th>Hora</th><th>Nivel</th><th>Detalle</th><th>Registro</th></tr></thead>
+                <tbody>
+                    @foreach (var t in _historial)
+                    {
+                        <tr>
+                            <td>@t.Secuencia</td>
+                            <td>@UrgenciasUi.TipoTriaje(t.Tipo)</td>
+                            <td class="text-nowrap">@UrgenciasUi.FechaHora(t.OcurridoEn)</td>
+                            <td class="text-nowrap">
+                                <span class="urg-chip" style="@UrgenciasUi.EstiloNivel(t.NivelColor)">@UrgenciasUi.Nivel(t.NivelFinal, t.NivelNombre)</span>
+                                @if (t.EsOverride) { <small class="text-muted">(calculado N@(t.NivelCalculado))</small> }
+                            </td>
+                            <td>
+                                @if (t.EsOverride) { <span>@t.OverrideMotivo</span> }
+                                else if (t.ReglasDisparadas.Count > 0) { <small>@string.Join("; ", t.ReglasDisparadas.Select(r => r.Etiqueta ?? r.Id))</small> }
+                            </td>
+                            <td>@(t.ProfesionalNombre ?? "-")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+    </div>
+</div>
+
+@if (_overrideAbierto && _vigente is not null)
+{
+    <TriajeOverrideModal EpisodioId="Episodio.Episodio.Id" Vigente="_vigente" ProfesionalId="ProfesionalId" TienePermiso="Permisos.Override"
+                         MotivoMinimo="_politica?.OverrideMinChars ?? 10" RequiereSegundoUsuario="_politica?.OverrideRequiereSegundoUsuario ?? false"
+                         OnCerrar="() => _overrideAbierto = false" OnGuardado="OverrideGuardadoAsync" />
+}
+
+<style>
+    .urg-triaje-form { border: 1px solid #e2e8f0; border-radius: 8px; padding: 6px; margin-top: 8px; max-height: 46vh; overflow: auto; }
+    .urg-triaje-vivo { margin-top: 8px; font-size: 13px; padding: 6px 8px; background: #f8fafc; border-radius: 6px; }
+</style>
+
+@code {
+    [Parameter, EditorRequired] public UrgenciasEpisodioDto Episodio { get; set; } = default!;
+    [Parameter, EditorRequired] public UrgenciasPermisos Permisos { get; set; } = default!;
+    [Parameter] public Guid? ProfesionalId { get; set; }
+    /// <summary>Sede de la unidad (para OverrideMinChars / OverrideRequiereSegundoUsuario en la UI; el servicio vuelve a validar).</summary>
+    [Parameter] public Guid? SedeId { get; set; }
+    [Parameter] public EventCallback OnCambio { get; set; }
+
+    private static readonly TimeSpan Bogota = TimeSpan.FromHours(-5);
+
+    private IReadOnlyList<ProtocoloTriajeVersionDto> _protocolos = [];
+    private Guid? _versionId;
+    private FormSchema? _schema;
+    private Dictionary<string, string?> _valores = new();
+    private int _formKey;
+    private IReadOnlyList<TriajeNivelDto> _niveles = [];
+    private TriajeEvaluacion? _eval;
+    private IReadOnlyList<TriajeDto> _historial = [];
+    private TriajeDto? _vigente;
+    private UrgenciasPolicyDto? _politica;
+    private DateTime? _hora;
+    private bool _ocupado, _overrideAbierto;
+    private string? _error, _ok;
+    private CancellationTokenSource? _espera;
+    private (Guid, EpisodioEstado, DateTimeOffset?, int?)? _cargado;
+
+    private EpisodioEstado Estado => Episodio.Episodio.Estado;
+    private bool EsInicial => Estado == EpisodioEstado.Arrived && _historial.Count == 0;
+    private bool PuedeTriar => Estado == EpisodioEstado.Arrived && _historial.Count == 0
+        || Estado is EpisodioEstado.Triaged or EpisodioEstado.InProgress && _historial.Count > 0;
+    private bool PuedeCambiarNivel => Estado is EpisodioEstado.Triaged or EpisodioEstado.InProgress;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        // Se recarga cuando el padre trae otro episodio o cambia su estado o su nivel (tras registrar o cambiar nivel).
+        var clave = (Episodio.Episodio.Id, Episodio.Episodio.Estado, Episodio.Nivel?.OcurridoEn, Episodio.Nivel?.NivelFinal);
+        if (_cargado == clave) { return; }
+        _cargado = clave;
+        await CargarAsync();
+    }
+
+    private async Task CargarAsync()
+    {
+        try
+        {
+            _historial = await TriajeSvc.ListarPorEpisodioAsync(Episodio.Episodio.Id);
+            _vigente = _historial.FirstOrDefault();
+            if (SedeId is Guid sede) { _politica = await Politicas.GetAsync(sede); }
+            if (Permisos.Triaje && PuedeTriar)
+            {
+                _protocolos = await TriajeSvc.ProtocolosDisponiblesAsync(Episodio.Episodio.Id);
+                var propuesto = Propuesto();
+                if (propuesto is not null) { await ElegirAsync(propuesto.Id); }
+            }
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+    }
+
+    /// <summary>C4: reevaluacion = protocolo del vigente si sigue disponible; si no, por edad.</summary>
+    private ProtocoloTriajeVersionDto? Propuesto()
+    {
+        if (_vigente is not null && _protocolos.FirstOrDefault(p => p.Id == _vigente.ProtocoloVersionId) is { } mismo) { return mismo; }
+        var menor = Episodio.Edad is int e && e < 18;
+        ProtocoloTriajeVersionDto? De(PoblacionTriaje p) => _protocolos.FirstOrDefault(x => x.Poblacion == p);
+        return (menor ? De(PoblacionTriaje.Pediatria) : null) ?? De(PoblacionTriaje.Adulto) ?? De(PoblacionTriaje.General) ?? _protocolos.FirstOrDefault();
+    }
+
+    private async Task CambiarProtocoloAsync(ChangeEventArgs e)
+    {
+        if (Guid.TryParse(e.Value?.ToString(), out var id)) { await ElegirAsync(id); }
+    }
+
+    private async Task ElegirAsync(Guid versionId)
+    {
+        _versionId = versionId;
+        _eval = null;
+        _valores = new();
+        _formKey++;
+        var v = _protocolos.First(p => p.Id == versionId);
+        var f = await FormsSvc.GetAsync(v.FormDefinitionId);
+        try { _schema = f is null ? null : JsonSerializer.Deserialize<FormSchema>(f.SchemaJson) ?? new(); }
+        catch (JsonException) { _schema = null; _error = "El formato del protocolo no se pudo leer."; }
+        _niveles = await TriajeSvc.NivelesAsync(Episodio.Episodio.Id, versionId);
+    }
+
+    private string RespuestasJson() =>
+        JsonSerializer.Serialize(_valores.Where(kv => !string.IsNullOrWhiteSpace(kv.Value)).ToDictionary(kv => kv.Key, kv => kv.Value));
+
+    /// <summary>Nivel en vivo con espera corta (no consulta en cada tecla).</summary>
+    private async Task ValorCambiado(KeyValuePair<string, string?> _)
+    {
+        _espera?.Cancel();
+        _espera = new CancellationTokenSource();
+        var token = _espera.Token;
+        try
+        {
+            await Task.Delay(350, token);
+            if (_versionId is not Guid v) { return; }
+            _eval = await TriajeSvc.PrevisualizarAsync(Episodio.Episodio.Id, v, RespuestasJson(), Permisos.Triaje, token);
+            _error = null;
+        }
+        catch (OperationCanceledException) { }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+    }
+
+    private async Task RegistrarAsync()
+    {
+        if (_versionId is not Guid v || ProfesionalId is not Guid prof) { return; }
+        _ocupado = true;
+        _error = null;
+        _ok = null;
+        try
+        {
+            DateTimeOffset? cuando = _hora is DateTime h ? new DateTimeOffset(DateTime.SpecifyKind(h, DateTimeKind.Unspecified), Bogota).ToUniversalTime() : null;
+            var tipo = EsInicial ? TriajeTipo.Inicial : TriajeTipo.Reevaluacion;
+            var t = await TriajeSvc.RegistrarAsync(new RegistrarTriajeCmd(Episodio.Episodio.Id, v, RespuestasJson(), prof, cuando, tipo), Permisos.Triaje);
+            _ok = $"{UrgenciasUi.TipoTriaje(t.Tipo)} registrado: {UrgenciasUi.Nivel(t.NivelFinal, t.NivelNombre)}.";
+            _hora = null;
+            await OnCambio.InvokeAsync();
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+        finally { _ocupado = false; }
+    }
+
+    private async Task OverrideGuardadoAsync(TriajeDto t)
+    {
+        _overrideAbierto = false;
+        _ok = $"Nivel cambiado a {UrgenciasUi.Nivel(t.NivelFinal, t.NivelNombre)}.";
+        await OnCambio.InvokeAsync();
+    }
+
+    private string? ColorDe(int nivel) => _niveles.FirstOrDefault(n => n.Nivel == nivel)?.Color;
+    private string? NombreDe(int nivel) => _niveles.FirstOrDefault(n => n.Nivel == nivel)?.Nombre;
+
+    public void Dispose()
+    {
+        _espera?.Cancel();
+        _espera?.Dispose();
+    }
+}

@@ -92,6 +92,7 @@ public sealed class UrgenciasEpisodioService(
     public async Task<UrgenciasEpisodioDto> RegistrarLlegadaAsync(LlegadaCmd cmd, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(cmd);
+        ValidarCasosSensibles(cmd.SospechaViolencia, cmd.ConductaSuicida, cmd.PermisoCasosSensibles);
         var motivo = Txt(cmd.MotivoConsulta);
         if (motivo is null || motivo.Length < MotivoConsultaMin)
             throw new InvalidOperationException($"Indica el motivo de consulta (minimo {MotivoConsultaMin} caracteres).");
@@ -149,6 +150,8 @@ public sealed class UrgenciasEpisodioService(
             ingreso.MenorSinAcompanante = cmd.MenorSinAcompanante;
             ingreso.PacientePrivadoLibertad = cmd.PacientePrivadoLibertad;
             ingreso.CustodiaEntidad = Txt(cmd.CustodiaEntidad);
+            var sensiblesAntes = (ingreso.SospechaViolencia, ingreso.ConductaSuicida);
+            AplicarCasosSensibles(ingreso, cmd.SospechaViolencia, cmd.ConductaSuicida, cmd.PermisoCasosSensibles);
             // Los datos de la ambulancia y la remision de la prealerta se conservan si la llegada no los trae.
             ingreso.AmbulanciaEmpresa = Txt(cmd.AmbulanciaEmpresa) ?? ingreso.AmbulanciaEmpresa;
             ingreso.AmbulanciaPlaca = Txt(cmd.AmbulanciaPlaca)?.ToUpperInvariant() ?? ingreso.AmbulanciaPlaca;
@@ -163,6 +166,7 @@ public sealed class UrgenciasEpisodioService(
                 new { Estado = nameof(EpisodioEstado.Arrived), LlegadaEn = llegadaEn, Mecanismo = cmd.Mecanismo.ToString(), cmd.UnidadLocationId,
                     cmd.MenorSinAcompanante, cmd.PacientePrivadoLibertad, DesdePrealerta = cmd.EpisodioPrealertaId is not null },
                 tenantId);
+            AuditarCasosSensibles(db, ingreso, sensiblesAntes, tenantId);
             await db.SaveChangesAsync(ct);
             return episodioId;
         }, ct);
@@ -208,6 +212,7 @@ public sealed class UrgenciasEpisodioService(
     public async Task<UrgenciasEpisodioDto> ActualizarDatosIngresoAsync(DatosIngresoCmd cmd, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(cmd);
+        ValidarCasosSensibles(cmd.SospechaViolencia, cmd.ConductaSuicida, cmd.PermisoCasosSensibles);
         var nota = Obligatorio(cmd.Nota, NotaMin, "corregir los datos de ingreso");
         var motivo = Txt(cmd.MotivoConsulta);
         if (motivo is not null && motivo.Length < MotivoConsultaMin)
@@ -233,14 +238,43 @@ public sealed class UrgenciasEpisodioService(
             i.PacientePrivadoLibertad = cmd.PacientePrivadoLibertad;
             i.CustodiaEntidad = Txt(cmd.CustodiaEntidad);
             i.Observaciones = Txt(cmd.Observaciones);
+            var sensiblesAntes = (i.SospechaViolencia, i.ConductaSuicida);
+            AplicarCasosSensibles(i, cmd.SospechaViolencia, cmd.ConductaSuicida, cmd.PermisoCasosSensibles);
             var despues = Datos(e, i);
-            if (Equals(antes, despues)) return true;
+            var sensiblesCambian = sensiblesAntes != (i.SospechaViolencia, i.ConductaSuicida);
+            if (Equals(antes, despues) && !sensiblesCambian) return true;
             if (e.Estado != EpisodioEstado.Planned) await UrgenciasAlertas.SincronizarIngresoAsync(alertas, db, e, i, ct);
-            audit.Auditar(db, tenant, "urgencias.datos_ingreso", nameof(UrgenciasIngreso), i.Id, antes, despues, tenantId, nota);
+            if (!Equals(antes, despues))
+                audit.Auditar(db, tenant, "urgencias.datos_ingreso", nameof(UrgenciasIngreso), i.Id, antes, despues, tenantId, nota);
+            AuditarCasosSensibles(db, i, sensiblesAntes, tenantId, nota);
             await db.SaveChangesAsync(ct);
             return true;
         }, ct);
         return (await GetAsync(cmd.EpisodioId, ct))!;
+    }
+
+    /// <summary>O3 / Q1 (Ola 4B): null = no cambia; con valor exige el permiso de casos sensibles (fail-closed).</summary>
+    private static void AplicarCasosSensibles(UrgenciasIngreso i, bool? sospechaViolencia, bool? conductaSuicida, bool permiso)
+    {
+        ValidarCasosSensibles(sospechaViolencia, conductaSuicida, permiso);
+        if (sospechaViolencia is bool v) i.SospechaViolencia = v;
+        if (conductaSuicida is bool c) i.ConductaSuicida = c;
+    }
+
+    /// <summary>Se llama tambien al inicio del comando, antes de abrir la transaccion (falla sin escribir nada).</summary>
+    private static void ValidarCasosSensibles(bool? sospechaViolencia, bool? conductaSuicida, bool permiso)
+    {
+        if ((sospechaViolencia is not null || conductaSuicida is not null) && !permiso)
+            throw new InvalidOperationException("Marcar o desmarcar un caso de notificacion obligatoria requiere el permiso urgencias.ver_casos_sensibles.");
+    }
+
+    /// <summary>Auditoria propia del cambio de casos sensibles (fuera del bloque general de datos de ingreso).</summary>
+    private void AuditarCasosSensibles(IApplicationDbContext db, UrgenciasIngreso i, (bool Violencia, bool Suicida) antes, Guid tenantId, string? nota = null)
+    {
+        if (antes == (i.SospechaViolencia, i.ConductaSuicida)) return;
+        audit.Auditar(db, tenant, "urgencias.casos_sensibles", nameof(UrgenciasIngreso), i.Id,
+            new { SospechaViolencia = antes.Violencia, ConductaSuicida = antes.Suicida },
+            new { i.SospechaViolencia, i.ConductaSuicida }, tenantId, nota);
     }
 
     private static DatosIngresoAuditados Datos(Episodio e, UrgenciasIngreso i) => new(e.MotivoConsulta, i.MecanismoLlegada.ToString(),

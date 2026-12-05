@@ -1,0 +1,192 @@
+@using Visal.Domain.Entities
+
+@*
+    Capa 8 Ola 4B (wireframe M3.3, C14, Q3/E3 de nivel4): signos vitales de un episodio, reutilizable por UCI (Capa 10).
+    Sin logica de urgencias: no inyecta servicios; los datos entran y salen por los delegados Cargar / Registrar / Anular
+    que pone la pantalla que lo embebe (urgencias pasa los metodos de ITriajeService). El permiso lo decide la pantalla
+    (PuedeEditar). Usa el DTO de signos tal cual, por nombre completo (deuda Capa 10: moverlo a un tipo compartido).
+    Horas en hora de Colombia (UTC-5 fijo); la tolerancia y las reglas (valor >= 0, no futuro, no antes de la llegada)
+    las aplica el servicio.
+*@
+
+<div class="svp" data-testid="signos-panel">
+    @if (PuedeEditar)
+    {
+        <div class="svp-alta">
+            <label>Signo
+                <select class="form-select form-select-sm" @bind="_tipo" data-testid="signos-tipo">
+                    @foreach (var t in Tipos) { <option value="@t">@Nombre(t)</option> }
+                </select>
+            </label>
+            <label>Valor <small class="text-muted">@Unidad(_tipo)</small>
+                <input type="number" step="any" min="0" class="form-control form-control-sm" @bind="_valor" data-testid="signos-valor" />
+            </label>
+            <label>Hora de la toma <small class="text-muted">(vacio = ahora)</small>
+                <input type="datetime-local" class="form-control form-control-sm" @bind="_hora" />
+            </label>
+            <button class="btn btn-primary btn-sm" disabled="@(_ocupado || _valor is null)" @onclick="RegistrarAsync" data-testid="signos-registrar">Registrar</button>
+        </div>
+    }
+    @if (_error is not null) { <div class="urg-err" data-testid="signos-error">@_error</div> }
+    @if (_filas is null)
+    {
+        <div class="ase-empty">Cargando signos...</div>
+    }
+    else if (_filas.Count == 0)
+    {
+        <div class="ase-empty">Sin signos vitales registrados.</div>
+    }
+    else
+    {
+        <table class="table table-sm svp-tbl">
+            <thead><tr><th>Hora</th><th>Signo</th><th>Valor</th><th>Origen</th><th>Registro</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var s in _filas)
+                {
+                    <tr class="@(s.Anulado ? "svp-anulado" : "")" data-testid="signos-fila">
+                        <td class="text-nowrap">@Hora(s.TomadoEn)</td>
+                        <td>@Nombre(s.Tipo)</td>
+                        <td class="text-nowrap"><b>@s.Valor.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)</b> @s.Unidad</td>
+                        <td>@(s.TriajeId is null ? "Toma" : "Triaje")</td>
+                        <td>@(s.ProfesionalNombre ?? "-")</td>
+                        <td class="text-end">
+                            @if (s.Anulado)
+                            {
+                                <small class="text-muted" title="@s.AnuladoMotivo">anulado</small>
+                            }
+                            else if (PuedeEditar && _anulando != s.Id)
+                            {
+                                <button class="btn btn-link btn-sm p-0" @onclick="() => { _anulando = s.Id; _motivo = null; }">Anular</button>
+                            }
+                        </td>
+                    </tr>
+                    @if (_anulando == s.Id)
+                    {
+                        <tr>
+                            <td colspan="6">
+                                <div class="svp-anular">
+                                    <input class="form-control form-control-sm" @bind="_motivo" maxlength="500" placeholder="Motivo de la anulacion (obligatorio)" data-testid="signos-motivo" />
+                                    <button class="btn btn-outline-danger btn-sm" disabled="@_ocupado" @onclick="() => AnularAsync(s.Id)" data-testid="signos-anular">Anular</button>
+                                    <button class="btn btn-light btn-sm" @onclick="() => _anulando = null">Cancelar</button>
+                                </div>
+                            </td>
+                        </tr>
+                    }
+                }
+            </tbody>
+        </table>
+    }
+</div>
+
+<style>
+    .svp-alta { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 8px; }
+    .svp-alta label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: #334155; margin: 0; min-width: 150px; }
+    .svp-tbl td, .svp-tbl th { font-size: 12.5px; vertical-align: middle; }
+    .svp-anulado td { color: #94a3b8; text-decoration: line-through; }
+    .svp-anular { display: flex; gap: 6px; align-items: center; }
+</style>
+
+@code {
+    [Parameter, EditorRequired] public Guid EpisodioId { get; set; }
+    [Parameter] public bool PuedeEditar { get; set; }
+    [Parameter, EditorRequired] public Func<Task<IReadOnlyList<Visal.Application.Urgencias.SignoVitalDto>>> Cargar { get; set; } = default!;
+    /// <summary>Tipo, valor y hora (null = ahora) de la toma.</summary>
+    [Parameter] public Func<SignoVitalTipo, decimal, DateTimeOffset?, Task>? Registrar { get; set; }
+    /// <summary>Signo y motivo.</summary>
+    [Parameter] public Func<Guid, string, Task>? Anular { get; set; }
+    [Parameter] public EventCallback OnCambio { get; set; }
+
+    private static readonly TimeSpan Bogota = TimeSpan.FromHours(-5);
+    private static readonly SignoVitalTipo[] Tipos = Enum.GetValues<SignoVitalTipo>().Where(t => t != SignoVitalTipo.Otro).ToArray();
+
+    private IReadOnlyList<Visal.Application.Urgencias.SignoVitalDto>? _filas;
+    private SignoVitalTipo _tipo = SignoVitalTipo.FrecuenciaCardiaca;
+    private decimal? _valor;
+    private DateTime? _hora;
+    private Guid? _anulando;
+    private string? _motivo;
+    private bool _ocupado;
+    private string? _error;
+    private Guid _cargado;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_cargado == EpisodioId) { return; }
+        _cargado = EpisodioId;
+        await RecargarAsync();
+    }
+
+    public async Task RecargarAsync()
+    {
+        try { _filas = await Cargar(); }
+        catch (InvalidOperationException ex) { _error = ex.Message; _filas = []; }
+    }
+
+    private async Task RegistrarAsync()
+    {
+        if (Registrar is null || _valor is not decimal v) { return; }
+        await EjecutarAsync(async () =>
+        {
+            DateTimeOffset? cuando = _hora is DateTime h ? new DateTimeOffset(DateTime.SpecifyKind(h, DateTimeKind.Unspecified), Bogota) : null;
+            await Registrar(_tipo, v, cuando);
+            _valor = null;
+            _hora = null;
+        });
+    }
+
+    private async Task AnularAsync(Guid id)
+    {
+        if (Anular is null) { return; }
+        if ((_motivo ?? "").Trim().Length < 5) { _error = "Escribe el motivo de la anulacion (minimo 5 caracteres)."; return; }
+        await EjecutarAsync(async () => { await Anular(id, _motivo!.Trim()); _anulando = null; });
+    }
+
+    private async Task EjecutarAsync(Func<Task> accion)
+    {
+        _ocupado = true;
+        _error = null;
+        try
+        {
+            await accion();
+            await RecargarAsync();
+            await OnCambio.InvokeAsync();
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+        finally { _ocupado = false; }
+    }
+
+    private static string Hora(DateTimeOffset t) => t.ToOffset(Bogota).ToString("dd/MM HH:mm");
+
+    private static string Nombre(SignoVitalTipo t) => t switch
+    {
+        SignoVitalTipo.FrecuenciaCardiaca => "Frecuencia cardiaca",
+        SignoVitalTipo.FrecuenciaRespiratoria => "Frecuencia respiratoria",
+        SignoVitalTipo.PresionSistolica => "Presion sistolica",
+        SignoVitalTipo.PresionDiastolica => "Presion diastolica",
+        SignoVitalTipo.PresionArterialMedia => "Presion arterial media",
+        SignoVitalTipo.SpO2 => "Saturacion de oxigeno",
+        SignoVitalTipo.Temperatura => "Temperatura",
+        SignoVitalTipo.DolorEva => "Dolor (EVA)",
+        SignoVitalTipo.Glasgow => "Glasgow",
+        SignoVitalTipo.Glucometria => "Glucometria",
+        SignoVitalTipo.Peso => "Peso",
+        SignoVitalTipo.Talla => "Talla",
+        _ => t.ToString(),
+    };
+
+    /// <summary>Solo de ayuda en el formulario; la unidad que vale es la que guarda el servicio.</summary>
+    private static string Unidad(SignoVitalTipo t) => t switch
+    {
+        SignoVitalTipo.FrecuenciaCardiaca => "lpm",
+        SignoVitalTipo.FrecuenciaRespiratoria => "rpm",
+        SignoVitalTipo.PresionSistolica or SignoVitalTipo.PresionDiastolica or SignoVitalTipo.PresionArterialMedia => "mmHg",
+        SignoVitalTipo.SpO2 => "%",
+        SignoVitalTipo.Temperatura => "C",
+        SignoVitalTipo.DolorEva => "0-10",
+        SignoVitalTipo.Glasgow => "3-15",
+        SignoVitalTipo.Glucometria => "mg/dL",
+        SignoVitalTipo.Peso => "kg",
+        SignoVitalTipo.Talla => "cm",
+        _ => "",
+    };
+}

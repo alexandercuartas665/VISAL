@@ -93,4 +93,81 @@ internal static class UrgenciasUi
         [UbicacionMotivo.Traslado, UbicacionMotivo.CambioCama, UbicacionMotivo.Aislamiento, UbicacionMotivo.Procedimiento, UbicacionMotivo.Correccion];
 
     public static string? Vacio(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+
+    // ---------- Ola 4B ----------
+
+    /// <summary>Estilo del chip de nivel con el color de DefinicionJson.niveles (solo #hex; otro valor = gris).</summary>
+    public static string EstiloNivel(string? color)
+    {
+        var c = color is { Length: 4 or 7 } && color[0] == '#' && color[1..].All(Uri.IsHexDigit) ? color : "#64748b";
+        return $"background:{c};border-color:{c};color:#fff";
+    }
+
+    public static string Nivel(int? nivel, string? nombre) => nivel is int n ? $"N{n}{(string.IsNullOrWhiteSpace(nombre) ? "" : " " + nombre)}" : "-";
+
+    public static string Poblacion(PoblacionTriaje p) => p switch
+    {
+        PoblacionTriaje.General => "General",
+        PoblacionTriaje.Adulto => "Adulto",
+        PoblacionTriaje.Pediatria => "Pediatria",
+        PoblacionTriaje.Obstetricia => "Obstetricia",
+        PoblacionTriaje.Trauma => "Trauma",
+        _ => p.ToString(),
+    };
+
+    public static string TipoTriaje(TriajeTipo t) => t switch
+    {
+        TriajeTipo.Inicial => "Inicial",
+        TriajeTipo.Reevaluacion => "Reevaluacion",
+        TriajeTipo.Override => "Cambio de nivel",
+        _ => t.ToString(),
+    };
+
+    public static string Severidad(AlertaSeveridad s) => s switch
+    {
+        AlertaSeveridad.Critica => "Critica",
+        AlertaSeveridad.Advertencia => "Advertencia",
+        _ => "Info",
+    };
+
+    public static string EstadoAlerta(AlertaEstado e) => e switch
+    {
+        AlertaEstado.Abierta => "Abierta",
+        AlertaEstado.Acusada => "Acusada",
+        AlertaEstado.Escalada => "Escalada",
+        AlertaEstado.Cerrada => "Cerrada",
+        _ => e.ToString(),
+    };
+
+    /// <summary>D33/C9: causa de la notificacion obligatoria (PayloadJson.causa). Solo se llama con urgencias.ver_casos_sensibles.</summary>
+    public static string? CausaNotificacion(string? payloadJson)
+    {
+        if (string.IsNullOrWhiteSpace(payloadJson)) return null;
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(payloadJson);
+            if (!doc.RootElement.TryGetProperty("causa", out var c) || c.ValueKind != System.Text.Json.JsonValueKind.String) return null;
+            return string.Join(" y ", (c.GetString() ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries).Select(x => x.Trim() switch
+            {
+                "violencia" => "sospecha de violencia",
+                "conducta_suicida" => "conducta suicida",
+                var otro => otro,
+            }));
+        }
+        catch (System.Text.Json.JsonException) { return null; }
+    }
+
+    /// <summary>C13 (cierra D-3B-6): texto de las acciones de urgencias en EpisodioTimeline (8.1).</summary>
+    public static readonly IReadOnlyDictionary<string, string> EtiquetasTimeline = new Dictionary<string, string>
+    {
+        ["urgencias.prealerta.crear"] = "Prealerta registrada",
+        ["urgencias.prealerta.identificar"] = "Prealerta identificada",
+        ["urgencias.llegada"] = "Llegada a urgencias",
+        ["urgencias.ubicar"] = "Ubicado en box",
+        ["urgencias.mover"] = "Cambio de box",
+        ["urgencias.liberar"] = "Sale a sala de espera",
+        ["urgencias.nn.solicitar_reconciliacion"] = "Solicitud de reconciliacion NN",
+        ["urgencias.nn.confirmar_reconciliacion"] = "Reconciliacion NN confirmada",
+        ["urgencias.nn.cancelar_reconciliacion"] = "Solicitud de reconciliacion NN cancelada",
+    };
 }

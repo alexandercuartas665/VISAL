@@ -6,7 +6,8 @@
 @*
     Capa 8 Ola 3B (wireframe 2): grid de episodios de urgencias de la sede con filtros y paginacion de 50.
     SoloAbiertos=false por defecto en esta pantalla; Desde/Hasta por defecto hoy-90 dias..hoy (hora de Colombia).
-    Nivel queda vacio hasta la Ola 4; el CSV (ExportarEpisodiosCsvAsync) llega con la Ola 7.
+    Ola 4B (D-3B-2): columna Nivel con el triaje vigente y filtro nivel desde/hasta (NivelMin/NivelMax del servicio: sin
+    triaje no pasan el filtro). El CSV (ExportarEpisodiosCsvAsync) llega con la Ola 7.
 *@
 
 <div class="ase-card" data-testid="urg-lista">
@@ -25,6 +26,8 @@
                 <option value="sede">Toda la sede</option>
             </select>
         </label>
+        <label>Nivel desde<input type="number" min="0" max="9" class="form-control form-control-sm" style="width:90px" @bind="_nivelMin" data-testid="urg-lista-nivel-min" /></label>
+        <label>Nivel hasta<input type="number" min="0" max="9" class="form-control form-control-sm" style="width:90px" @bind="_nivelMax" data-testid="urg-lista-nivel-max" /></label>
         <label>Desde<input type="date" class="form-control form-control-sm" @bind="_desde" /></label>
         <label>Hasta<input type="date" class="form-control form-control-sm" @bind="_hasta" /></label>
         <label class="urg-check"><input type="checkbox" @bind="_soloAbiertos" /> Solo abiertos</label>
@@ -51,7 +54,7 @@
                         <td>@x.PacienteNombre @if (x.Episodio.EsNn) { <span class="urg-chip urg-chip-nn">NN</span> }</td>
                         <td>@x.TipoDocumento @x.NumeroDocumento</td>
                         <td>@UrgenciasUi.Estado(x.Episodio.Estado)</td>
-                        <td></td>
+                        <td>@if (x.Nivel is { } n) { <span class="urg-chip" style="@UrgenciasUi.EstiloNivel(n.Color)">@UrgenciasUi.Nivel(n.NivelFinal, n.Nombre)</span> }</td>
                         <td>@UrgenciasUi.FechaHora(x.Ingreso.LlegadaEn ?? x.Ingreso.PrealertaEn)</td>
                         <td>@x.BoxCodigo</td>
                         <td>@x.Ingreso.MotivoConsulta</td>
@@ -84,6 +87,7 @@
     private string _estado = "";
     private string _alcance = "unidad";
     private bool _soloAbiertos;
+    private int? _nivelMin, _nivelMax;
     private DateOnly _desde = DateOnly.FromDateTime(UrgenciasUi.ABogota(DateTimeOffset.UtcNow).Date).AddDays(-90);
     private DateOnly _hasta = DateOnly.FromDateTime(UrgenciasUi.ABogota(DateTimeOffset.UtcNow).Date);
     private int _numPagina = 1;
@@ -113,7 +117,7 @@
         {
             var bog = TimeSpan.FromHours(-5);
             var estados = Enum.TryParse<EpisodioEstado>(_estado, out var est) ? new[] { est } : null;
-            var filtro = new UrgenciasFiltro(SucursalId, _alcance == "unidad" ? UnidadId : null, estados, null, null,
+            var filtro = new UrgenciasFiltro(SucursalId, _alcance == "unidad" ? UnidadId : null, estados, _nivelMin, _nivelMax,
                 new DateTimeOffset(_desde.ToDateTime(TimeOnly.MinValue), bog), new DateTimeOffset(_hasta.ToDateTime(TimeOnly.MaxValue), bog),
                 UrgenciasUi.Vacio(_texto), _soloAbiertos, pagina, Tamano);
             _pagina = await Urg.ListarAsync(filtro);

@@ -50,13 +50,17 @@ public sealed record LlegadaCmd(Guid? EpisodioPrealertaId, Guid SucursalId, Guid
     string MotivoConsulta, MecanismoLlegada Mecanismo, DateTimeOffset? LlegadaEn, string? AcompananteNombre, string? AcompananteParentesco,
     string? AcompananteTelefono, bool MenorSinAcompanante, bool PacientePrivadoLibertad, Guid? AdmisorProfesionalId,
     string? CustodiaEntidad = null, string? AmbulanciaEmpresa = null, string? AmbulanciaPlaca = null, string? InstitucionRemitente = null,
-    string? NumeroRemision = null);
+    string? NumeroRemision = null, bool? SospechaViolencia = null, bool? ConductaSuicida = null, bool PermisoCasosSensibles = false);
 
-/// <summary>P7: solo campos de UrgenciasIngreso + el motivo de consulta del episodio. La aseguradora se corrige en la ficha.</summary>
+/// <summary>
+/// P7: solo campos de UrgenciasIngreso + el motivo de consulta del episodio. La aseguradora se corrige en la ficha.
+/// Ola 4B (O3, Q1): SospechaViolencia / ConductaSuicida null = no cambia (quien no ve casos sensibles no los pisa);
+/// con valor exigen PermisoCasosSensibles (urgencias.ver_casos_sensibles, D33), fail-closed. Igual en LlegadaCmd.
+/// </summary>
 public sealed record DatosIngresoCmd(Guid EpisodioId, string? MotivoConsulta, MecanismoLlegada MecanismoLlegada, string? AmbulanciaEmpresa,
     string? AmbulanciaPlaca, string? InstitucionRemitente, string? NumeroRemision, string? AcompananteNombre, string? AcompananteParentesco,
     string? AcompananteTelefono, bool MenorSinAcompanante, bool PacientePrivadoLibertad, string? CustodiaEntidad, string? Observaciones,
-    string Nota);
+    string Nota, bool? SospechaViolencia = null, bool? ConductaSuicida = null, bool PermisoCasosSensibles = false);
 
 public sealed record UbicarCmd(Guid EpisodioId, Guid BoxLocationId, string? Nota);
 public sealed record MoverBoxCmd(Guid EpisodioId, Guid BoxDestinoId, UbicacionMotivo Motivo, string? Nota);

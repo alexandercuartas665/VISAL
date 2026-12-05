@@ -274,6 +274,26 @@ else if (_policy is not null)
                     </div>
                     <small class="rp-help-sm">Ninguno marcado = se auditan todos los formatos. Marca algunos para un piloto.</small>
                 </div>
+                @* IMP-92: formatos EXCLUIDOS del agente revisor IA (al cerrar y en Ordenes Clinicas).
+                   No depende del interruptor de auditoria al cerrar: tambien rige "Revisar con agente". *@
+                <div class="rp-field">
+                    <label>Formatos excluidos de la revisi&oacute;n IA (@(_excluidosSel.Count == 0 ? "ninguno" : _excluidosSel.Count.ToString()))</label>
+                    <input type="text" class="form-control form-control-sm" placeholder="Buscar formato..."
+                           @bind="_excluidoFiltro" @bind:event="oninput" />
+                    <div class="rp-fmt-list">
+                        @foreach (var f in _formatos.Where(f => string.IsNullOrWhiteSpace(_excluidoFiltro)
+                                                              || (f.Codigo + " " + f.Nombre).Contains(_excluidoFiltro, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            var excl = _excluidosSel.Contains(f.Codigo);
+                            <label class="rp-fmt">
+                                <input type="checkbox" checked="@excl"
+                                       @onchange="e => ToggleExcluido(f.Codigo, e.Value is bool b && b)" />
+                                <span>@f.Nombre</span>
+                            </label>
+                        }
+                    </div>
+                    <small class="rp-help-sm">Los formatos marcados nunca pasan por el agente: ni al cerrar la historia, ni en &quot;Revisar con agente&quot; de &Oacute;rdenes Cl&iacute;nicas (no gastan tokens). La exclusi&oacute;n gana sobre la lista de arriba.</small>
+                </div>
                 <div class="rp-field rp-field-full">
                     <label>Tipos de servicio que se auditan (@(_tiposSel.Count == 0 ? "todos" : _tiposSel.Count.ToString())) y modo de cada uno</label>
                     <table class="rp-tipos">
@@ -445,6 +465,7 @@ else if (_policy is not null)
                 AuditoriaIaTimeoutSeg = dto.AuditoriaIaTimeoutSeg,
             };
             _formatosSel = new HashSet<string>(dto.AuditoriaIaFormatos ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
+            _excluidosSel = new HashSet<string>(dto.AuditoriaIaFormatosExcluidos ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
             _tiposSel = new HashSet<string>(dto.AuditoriaIaTiposServicio ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
             _bloqueo = new Dictionary<string, int>(dto.AuditoriaIaBloqueo ?? new Dictionary<string, int>(), StringComparer.OrdinalIgnoreCase);
             try
@@ -469,6 +490,15 @@ else if (_policy is not null)
     private void ToggleFormato(string codigo, bool marcado)
     {
         if (marcado) { _formatosSel.Add(codigo); } else { _formatosSel.Remove(codigo); }
+    }
+
+    // IMP-92: formatos excluidos de la revision IA.
+    private HashSet<string> _excluidosSel = new(StringComparer.OrdinalIgnoreCase);
+    private string _excluidoFiltro = "";
+
+    private void ToggleExcluido(string codigo, bool marcado)
+    {
+        if (marcado) { _excluidosSel.Add(codigo); } else { _excluidosSel.Remove(codigo); }
     }
 
     // Mismos tipos del filtro "Selecione tipo asignacion" de Coordinacion (Asignacion.TipoServicio).
@@ -520,7 +550,8 @@ else if (_policy is not null)
                 _tiposSel.ToList(),
                 // Solo cuentan los tipos que efectivamente se auditan (ninguno marcado = todos).
                 _bloqueo.Where(b => _tiposSel.Count == 0 || _tiposSel.Contains(b.Key))
-                        .ToDictionary(b => b.Key, b => b.Value, StringComparer.OrdinalIgnoreCase));
+                        .ToDictionary(b => b.Key, b => b.Value, StringComparer.OrdinalIgnoreCase),
+                _excluidosSel.ToList());
             await Svc.SaveAsync(dto, _actorId);
             _msg = "Politica guardada. Aplica en el proximo cierre de HC.";
         }

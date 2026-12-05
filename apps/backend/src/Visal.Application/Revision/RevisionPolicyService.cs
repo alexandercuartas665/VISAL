@@ -126,6 +126,10 @@ public sealed class RevisionPolicyService : IRevisionPolicyService
             .Where(f => !string.IsNullOrWhiteSpace(f)).Select(f => f.Trim())
             .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         row.AuditoriaIaFormatosJson = formatos.Count == 0 ? null : System.Text.Json.JsonSerializer.Serialize(formatos);
+        var excluidos = (policy.AuditoriaIaFormatosExcluidos ?? Array.Empty<string>())
+            .Where(f => !string.IsNullOrWhiteSpace(f)).Select(f => f.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        row.AuditoriaIaFormatosExcluidosJson = excluidos.Count == 0 ? null : System.Text.Json.JsonSerializer.Serialize(excluidos);
         row.AuditoriaIaTimeoutSeg = policy.AuditoriaIaTimeoutSeg;
         var tipos = (policy.AuditoriaIaTiposServicio ?? Array.Empty<string>())
             .Where(t => !string.IsNullOrWhiteSpace(t)).Select(t => t.Trim().ToUpperInvariant())
@@ -159,7 +163,8 @@ public sealed class RevisionPolicyService : IRevisionPolicyService
         LeerFormatos(r.AuditoriaIaFormatosJson),
         r.AuditoriaIaTimeoutSeg,
         LeerFormatos(r.AuditoriaIaTiposServicioJson),
-        LeerBloqueo(r.AuditoriaIaBloqueoJson));
+        LeerBloqueo(r.AuditoriaIaBloqueoJson),
+        LeerFormatos(r.AuditoriaIaFormatosExcluidosJson));
 
     /// <summary>Rango permitido del maximo de intentos (rechazos del agente) en modo bloqueante.</summary>
     public const int MinIntentosBloqueo = 1;

@@ -117,7 +117,10 @@ public sealed record OrdenClinicaItemDto(
     /// <summary>Descripcion/nombre del servicio del contrato (ServicioContrato.Descripcion) con el
     /// que se cargo el servicio en /asignacion. Se resuelve por la misma cadena que
     /// <see cref="CodigoServicio"/>. Null si la HC no tiene cadena o el servicio no tiene descripcion.</summary>
-    string? DescripcionServicio = null);
+    string? DescripcionServicio = null,
+    /// <summary>IMP-92: codigo del formato de la HC (FormDefinition.Codigo). Lo usa la revision
+    /// masiva para dejar por fuera los formatos excluidos de la revision IA.</summary>
+    string? FormatoCodigo = null);
 
 /// <summary>Un campo que aporto al texto repetido: su etiqueta (label del schema) y el valor.</summary>
 public sealed record CampoRepetidoDto(string Label, string Texto);

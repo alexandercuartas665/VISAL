@@ -10131,6 +10131,10 @@ namespace Visal.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("auditoria_ia_bloqueo_json");
 
+                    b.Property<string>("AuditoriaIaFormatosExcluidosJson")
+                        .HasColumnType("text")
+                        .HasColumnName("auditoria_ia_formatos_excluidos_json");
+
                     b.Property<string>("AuditoriaIaFormatosJson")
                         .HasColumnType("text")
                         .HasColumnName("auditoria_ia_formatos_json");

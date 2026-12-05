@@ -133,6 +133,10 @@ public interface IPreRevisionIaService
     /// devuelve su configuracion; si no, null.</summary>
     Task<AuditoriaCierreConfig?> ConfigAuditoriaAlCerrarAsync(Guid historiaClinicaId, CancellationToken ct = default);
 
+    /// <summary>IMP-92: true si el formato de la HC esta excluido de la revision IA en la Politica.
+    /// Ordenes lo consulta ANTES de abrir el ciclo de revision, para no abrir ciclos que el agente no va a revisar.</summary>
+    Task<bool> FormatoExcluidoAsync(Guid historiaClinicaId, CancellationToken ct = default);
+
     /// <summary>Modo bloqueante (IMP-68): null = la auditoria al cerrar de esta HC es informativa
     /// (no aplica, su tipo de servicio no es bloqueante, o el usuario esta exento con el permiso
     /// "historias.sin-control-cierre"). Si no es null, un rechazo del agente impide cerrar.</summary>

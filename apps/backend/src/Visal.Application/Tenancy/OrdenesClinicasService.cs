@@ -545,7 +545,7 @@ public sealed class OrdenesClinicasService(IApplicationDbContextFactory dbFactor
                 r.Hc.ProfesionalId is Guid pid && profToDoc.TryGetValue(pid, out var pdoc) ? pdoc : null,
                 asignacionId is Guid afid && asigToEsFolio.TryGetValue(afid, out var ef) && ef,
                 asignacionId is Guid afid2 && asigToAutorizacion.TryGetValue(afid2, out var aut) ? aut : null
-            ) with { DescripcionServicio = descripcionServicio };
+            ) with { DescripcionServicio = descripcionServicio, FormatoCodigo = r.Fo.Codigo };
         }).ToList();
 
         // ── Deteccion de "texto repetido" (copy-paste) ──────────────────────────────

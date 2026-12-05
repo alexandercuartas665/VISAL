@@ -14,6 +14,7 @@
 @inject Visal.Application.Revision.Ia.IPreRevisionIaService PreIaSvc
 @inject IRevisionDashboardService DashboardSvc
 @inject IAiAgentService AgentSvc
+@inject Visal.Application.Revision.IRevisionPolicyService RevPolicySvc
 @inject IJSRuntime JS
 @inject NavigationManager Nav
 @inject AuthenticationStateProvider AuthProvider
@@ -902,7 +903,8 @@ else
                Solo HCs cerradas del listado actual (se filtran en el handler).
                Deshabilitado si no hay agente, no hay filas o ya hay una corriendo. *@
             @{
-                var cerradasEnListado = FilasFiltradas().Count(r => string.Equals(r.Estado, "Cerrada", StringComparison.OrdinalIgnoreCase));
+                var cerradasEnListado = FilasFiltradas().Count(r => string.Equals(r.Estado, "Cerrada", StringComparison.OrdinalIgnoreCase)
+                    && !(_politicaRevision?.FormatoExcluidoDeIa(r.FormatoCodigo) ?? false));
                 var puedeRevisarMasivo = !_procesandoRevisionMasiva
                     && !_buscando
                     && cerradasEnListado > 0
@@ -2271,6 +2273,8 @@ else
     // servicio backend acepta agenteId opcional (REV-1) — cuando es null cae
     // al canonico, patron usado por triggers automaticos.
     private List<AiAgentDto> _agentesRevisores = new();
+    /// <summary>IMP-92: politica de revision (formatos excluidos de la revision IA).</summary>
+    private Visal.Application.Revision.RevisionPolicyDto? _politicaRevision;
     private Guid? _agenteRevisorId;
     // Guard anti doble-click: mientras corre una revision no se puede
     // disparar otra desde la misma pagina (evita gastar tokens duplicados).
@@ -2370,6 +2374,7 @@ else
         var canonico = _agentesRevisores.FirstOrDefault(a =>
             string.Equals(a.Name, Visal.Application.Revision.Ia.IPreRevisionIaService.AgenteNombre, StringComparison.OrdinalIgnoreCase));
         _agenteRevisorId = canonico?.Id ?? _agentesRevisores.FirstOrDefault()?.Id;
+        try { _politicaRevision = await RevPolicySvc.GetAsync(); } catch { _politicaRevision = null; }
         await ResolverPermisosAsync();
         try { _pendientesCount = await MarcasSvc.ContarPendientesAsync(); } catch { _pendientesCount = 0; }
         // Dentro del candado -> usar el Core (no el wrapper gated) para no anidar.
@@ -2887,6 +2892,11 @@ else
         _procesandoRevision = true;
         try
         {
+            // IMP-92: formato excluido de la revision IA -> ni se abre ciclo ni se llama al agente.
+            if (await PreIaSvc.FormatoExcluidoAsync(hcId))
+            {
+                return (false, Visal.Application.Revision.Ia.PreRevisionIaService.MsgFormatoExcluido);
+            }
             var revisionId = revisionIdExistente ?? (await KanbanSvc.SolicitarSiFaltaAsync(hcId, _actorId)).Id;
             var res = await PreIaSvc.EjecutarAsync(revisionId, _agenteRevisorId);
             return (res.Ok, res.Error);
@@ -2917,12 +2927,19 @@ else
             return;
         }
 
-        var cerradas = FilasFiltradas()
+        // IMP-92: los formatos excluidos de la revision IA no entran a la corrida masiva.
+        var cerradasTodas = FilasFiltradas()
             .Where(r => string.Equals(r.Estado, "Cerrada", StringComparison.OrdinalIgnoreCase))
             .ToList();
+        var cerradas = cerradasTodas
+            .Where(r => !(_politicaRevision?.FormatoExcluidoDeIa(r.FormatoCodigo) ?? false))
+            .ToList();
+        var omitidasExcluidas = cerradasTodas.Count - cerradas.Count;
         if (cerradas.Count == 0)
         {
-            await JS.InvokeVoidAsync("alert", "No hay HCs Cerradas en el listado actual. Ajusta los filtros y presiona Buscar.");
+            await JS.InvokeVoidAsync("alert", omitidasExcluidas > 0
+                ? $"Las {omitidasExcluidas} HC(s) Cerradas del listado son de formatos excluidos de la revision IA (Politica de revision)."
+                : "No hay HCs Cerradas en el listado actual. Ajusta los filtros y presiona Buscar.");
             return;
         }
 
@@ -2930,6 +2947,7 @@ else
         var nombreAgente = agente?.Name ?? "el agente seleccionado";
         var confirm = await JS.InvokeAsync<bool>("confirm",
             $"Se revisaran {cerradas.Count} HC(s) Cerradas con '{nombreAgente}'.\n\n" +
+            (omitidasExcluidas > 0 ? $"Se omiten {omitidasExcluidas} HC(s) de formatos excluidos de la revision IA.\n\n" : "") +
             "Este proceso consume tokens de IA (uno por HC).\n\n" +
             "¿Continuar?");
         if (!confirm) { return; }

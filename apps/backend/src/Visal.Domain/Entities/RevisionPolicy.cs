@@ -94,6 +94,11 @@ public class RevisionPolicy : TenantEntity
     /// Null o vacio = todos los formatos.</summary>
     public string? AuditoriaIaFormatosJson { get; set; }
 
+    /// <summary>IMP-92: codigos de formato (FormDefinition.Codigo) EXCLUIDOS del agente revisor IA,
+    /// como array JSON. Un formato excluido nunca se audita: ni al cerrar, ni en "Revisar con agente"
+    /// ni en la revision masiva de Ordenes. Gana sobre la lista de inclusion. Null/vacio = ninguno.</summary>
+    public string? AuditoriaIaFormatosExcluidosJson { get; set; }
+
     /// <summary>Segundos maximos que el profesional espera la auditoria al cerrar; si se pasa, la HC
     /// se cierra normal y la auditoria sigue en segundo plano.</summary>
     public int AuditoriaIaTimeoutSeg { get; set; } = 180;

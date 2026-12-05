@@ -24,6 +24,9 @@ public interface IUrgenciasKpiService
     /// </summary>
     IAsyncEnumerable<string> ExportarEpisodiosCsvAsync(UrgenciasFiltro filtro, bool tienePermisoVer, bool tieneSensibles,
         CancellationToken ct = default);
+
+    /// <summary>7B (K1): codigo de la unidad o de la sede del filtro para el nombre del archivo (solo A-Z, 0-9 y guion; sin PHI).</summary>
+    Task<string> EtiquetaExportAsync(UrgenciasFiltro filtro, CancellationToken ct = default);
 }
 
 /// <summary>Sentido del indicador (J3): semantica en C#, el valor del umbral en la politica.</summary>

@@ -7,7 +7,9 @@
     Capa 8 Ola 3B (wireframe 2): grid de episodios de urgencias de la sede con filtros y paginacion de 50.
     SoloAbiertos=false por defecto en esta pantalla; Desde/Hasta por defecto hoy-90 dias..hoy (hora de Colombia).
     Ola 4B (D-3B-2): columna Nivel con el triaje vigente y filtro nivel desde/hasta (NivelMin/NivelMax del servicio: sin
-    triaje no pasan el filtro). El CSV (ExportarEpisodiosCsvAsync) llega con la Ola 7.
+    triaje no pasan el filtro).
+    Ola 7B (K1, K2, O2): "Exportar CSV" abre GET /urgencias/export.csv en otra pestana con estos filtros SIN el texto de
+    busqueda (nombre o documento no van en la URL); el rango es por inicio del episodio, como la Lista.
 *@
 
 <div class="ase-card" data-testid="urg-lista">
@@ -32,6 +34,8 @@
         <label>Hasta<input type="date" class="form-control form-control-sm" @bind="_hasta" /></label>
         <label class="urg-check"><input type="checkbox" @bind="_soloAbiertos" /> Solo abiertos</label>
         <button class="btn btn-primary btn-sm" @onclick="() => BuscarAsync(1)" data-testid="urg-lista-buscar">Buscar</button>
+        <a class="btn btn-outline-secondary btn-sm" href="@ExportUrl" target="_blank" rel="noopener" data-testid="urg-lista-exportar">Exportar CSV</a>
+        <span class="urg-exp-nota" data-testid="urg-lista-exportar-nota">El CSV usa estos filtros por inicio del episodio (como la Lista), sin el texto de busqueda. Maximo 93 dias.</span>
     </div>
     @if (_error is not null) { <div class="ase-alert">@_error</div> }
     @if (_pagina is null)
@@ -95,6 +99,23 @@
     private string? _error;
 
     private int Paginas => _pagina is null ? 1 : Math.Max(1, (int)Math.Ceiling(_pagina.Total / (double)Tamano));
+
+    /// <summary>K2: sin texto de busqueda; solo ids, estado, niveles, fechas y la casilla.</summary>
+    private string ExportUrl
+    {
+        get
+        {
+            var q = new List<string> { $"sucursalId={SucursalId}" };
+            if (_alcance == "unidad") { q.Add($"unidadId={UnidadId}"); }
+            if (!string.IsNullOrEmpty(_estado)) { q.Add("estado=" + Uri.EscapeDataString(_estado)); }
+            if (_nivelMin is int nmin) { q.Add($"nivelMin={nmin}"); }
+            if (_nivelMax is int nmax) { q.Add($"nivelMax={nmax}"); }
+            q.Add("desde=" + _desde.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
+            q.Add("hasta=" + _hasta.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
+            q.Add("soloAbiertos=" + (_soloAbiertos ? "true" : "false"));
+            return "urgencias/export.csv?" + string.Join("&", q);
+        }
+    }
 
     private (Guid, Guid)? _cargado;
 

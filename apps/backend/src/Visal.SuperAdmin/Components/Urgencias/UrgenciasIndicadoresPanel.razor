@@ -1,0 +1,323 @@
+@using Visal.Application.Urgencias
+@using Visal.Domain.Entities
+@inject IUrgenciasKpiService Kpis
+
+@*
+    Capa 8 Ola 7B (doc 4 seccion 5.7, `2.` seccion 15; K3-K5): indicadores de la unidad. La pagina solo pinta el tab con
+    urgencias.kpis; el servicio vuelve a validar el permiso (J1). Aqui no se calcula nada: se pinta el DTO (valor, n,
+    umbral de la politica y semaforo). "Actualizar" salta la cache de 60 s. Rango por defecto 7 dias, maximo 93 (el
+    mensaje es el del servicio). SoloCodigos = la tabla 15.2 dentro del tab Codigos.
+*@
+
+<div class="ase-card urg-kpi" data-testid="@(SoloCodigos ? "urg-kpi-codigos" : "urg-indicadores")">
+    <div class="urg-filtros">
+        @if (SoloCodigos) { <strong class="urg-kpi-titulo">Indicadores de codigos (15.2)</strong> }
+        <label>@(SoloCodigos ? "Desde" : "Llegadas desde")<input type="date" class="form-control form-control-sm" @bind="_desde" data-testid="urg-kpi-desde" /></label>
+        <label>Hasta<input type="date" class="form-control form-control-sm" @bind="_hasta" data-testid="urg-kpi-hasta" /></label>
+        <button class="btn btn-primary btn-sm" disabled="@_ocupado" @onclick="() => CargarAsync(false)" data-testid="urg-kpi-consultar">Consultar</button>
+        <button class="btn btn-light btn-sm" disabled="@_ocupado" @onclick="() => CargarAsync(true)" title="Recalcula sin esperar la cache de 60 segundos"
+                data-testid="urg-kpi-actualizar">Actualizar</button>
+        <span class="urg-kpi-nota" title="@TooltipPoblacion" data-testid="urg-kpi-poblacion">
+            @(SoloCodigos ? "Codigos activados en el rango en la unidad y su observacion." : "Episodios que hoy estan en la unidad (o en su observacion), llegados en el rango.")
+            Dias de Colombia, extremos incluidos; maximo 93 dias.
+        </span>
+    </div>
+    @if (_error is not null) { <div class="ase-alert" data-testid="urg-kpi-error">@_error</div> }
+    @if (_r is null)
+    {
+        @if (_error is null) { <div class="ase-empty">Cargando...</div> }
+    }
+    else
+    {
+        <div class="urg-kpi-cab" data-testid="urg-kpi-cab">
+            @($"Rango aplicado: {_r.Desde:yyyy-MM-dd} a {_r.Hasta:yyyy-MM-dd} ")@(SoloCodigos
+                ? "(activacion de los codigos, hora de Colombia)"
+                : $"(llegadas, hora de Colombia) - Llegados: {_r.Llegados}")
+            - Calculado a las @UrgenciasUi.Hora(_r.GeneradoEn) (se guarda 60 s)
+        </div>
+
+        @if (!SoloCodigos)
+        {
+            <div class="urg-sec">
+                <div class="urg-sec-t"><span>Tiempos y flujo (15.1)</span></div>
+                <table class="table table-sm urg-tbl urg-kpi-tbl" data-testid="urg-kpi-151">
+                    <thead><tr><th>Indicador</th><th>Valor</th><th>n</th><th>Umbral de la politica</th><th>Estado</th><th>Detalle</th></tr></thead>
+                    <tbody>
+                        @Fila("Llegada a triaje (p75)", _r.LlegadaTriajeP75, " min", $"p50 {UrgenciasKpiUi.Num(_r.LlegadaTriaje.P50, " min")}")
+                        @Fila("Reevaluaciones a tiempo", _r.Reevaluaciones.PctATiempo, " %",
+                            $"{_r.Reevaluaciones.ATiempo} de {_r.Reevaluaciones.Total} (cumplidas, vencidas y pendientes ya vencidas)")
+                        @Fila("Abandono sin atencion", _r.Abandono.Pct, " %",
+                            $"{_r.Abandono.Abandonos} abandonos + {_r.Abandono.CanceladosTrasLlegada} se fueron antes del triaje, de {_r.Abandono.Llegados} llegados; fugas aparte: {_r.Abandono.Fugas}")
+                        @Fila("Ocupacion de box (p95 del dia, maximo)", _r.Ocupacion.P95MaximoPct, " %",
+                            (_r.Ocupacion.DiaMaximo is { } dm ? $"dia {dm:yyyy-MM-dd}; " : "") + $"sobre {_r.Ocupacion.BoxesActivosHoy} boxes activos hoy",
+                            "Muestreo cada 15 minutos. No hay historial de boxes bloqueados: el denominador son los boxes activos hoy.")
+                        @Fila("Tiempo en saturacion Verde", _r.Saturacion.VerdePct, " %", SinEvaluacion, "Porcentaje del tiempo con evaluacion de saturacion (no del rango completo).")
+                        @Fila("Tiempo en saturacion Roja", _r.Saturacion.RojaPct, " %", SinEvaluacion)
+                        @Fila("Tiempo en saturacion Negra", _r.Saturacion.NegraMin, " min", SinEvaluacion)
+                        @Fila("Reconsulta en menos de 72 h", _r.Reconsulta.Pct, " %",
+                            _r.Reconsulta.SelloDesde is { } sd
+                                ? $"{_r.Reconsulta.Reconsultas} de {_r.Reconsulta.Egresos} egresos; sello desde {UrgenciasUi.FechaHora(sd)}"
+                                : "sin egresos con sello de reconsulta en el rango",
+                            "Solo cuentan los egresos desde que existe el sello de reconsulta (sello desde).")
+                        @Fila("Estancia llegada a egreso (p75)", _r.Estancia.P75Min, " min", $"p50 {UrgenciasKpiUi.Minutos(_r.Estancia.General.P50)}")
+                        @Fila("Estancia en observacion (p75)", _r.Observacion.EstanciaP75Min, " min",
+                            _r.Observacion.SedeConObservacion ? $"{_r.Observacion.Pasaron} pasaron por observacion" : "La sede no tiene unidad de observacion.")
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="urg-sec">
+                <div class="urg-sec-t"><span>Triaje a primera valoracion medica, por nivel</span></div>
+                <div class="urg-kpi-nota">
+                    Umbral (clave triajeMedicoAlertaPct): @(_r.TriajeMedico.UmbralExcesoPct is { } ue
+                        ? $"en objetivo hasta {UrgenciasKpiUi.Num(ue.Objetivo, " %")} sobre el objetivo del nivel; alerta sobre {UrgenciasKpiUi.Num(ue.Alerta, " %")} (se compara la mediana)"
+                        : "sin umbral configurado").
+                    Atendidos antes del triaje o sin triaje (no entran al calculo): @_r.TriajeMedico.AtendidosSinTriaje.
+                </div>
+                @if (_r.TriajeMedico.Niveles.Count == 0)
+                {
+                    <div class="ase-empty">sin datos</div>
+                }
+                else
+                {
+                    <table class="table table-sm urg-tbl urg-kpi-tbl" data-testid="urg-kpi-triaje-medico">
+                        <thead><tr><th>Nivel</th><th>n</th><th>p50</th><th>p75</th><th>Objetivo</th><th>% a tiempo</th><th>Estado</th></tr></thead>
+                        <tbody>
+                            @foreach (var n in _r.TriajeMedico.Niveles)
+                            {
+                                <tr>
+                                    <td>N@(n.Nivel)</td>
+                                    <td>@UrgenciasKpiUi.N(n.N, n.MuestraPequena)</td>
+                                    <td>@UrgenciasKpiUi.Minutos(n.P50)</td>
+                                    <td>@UrgenciasKpiUi.Minutos(n.P75)</td>
+                                    <td>@n.ObjetivoMin min</td>
+                                    <td>@UrgenciasKpiUi.Num(n.PctATiempo, " %")</td>
+                                    <td><span class="urg-kpi-sem @UrgenciasKpiUi.Clase(n.Semaforo)">@UrgenciasKpiUi.Semaforo(n.Semaforo)</span></td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                }
+            </div>
+
+            <div class="urg-sec urg-kpi-dos">
+                <div>
+                    <div class="urg-sec-t"><span>Saturacion por color</span></div>
+                    <table class="table table-sm urg-tbl urg-kpi-tbl" data-testid="urg-kpi-saturacion">
+                        <thead><tr><th>Color</th><th>Minutos</th><th>% del tiempo evaluado</th></tr></thead>
+                        <tbody>
+                            @foreach (var s in _r.Saturacion.Niveles)
+                            {
+                                <tr><td>@UrgenciasUi.Saturacion(s.Nivel)</td><td>@s.Minutos</td><td>@UrgenciasKpiUi.Num(s.Pct, " %")</td></tr>
+                            }
+                            <tr class="urg-kpi-sin"><td>Sin evaluacion</td><td>@_r.Saturacion.MinutosSinEvaluacion</td><td>no cuenta como Verde</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+                <div>
+                    <div class="urg-sec-t"><span>Ocupacion de box por dia (p95)</span></div>
+                    @if (_r.Ocupacion.Dias.Count == 0)
+                    {
+                        <div class="ase-empty">sin datos (la unidad no tiene boxes activos o el rango aun no empieza)</div>
+                    }
+                    else
+                    {
+                        <table class="table table-sm urg-tbl urg-kpi-tbl" data-testid="urg-kpi-ocupacion">
+                            <thead><tr><th>Dia</th><th>p95</th><th>Muestras</th></tr></thead>
+                            <tbody>
+                                @foreach (var d in _r.Ocupacion.Dias)
+                                {
+                                    <tr><td>@d.Dia.ToString("yyyy-MM-dd")</td><td>@UrgenciasKpiUi.Num(d.P95Pct, " %")</td><td>@d.Muestras</td></tr>
+                                }
+                            </tbody>
+                        </table>
+                        <div class="urg-kpi-nota" title="No hay historial de boxes bloqueados.">Sobre @_r.Ocupacion.BoxesActivosHoy boxes activos hoy.</div>
+                    }
+                </div>
+                <div>
+                    <div class="urg-sec-t"><span>Estancia por tipo de egreso</span></div>
+                    @if (_r.Estancia.PorTipo.Count == 0)
+                    {
+                        <div class="ase-empty">sin datos</div>
+                    }
+                    else
+                    {
+                        <table class="table table-sm urg-tbl urg-kpi-tbl" data-testid="urg-kpi-estancia">
+                            <thead><tr><th>Egreso</th><th>n</th><th>p50</th><th>p75</th></tr></thead>
+                            <tbody>
+                                @foreach (var t in _r.Estancia.PorTipo)
+                                {
+                                    <tr><td>@UrgenciasUi.TipoEgreso(t.Tipo)</td><td>@t.Tiempo.N</td><td>@UrgenciasKpiUi.Minutos(t.Tiempo.P50)</td><td>@UrgenciasKpiUi.Minutos(t.Tiempo.P75)</td></tr>
+                                }
+                            </tbody>
+                        </table>
+                    }
+                </div>
+            </div>
+        }
+
+        <div class="urg-sec">
+            @if (!SoloCodigos)
+            {
+                <div class="urg-sec-t"><span>Codigos (15.2)</span></div>
+                <div class="urg-kpi-nota">Codigos activados en el rango (por hora de activacion, no de llegada), sin los cancelados.</div>
+            }
+            @if (_r.CodigosHitos.Count == 0)
+            {
+                <div class="ase-empty" data-testid="urg-kpi-cod-vacio">Sin codigos activados en el rango.</div>
+            }
+            else
+            {
+                <table class="table table-sm urg-tbl urg-kpi-tbl" data-testid="urg-kpi-cod-hitos">
+                    <thead><tr><th>Codigo</th><th>Hito</th><th>Medido desde</th><th>Objetivo</th><th>Codigos</th><th>Marcados</th><th>p50</th><th>p75</th><th>% a tiempo</th><th>Estado</th></tr></thead>
+                    <tbody>
+                        @foreach (var h in _r.CodigosHitos)
+                        {
+                            <tr>
+                                <td>@UrgenciasUi.NombreCodigo(h.Tipo, NombresCodigo)</td>
+                                <td>@h.Hito</td>
+                                <td>@UrgenciasKpiUi.Desde(h.Desde)</td>
+                                <td>@(h.ObjetivoMin is int o ? $"{o} min" : "-")</td>
+                                <td>@h.N</td>
+                                <td>@h.Marcados</td>
+                                <td>@UrgenciasKpiUi.Minutos(h.Tiempo.P50)</td>
+                                <td>@UrgenciasKpiUi.Minutos(h.Tiempo.P75)</td>
+                                <td>@(h.ObjetivoMin is null ? "-" : $"{UrgenciasKpiUi.Num(h.PctATiempo.Valor, " %")} ({UrgenciasKpiUi.N(h.PctATiempo.N, h.PctATiempo.MuestraPequena)})")</td>
+                                <td>@if (h.ObjetivoMin is not null) { <span class="urg-kpi-sem @UrgenciasKpiUi.Clase(h.PctATiempo.Semaforo)" title="@UrgenciasKpiUi.Umbral(h.PctATiempo.Umbral, " %")">@UrgenciasKpiUi.Semaforo(h.PctATiempo.Semaforo)</span> }</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+                <div class="urg-kpi-nota">% a tiempo: solo hitos ya definidos (marcados, codigo cerrado u objetivo vencido). Bundle: todos los hitos obligatorios a tiempo.</div>
+                <table class="table table-sm urg-tbl urg-kpi-tbl" data-testid="urg-kpi-cod-bundle">
+                    <thead><tr><th>Codigo</th><th>Bundle completo</th><th>n</th><th>Umbral de la politica</th><th>Estado</th></tr></thead>
+                    <tbody>
+                        @foreach (var b in _r.CodigosBundle)
+                        {
+                            <tr>
+                                <td>@UrgenciasUi.NombreCodigo(b.Tipo, NombresCodigo)</td>
+                                <td>@UrgenciasKpiUi.Num(b.Pct.Valor, " %") (@b.Completos de @b.N)</td>
+                                <td>@UrgenciasKpiUi.N(b.N, b.Pct.MuestraPequena)</td>
+                                <td>@UrgenciasKpiUi.Umbral(b.Pct.Umbral, " %")</td>
+                                <td><span class="urg-kpi-sem @UrgenciasKpiUi.Clase(b.Pct.Semaforo)">@UrgenciasKpiUi.Semaforo(b.Pct.Semaforo)</span></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+        </div>
+
+        @if (!SoloCodigos)
+        {
+            var c = _r.Calidad;
+            <div class="urg-sec" data-testid="urg-kpi-calidad">
+                <div class="urg-sec-t"><span>Calidad del triaje (15.3)</span></div>
+                <div class="urg-kpi-etico" data-testid="urg-kpi-aviso-etico">@c.AvisoEtico</div>
+                <div class="urg-kpi-nota">
+                    Cambios de nivel (overrides) por profesional, en orden alfabetico.
+                    @(c.UmbralDesviaciones is { } ud
+                        ? $"Se marca quien supera el promedio en mas de {UrgenciasKpiUi.Num(ud.Alerta)} desviaciones estandar (clave overridesDesviaciones)."
+                        : "Sin umbral configurado (clave overridesDesviaciones): nadie se marca.")
+                    Promedio @UrgenciasKpiUi.Num(c.OverridesPromedioPct, " %"), desviacion @UrgenciasKpiUi.Num(c.OverridesDesviacionPct, " %").
+                </div>
+                @if (c.Overrides.Count == 0)
+                {
+                    <div class="ase-empty">sin datos</div>
+                }
+                else
+                {
+                    <table class="table table-sm urg-tbl urg-kpi-tbl" data-testid="urg-kpi-overrides">
+                        <thead><tr><th>Profesional</th><th>Triajes (n)</th><th>Cambios de nivel</th><th>%</th><th>Nota</th></tr></thead>
+                        <tbody>
+                            @foreach (var o in c.Overrides)
+                            {
+                                <tr>
+                                    <td>@(string.IsNullOrWhiteSpace(o.Nombre) ? "(sin nombre)" : o.Nombre)</td>
+                                    <td>@o.Triajes</td>
+                                    <td>@o.Overrides</td>
+                                    <td>@UrgenciasKpiUi.Num(o.Pct, " %")</td>
+                                    <td>@NotaOverride(o)</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                }
+                <div class="urg-kpi-linea" data-testid="urg-kpi-subtriaje"><strong>Subtriaje:</strong> @c.SubtriajeNota</div>
+                <div class="urg-kpi-linea" data-testid="urg-kpi-sobretriaje">
+                    <strong>Sobretriaje:</strong>
+                    @if (!c.Sobretriaje.Configurado)
+                    {
+                        <span>sin configurar (falta la lista tiposDocumento en la clave sobretriajePct de la politica).</span>
+                    }
+                    else
+                    {
+                        <span>
+                            @UrgenciasKpiUi.Num(c.Sobretriaje.Pct.Valor, " %") (@c.Sobretriaje.Sobretriados de @c.Sobretriaje.Criticos criticos;
+                            @UrgenciasKpiUi.N(c.Sobretriaje.Pct.N, c.Sobretriaje.Pct.MuestraPequena))
+                            - <span class="urg-kpi-sem @UrgenciasKpiUi.Clase(c.Sobretriaje.Pct.Semaforo)">@UrgenciasKpiUi.Semaforo(c.Sobretriaje.Pct.Semaforo)</span>
+                            - aproximado: sin documentos de HC de los tipos configurados (@string.Join(", ", c.Sobretriaje.TiposDocumento)); alta en menos de 2 h.
+                        </span>
+                    }
+                </div>
+                <div class="urg-kpi-linea text-muted">Concordancia entre observadores (kappa): no disponible en esta version.</div>
+            </div>
+        }
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Guid UnidadId { get; set; }
+    [Parameter] public IReadOnlyDictionary<string, string>? NombresCodigo { get; set; }
+    [Parameter] public bool SoloCodigos { get; set; }
+
+    private const string TooltipPoblacion =
+        "Cuenta los episodios cuya ubicacion actual es esta unidad o una unidad de observacion de la sede y que llegaron en el rango. " +
+        "Un paciente que paso a otra unidad cuenta donde esta hoy.";
+
+    private DateOnly _hasta = DateOnly.FromDateTime(UrgenciasUi.ABogota(DateTimeOffset.UtcNow).Date);
+    private DateOnly _desde = DateOnly.FromDateTime(UrgenciasUi.ABogota(DateTimeOffset.UtcNow).Date).AddDays(-6);
+    private UrgenciasKpiResumenDto? _r;
+    private string? _error;
+    private bool _ocupado;
+    private Guid? _cargada;
+
+    private string SinEvaluacion => $"{_r!.Saturacion.MinutosSinEvaluacion} min sin evaluacion; evaluados {_r.Saturacion.MinutosEvaluados} min";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_cargada == UnidadId) { return; }   // el refresco del tablero no recalcula
+        _cargada = UnidadId;
+        await CargarAsync(false);
+    }
+
+    private async Task CargarAsync(bool refrescar)
+    {
+        _ocupado = true;
+        _error = null;
+        try
+        {
+            // tienePermisoKpis = true: la pagina solo monta este componente con urgencias.kpis (K3).
+            _r = await Kpis.GetResumenAsync(UnidadId, _desde, _hasta, true, refrescar);
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; _r = null; }
+        finally { _ocupado = false; }
+    }
+
+    private static string NotaOverride(UrgenciasKpiOverrideProfesionalDto o)
+    {
+        var notas = new List<string>();
+        if (o.Triajes < UrgenciasKpiService.MuestraPequenaN) { notas.Add("muestra pequena"); }
+        if (o.SobreUmbral) { notas.Add("por encima del umbral de desviaciones"); }
+        return string.Join("; ", notas);
+    }
+
+    private RenderFragment Fila(string nombre, KpiValorDto v, string unidad, string detalle, string? ayuda = null) =>
+        @<tr data-testid="urg-kpi-fila" title="@ayuda">
+            <td>@nombre</td>
+            <td><strong>@(unidad == " min" ? UrgenciasKpiUi.Minutos(v.Valor) : UrgenciasKpiUi.Num(v.Valor, unidad))</strong></td>
+            <td>@UrgenciasKpiUi.N(v.N, v.MuestraPequena)</td>
+            <td>@UrgenciasKpiUi.Umbral(v.Umbral, unidad)<div class="urg-kpi-sentido">@UrgenciasKpiUi.Sentido(v.Sentido)</div></td>
+            <td><span class="urg-kpi-sem @UrgenciasKpiUi.Clase(v.Semaforo)">@UrgenciasKpiUi.Semaforo(v.Semaforo)</span></td>
+            <td class="urg-kpi-det">@detalle</td>
+        </tr>;
+}

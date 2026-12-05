@@ -1766,6 +1766,39 @@ app.MapGet("/admin/plataforma/auditoria-lectura/export.csv", (
     }, "text/csv; charset=utf-8", nombre);
 }).RequireAuthorization();
 
+// Capa 8 Ola 7B (K1, K2): export CSV de la Lista de urgencias. Gate FAIL-CLOSED con urgencias (Ver) en el propio endpoint,
+// 403 ANTES de llamar al servicio; alcance y rango se validan antes de escribir (400 con el mensaje fijo). Sin texto de
+// busqueda en la URL (nombre/documento = PHI en logs e historial). Destino "Reservado" sin urgencias.ver_casos_sensibles.
+// Streaming con BOM; la fila de Exportacion de la Capa 20 la escribe el servicio al terminar o si el cliente corta.
+app.MapGet(Visal.Application.Urgencias.UrgenciasExportHttp.Ruta, async (
+    HttpContext http,
+    Guid? sucursalId,
+    Guid? unidadId,
+    string? estado,
+    int? nivelMin,
+    int? nivelMax,
+    DateOnly? desde,
+    DateOnly? hasta,
+    bool? soloAbiertos,
+    Visal.Application.Urgencias.IUrgenciasKpiService kpis,
+    TimeProvider clock,
+    CancellationToken ct) =>
+{
+    var consulta = new Visal.Application.Urgencias.UrgenciasExportConsulta(sucursalId, unidadId, estado, nivelMin, nivelMax, desde, hasta,
+        soloAbiertos == true);
+    var ahora = clock.GetUtcNow();
+    var plan = Visal.Application.Urgencias.UrgenciasExportHttp.Preparar(
+        Visal.Application.Urgencias.UrgenciasPermisos.Desde(http.User), consulta, ahora);
+    if (plan.Resultado != Visal.Application.Urgencias.UrgenciasExportResultado.Ok || plan.Filtro is null)
+    {
+        return Results.Text(plan.Mensaje, "text/plain; charset=utf-8", statusCode: (int)plan.Resultado);
+    }
+    var filtro = plan.Filtro;
+    var nombre = Visal.Application.Urgencias.UrgenciasExportHttp.NombreArchivo(await kpis.EtiquetaExportAsync(filtro, ct), consulta, ahora);
+    return Results.Stream(output => Visal.Application.Urgencias.UrgenciasKpiService.EscribirCsvAsync(output,
+        kpis.ExportarEpisodiosCsvAsync(filtro, true, plan.TieneSensibles, ct), ct), "text/csv; charset=utf-8", nombre);
+}).RequireAuthorization();
+
 // Descarga de un RDA evento. ?format=json -> solo el bundle FHIR. ?format=zip
 // (default cuando el evento esta Rechazado/Error) -> ZIP con envio/rda-<id>.json
 // y error/error-<id>.json separados, listo para adjuntar al ticket de MinSalud

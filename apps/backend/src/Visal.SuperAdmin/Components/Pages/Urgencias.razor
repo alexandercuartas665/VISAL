@@ -27,6 +27,8 @@
     Saturacion; boton [Codigo] (urgencias.codigos) que abre el tab Codigos de la unidad; tabs Codigos (del dia, codigos de
     unidad) y Saturacion (calculo, declarar, historial). O3 de la 4B: una alerta de unidad sin episodio abre el tab segun su
     tipo (SaturacionCambio -> Saturacion; CodigoActivado -> Codigos). Chips de codigo con el nombre del catalogo (D-5A-11).
+    Ola 7B (K3-K5): tab Indicadores solo con urgencias.kpis (el servicio lo revalida) y tabla 15.2 al pie del tab Codigos
+    con el mismo permiso; la Lista exporta CSV por GET /urgencias/export.csv (gate en el endpoint, sin texto de busqueda).
 *@
 
 <PageTitle>Urgencias - Visal</PageTitle>
@@ -114,6 +116,10 @@ else
             Codigos @if (_tablero is { Contadores.CodigosActivos: > 0 }) { <span class="urg-badge">@_tablero.Contadores.CodigosActivos</span> }
         </button>
         <button class="urg-tab @(_tab == "saturacion" ? "sel" : "")" role="tab" @onclick='() => _tab = "saturacion"' data-testid="urg-tab-saturacion">Saturacion</button>
+        @if (_perm.Kpis)
+        {
+            <button class="urg-tab @(_tab == "indicadores" ? "sel" : "")" role="tab" @onclick='() => _tab = "indicadores"' data-testid="urg-tab-indicadores">Indicadores</button>
+        }
         <span class="urg-tab-info">@(_tablero is null ? "" : "Actualizado " + UrgenciasUi.Hora(_tablero.GeneradoEn))</span>
     </div>
 
@@ -128,6 +134,13 @@ else
             break;
         case "codigos":
             <UrgenciasCodigosPanel UnidadId="_unidadId.Value" Permisos="_perm" Version="_version" OnCambio="RecargarAsync" />
+            @if (_perm.Kpis)
+            {
+                <UrgenciasIndicadoresPanel UnidadId="_unidadId.Value" NombresCodigo="_nombresCodigo" SoloCodigos="true" />
+            }
+            break;
+        case "indicadores" when _perm.Kpis:
+            <UrgenciasIndicadoresPanel UnidadId="_unidadId.Value" NombresCodigo="_nombresCodigo" />
             break;
         case "saturacion":
             <UrgenciasSaturacionPanel UnidadId="_unidadId.Value" Permisos="_perm" Vigente="_tablero?.SaturacionVigente" Calculo="_tablero?.SaturacionCalculo"
@@ -223,6 +236,22 @@ else
     .urg-dl dd { margin: 0; color: #0f172a; }
     .urg-pend { font-size: 12.5px; margin: 0; padding-left: 18px; color: #0f172a; }
     .urg-txt { font-size: 12.5px; color: #0f172a; }
+    .urg-kpi .urg-sec { padding: 10px 14px; }
+    .urg-kpi-titulo { font-size: 13px; align-self: center; }
+    .urg-kpi-nota { font-size: 11.5px; color: #475569; align-self: center; }
+    .urg-kpi-cab { font-size: 12.5px; color: #0f172a; padding: 6px 14px; background: #f8fafc; border-top: 1px solid #e2e8f0; border-bottom: 1px solid #e2e8f0; }
+    .urg-kpi-tbl td.urg-kpi-det { color: #475569; font-size: 11.5px; }
+    .urg-kpi-sentido { color: #94a3b8; font-size: 11px; }
+    .urg-kpi-sem { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 11.5px; white-space: nowrap; }
+    .urg-kpi-ok { background: #dcfce7; color: #166534; }
+    .urg-kpi-at { background: #fef9c3; color: #854d0e; }
+    .urg-kpi-al { background: #fee2e2; color: #991b1b; }
+    .urg-kpi-neutro { background: #f1f5f9; color: #475569; }
+    .urg-kpi-dos { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+    .urg-kpi-sin td { color: #64748b; font-style: italic; }
+    .urg-kpi-etico { font-size: 12.5px; padding: 8px 10px; margin-bottom: 8px; background: #eff6ff; border-left: 3px solid #2563eb; color: #1e3a8a; }
+    .urg-kpi-linea { font-size: 12.5px; margin-top: 6px; color: #0f172a; }
+    .urg-exp-nota { font-size: 11px; color: #64748b; align-self: center; max-width: 260px; }
     .urg-mtabs { display: flex; gap: 4px; border-bottom: 1px solid #e2e8f0; padding: 0 18px; }
     .urg-nivel { margin-bottom: 8px; }
     .urg-nivel-h { display: flex; justify-content: space-between; gap: 6px; border-radius: 6px; padding: 2px 8px; font-size: 11.5px; font-weight: 600; margin-bottom: 5px; }

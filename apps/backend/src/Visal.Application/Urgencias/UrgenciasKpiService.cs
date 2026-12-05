@@ -440,12 +440,10 @@ public sealed class UrgenciasKpiService(
         [EnumeratorCancellation] CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(filtro);
-        if (!tienePermisoVer) throw new InvalidOperationException(MsgSinPermisoVer);
-        if (filtro.UnidadLocationId is null && filtro.SucursalId is null) throw new InvalidOperationException(MsgExportSinAlcance);
+        if (ValidarExport(filtro, tienePermisoVer, clock.GetUtcNow()) is { } error) throw new InvalidOperationException(error);
         // Sin "hasta" = hasta ahora (la consulta queda abierta arriba para no perder la llegada de este mismo instante).
         var hasta = filtro.Hasta ?? clock.GetUtcNow();
         var desde = filtro.Desde ?? hasta.AddDays(-ExportDiasPorDefecto);
-        if (hasta < desde || (hasta - desde).TotalDays > MaxDias) throw new InvalidOperationException(MsgRango);
         var f = filtro with { Desde = desde, Pagina = 1, Tamano = 200 };
         // J6: el texto buscado puede ser nombre o documento (PHI): al log solo va si hubo texto.
         var filtrosJson = JsonSerializer.Serialize(new
@@ -477,6 +475,34 @@ public sealed class UrgenciasKpiService(
             await auditor.RegistrarExportacionAsync(new ExportacionClinicaCmd(null, ObjetoClinicoTipo.Exportacion, PantallaExport, filas, filtrosJson),
                 CancellationToken.None);
         }
+    }
+
+    /// <summary>
+    /// Regla unica del export (7B, K1): permiso Ver, unidad o sede, rango (por defecto 7 dias hacia atras desde ahora, maximo
+    /// 93). Null = valido; si no, el mensaje fijo. La usan el iterador y el endpoint (que la aplica ANTES de empezar a
+    /// escribir la respuesta, para devolver 403/400 en vez de cortar el archivo).
+    /// </summary>
+    public static string? ValidarExport(UrgenciasFiltro filtro, bool tienePermisoVer, DateTimeOffset ahora)
+    {
+        ArgumentNullException.ThrowIfNull(filtro);
+        if (!tienePermisoVer) return MsgSinPermisoVer;
+        if (filtro.UnidadLocationId is null && filtro.SucursalId is null) return MsgExportSinAlcance;
+        var hasta = filtro.Hasta ?? ahora;
+        var desde = filtro.Desde ?? hasta.AddDays(-ExportDiasPorDefecto);
+        return hasta < desde || (hasta - desde).TotalDays > MaxDias ? MsgRango : null;
+    }
+
+    public async Task<string> EtiquetaExportAsync(UrgenciasFiltro filtro, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(filtro);
+        using var db = dbFactory.Create();
+        string? codigo = null;
+        if (filtro.UnidadLocationId is Guid u)
+            codigo = await db.Locations.AsNoTracking().Where(l => l.Id == u).Select(l => l.Codigo).FirstOrDefaultAsync(ct);
+        else if (filtro.SucursalId is Guid s)
+            codigo = await db.Sucursales.AsNoTracking().Where(x => x.Id == s).Select(x => x.Codigo).FirstOrDefaultAsync(ct);
+        var limpio = new string((codigo ?? "").Where(c => c is (>= 'A' and <= 'Z') or (>= 'a' and <= 'z') or (>= '0' and <= '9') or '-').ToArray());
+        return limpio.Length == 0 ? "sin-codigo" : limpio.ToUpperInvariant();
     }
 
     /// <summary>

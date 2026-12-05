@@ -454,6 +454,80 @@ public sealed class PreRevisionIaServiceTests
         Assert.NotNull(await incluido.Svc.ConfigAuditoriaAlCerrarAsync(incluido.HcId));
     }
 
+    // ---- IMP-92: formatos EXCLUIDOS de la revision IA ----
+
+    [Fact]
+    public async Task Formato_excluido_no_llama_al_proveedor_ni_deja_log()
+    {
+        var body = "{\"resultado\":\"Aprobado\",\"confianza\":0.9,\"nota\":\"OK\",\"hallazgos\":[]}";
+        var fx = await BuildAsync(TenantA, OkResponse(body),
+            politica: new RevisionPolicy { AuditoriaIaFormatosExcluidosJson = "[\"HC-FO-01\"]" });
+
+        Assert.True(await fx.Svc.FormatoExcluidoAsync(fx.HcId));
+
+        var res = await fx.Svc.EjecutarAsync(fx.RevisionId);
+        Assert.False(res.Ok);
+        Assert.Equal(PreRevisionIaService.MsgFormatoExcluido, res.Error);
+
+        var aud = await fx.Svc.AuditarHcAsync(fx.HcId, null, default, OpcionesAuditoriaIa.Cierre);
+        Assert.False(aud.Ok);
+
+        Assert.Equal(0, fx.AiClient.CantidadLlamadas);
+        Assert.Empty(await fx.Db.RevisionAgenteLogs.AsNoTracking().ToListAsync());
+        Assert.Empty(await fx.Db.AiUsageLogs.AsNoTracking().ToListAsync());
+    }
+
+    [Fact]
+    public async Task Formato_no_excluido_se_sigue_revisando()
+    {
+        var body = "{\"resultado\":\"Aprobado\",\"confianza\":0.9,\"nota\":\"OK\",\"hallazgos\":[]}";
+        var fx = await BuildAsync(TenantA, OkResponse(body),
+            politica: new RevisionPolicy { AuditoriaIaFormatosExcluidosJson = "[\"PP-FO-84\"]" });
+
+        Assert.False(await fx.Svc.FormatoExcluidoAsync(fx.HcId));
+        var res = await fx.Svc.EjecutarAsync(fx.RevisionId);
+        Assert.True(res.Ok, res.Error);
+        Assert.Equal(1, fx.AiClient.CantidadLlamadas);
+    }
+
+    [Fact]
+    public async Task ConfigAuditoriaAlCerrar_la_exclusion_gana_sobre_la_inclusion()
+    {
+        var ambos = await BuildAsync(TenantA, OkResponse("{}"), crearRevision: false,
+            politica: new RevisionPolicy
+            {
+                AuditoriaIaAlCerrar = true,
+                AuditoriaIaFormatosJson = "[\"hc-fo-01\"]",
+                AuditoriaIaFormatosExcluidosJson = "[\"HC-FO-01\"]",
+            });
+        Assert.Null(await ambos.Svc.ConfigAuditoriaAlCerrarAsync(ambos.HcId));
+
+        var otro = await BuildAsync(TenantA, OkResponse("{}"), crearRevision: false,
+            politica: new RevisionPolicy { AuditoriaIaAlCerrar = true, AuditoriaIaFormatosExcluidosJson = "[\"PP-FO-84\"]" });
+        Assert.NotNull(await otro.Svc.ConfigAuditoriaAlCerrarAsync(otro.HcId));
+    }
+
+    [Fact]
+    public async Task Politica_guarda_y_lee_formatos_excluidos()
+    {
+        var opts = new DbContextOptionsBuilder<VisalDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options;
+        var tenant = new FakeTenantContext { TenantId = TenantA, UserId = Actor };
+        var svc = new RevisionPolicyService(new SingleStoreDbContextFactory(opts, tenant), tenant,
+            new Microsoft.Extensions.Caching.Memory.MemoryCache(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions()));
+
+        var def = await svc.GetAsync();
+        Assert.Empty(def.AuditoriaIaFormatosExcluidos ?? Array.Empty<string>());
+        Assert.False(def.FormatoExcluidoDeIa("PP-FO-84"));
+
+        await svc.SaveAsync(def with { AuditoriaIaFormatosExcluidos = new[] { "PP-FO-84", " pp-fo-84", "" } }, Actor);
+        var leida = await new RevisionPolicyService(new SingleStoreDbContextFactory(opts, tenant), tenant,
+            new Microsoft.Extensions.Caching.Memory.MemoryCache(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions())).GetAsync();
+        Assert.Equal(new[] { "PP-FO-84" }, leida.AuditoriaIaFormatosExcluidos);
+        Assert.True(leida.FormatoExcluidoDeIa("pp-fo-84"));
+        Assert.False(leida.FormatoExcluidoDeIa("PP-FO-87"));
+        Assert.False(leida.FormatoExcluidoDeIa(null));
+    }
+
     /// <summary>IMP-50: filtro por tipo de servicio de la asignacion que origino la HC.</summary>
     [Fact]
     public async Task ConfigAuditoriaAlCerrar_filtra_por_tipo_de_servicio_de_la_asignacion()

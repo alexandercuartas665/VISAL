@@ -20,7 +20,16 @@ public sealed record RevisionPolicyDto(
     IReadOnlyList<string>? AuditoriaIaFormatos = null,
     int AuditoriaIaTimeoutSeg = 180,
     IReadOnlyList<string>? AuditoriaIaTiposServicio = null,
-    IReadOnlyDictionary<string, int>? AuditoriaIaBloqueo = null);
+    IReadOnlyDictionary<string, int>? AuditoriaIaBloqueo = null,
+    IReadOnlyList<string>? AuditoriaIaFormatosExcluidos = null)
+{
+    /// <summary>IMP-92: true si el formato (FormDefinition.Codigo) esta excluido del agente revisor IA.
+    /// Regla unica: la usan el servicio del agente y la UI de Ordenes (conteo de la revision masiva).</summary>
+    public bool FormatoExcluidoDeIa(string? codigoFormato) =>
+        !string.IsNullOrWhiteSpace(codigoFormato)
+        && AuditoriaIaFormatosExcluidos is { Count: > 0 } ex
+        && ex.Any(f => string.Equals(f?.Trim(), codigoFormato.Trim(), StringComparison.OrdinalIgnoreCase));
+}
 
 /// <summary>
 /// Acceso a la <see cref="RevisionPolicy"/> singleton por tenant. Cuando no hay

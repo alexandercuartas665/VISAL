@@ -83,6 +83,14 @@ public sealed class PreRevisionIaService : IPreRevisionIaService
             .FirstOrDefaultAsync(ct);
         if (hcExiste is null) { return AuditoriaIaResultado.Fallo(historiaClinicaId, "La historia clinica no existe."); }
 
+        // IMP-92: formato excluido de la revision IA -> no se llama al proveedor ni se deja log.
+        var policyExcl = await _policy.GetAsync(ct);
+        if (policyExcl.AuditoriaIaFormatosExcluidos is { Count: > 0 }
+            && policyExcl.FormatoExcluidoDeIa(await CodigoFormatoDeHcAsync(db, historiaClinicaId, ct)))
+        {
+            return AuditoriaIaResultado.Fallo(historiaClinicaId, MsgFormatoExcluido);
+        }
+
         var (ag, errAgente) = await ResolverAgenteAsync(db, agenteId, ct);
         if (ag is null) { return AuditoriaIaResultado.Fallo(historiaClinicaId, errAgente!); }
         var (agent, apiKey, model, baseUrl) = (ag.Agent, ag.ApiKey, ag.Model, ag.BaseUrl);
@@ -474,14 +482,14 @@ public sealed class PreRevisionIaService : IPreRevisionIaService
     {
         var policy = await _policy.GetAsync(ct);
         if (!policy.AuditoriaIaAlCerrar) { return null; }
-        if (policy.AuditoriaIaFormatos is { Count: > 0 } formatos)
+        if (policy.AuditoriaIaFormatos is { Count: > 0 } || policy.AuditoriaIaFormatosExcluidos is { Count: > 0 })
         {
             using var db = _dbFactory.Create();
-            var codigo = await db.HistoriasClinicas.AsNoTracking()
-                .Where(h => h.Id == historiaClinicaId)
-                .Join(db.FormDefinitions.AsNoTracking(), h => h.FormDefinitionId, f => f.Id, (h, f) => f.Codigo)
-                .FirstOrDefaultAsync(ct);
-            if (codigo is null || !formatos.Any(f => string.Equals(f, codigo, StringComparison.OrdinalIgnoreCase)))
+            var codigo = await CodigoFormatoDeHcAsync(db, historiaClinicaId, ct);
+            // IMP-92: la exclusion gana sobre la lista de inclusion.
+            if (policy.FormatoExcluidoDeIa(codigo)) { return null; }
+            if (policy.AuditoriaIaFormatos is { Count: > 0 } formatos
+                && (codigo is null || !formatos.Any(f => string.Equals(f, codigo, StringComparison.OrdinalIgnoreCase))))
             {
                 return null;
             }
@@ -499,6 +507,24 @@ public sealed class PreRevisionIaService : IPreRevisionIaService
         }
         return new AuditoriaCierreConfig(Math.Clamp(policy.AuditoriaIaTimeoutSeg, 30, 300));
     }
+
+    public async Task<bool> FormatoExcluidoAsync(Guid historiaClinicaId, CancellationToken ct = default)
+    {
+        var policy = await _policy.GetAsync(ct);
+        if (policy.AuditoriaIaFormatosExcluidos is not { Count: > 0 }) { return false; }
+        using var db = _dbFactory.Create();
+        return policy.FormatoExcluidoDeIa(await CodigoFormatoDeHcAsync(db, historiaClinicaId, ct));
+    }
+
+    /// <summary>IMP-92: mensaje cuando el formato de la HC esta excluido de la revision IA.</summary>
+    public const string MsgFormatoExcluido = "El formato de esta historia esta excluido de la revision con IA (Politica de revision).";
+
+    /// <summary>Codigo (FormDefinition.Codigo) del formato de la HC; null si no se encuentra.</summary>
+    private static Task<string?> CodigoFormatoDeHcAsync(IApplicationDbContext db, Guid hcId, CancellationToken ct) =>
+        db.HistoriasClinicas.AsNoTracking()
+            .Where(h => h.Id == hcId)
+            .Join(db.FormDefinitions.AsNoTracking(), h => h.FormDefinitionId, f => f.Id, (h, f) => (string?)f.Codigo)
+            .FirstOrDefaultAsync(ct);
 
     /// <summary>Tipos de servicio de la(s) asignacion(es) que originaron la HC (cadena pivote ->
     /// sesion -> turno -> asignacion), sin vacios. Plural/singular se resuelve al comparar

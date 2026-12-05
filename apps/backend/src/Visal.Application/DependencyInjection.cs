@@ -232,6 +232,7 @@ public static class DependencyInjection
         // Capa 8 Ola 3A: episodio de urgencias (prealerta, llegada, box, NN) y tablero, sobre la Fase 8.1.
         services.AddScoped<Urgencias.IUrgenciasEpisodioService, Urgencias.UrgenciasEpisodioService>();
         services.AddScoped<Urgencias.IUrgenciasTableroService, Urgencias.UrgenciasTableroService>();
+        services.AddScoped<Urgencias.IUrgenciasKpiService, Urgencias.UrgenciasKpiService>();
         // Capa 8 Ola 6A (D13): gancho de egreso; implementacion minima de log (Capas 9, 16 y 17 suman los suyos).
         services.AddScoped<Urgencias.IUrgenciasEgresoListener, Urgencias.UrgenciasEgresoLoggerListener>();
         // Capa 8 Ola 4A: alertas clinicas COMPARTIDAS (D7, C15), triaje y vencimientos (lo usa UrgenciasVencimientosWorker).

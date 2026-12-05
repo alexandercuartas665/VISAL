@@ -18,12 +18,14 @@ namespace Visal.Application.Urgencias;
 /// urgencias.saturacion. La Negra ademas requiere el codigo de Direccion Medica (D35), aun no disponible (F6).
 /// Ola 6B: cerrar con destino = urgencias.cerrar; egreso del menor sin acompanante = urgencias.egreso_menor_autorizar;
 /// dejar el box disponible sin limpieza = ubicaciones.saltar_limpieza (excepcional). Pasar a observacion = urgencias.ubicar.
+/// Ola 7A (J1): indicadores (incluye la tabla por profesional) = urgencias.kpis; el export de la Lista pide Ver.
 /// </summary>
 public sealed record UrgenciasPermisos(bool EsAdmin, bool CfgUrgencias, bool CfgAprobadoresClinicos, bool ProtocoloAprobar,
     bool Ver = false, bool Admitir = false, bool Ubicar = false, bool ReconciliarNn = false, bool AutorizarReconciliarNn = false,
     bool Triaje = false, bool Override = false, bool Alertas = false, bool VerCasosSensibles = false,
     bool Atender = false, bool Codigos = false, bool Saturacion = false,
-    bool Cerrar = false, bool EgresoMenor = false, bool SaltarLimpieza = false)
+    bool Cerrar = false, bool EgresoMenor = false, bool SaltarLimpieza = false,
+    bool Kpis = false)
 {
     public const string PermCfgUrgencias = "cfg-urgencias";
     public const string PermCfgAprobadoresClinicos = "cfg-aprobadores-clinicos";
@@ -43,6 +45,7 @@ public sealed record UrgenciasPermisos(bool EsAdmin, bool CfgUrgencias, bool Cfg
     public const string PermCerrar = "urgencias.cerrar";
     public const string PermEgresoMenor = "urgencias.egreso_menor_autorizar";
     public const string PermSaltarLimpieza = "ubicaciones.saltar_limpieza";
+    public const string PermKpis = "urgencias.kpis";
 
     public static UrgenciasPermisos Desde(ClaimsPrincipal user)
     {
@@ -74,6 +77,7 @@ public sealed record UrgenciasPermisos(bool EsAdmin, bool CfgUrgencias, bool Cfg
             Saturacion: esAdmin || perms.Contains(PermSaturacion),
             Cerrar: esAdmin || perms.Contains(PermCerrar),
             EgresoMenor: esAdmin || perms.Contains(PermEgresoMenor),
-            SaltarLimpieza: esAdmin || perms.Contains(PermSaltarLimpieza));
+            SaltarLimpieza: esAdmin || perms.Contains(PermSaltarLimpieza),
+            Kpis: esAdmin || perms.Contains(PermKpis));
     }
 }

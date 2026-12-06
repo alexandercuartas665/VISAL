@@ -169,7 +169,7 @@ public sealed class Ola8GServicioTests
             Mensaje(await Assert.ThrowsAsync<InvalidOperationException>(() => AbreviadoAsync(m, ep, ColorAbreviado.Amarillo))));
 
         var sinTres = Kit.Definicion.Replace(
-            "{\"nivel\":3,\"nombre\":\"Urgencia\",\"color\":\"#ca8a04\",\"tiempoObjetivoMin\":30,\"reevaluacionCadaMin\":30,\"circuito\":\"Consulta\"},\n", "");
+            "{\"nivel\":3,\"nombre\":\"Urgencia\",\"color\":\"#ca8a04\",\"tiempoObjetivoMin\":30,\"reevaluacionCadaMin\":30,\"circuito\":\"Consulta\"},", ""); // sin el salto: independiente del fin de linea (O-8G-0)
         Assert.NotEqual(Kit.Definicion, sinTres);
         var m2 = await MontarAsync(sinTres.Replace("\"nivel\":3,\"cuando\"", "\"nivel\":2,\"cuando\""));
         await DesastreAsync(m2);

@@ -61,4 +61,11 @@ public class AutorizacionToken : TenantEntity
 
     /// <summary>Motivo/descripcion que el operador escribio al usar el token.</summary>
     public string? MotivoUso { get; set; }
+
+    // IMP-34 (Capa 8 Ola 8B-1): codigo de segunda persona para una operacion que no es una HC.
+    /// <summary>Clave de la operacion (catalogo AutorizacionOperaciones) fijada al generar. Null = token clasico de fecha.</summary>
+    public string? OperacionTipo { get; set; }
+
+    /// <summary>Identificador del registro de la operacion que lo consumio (triaje, evento de saturacion...).</summary>
+    public Guid? OperacionRef { get; set; }
 }

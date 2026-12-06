@@ -201,6 +201,7 @@ else
                                         <div>
                                             @if (r.HistoriaClinicaConsecutivo is long hc) { <span class="badge bg-light text-dark">HC-@hc.ToString("D6")</span> }
                                             @if (r.AsignacionConsecutivo is long asg) { <span class="badge bg-light text-dark">AS-@asg.ToString("D6")</span> }
+                                            @if (!string.IsNullOrWhiteSpace(r.OperacionNombre)) { <span class="badge bg-light text-dark" data-testid="az-uso-operacion">Operacion: @r.OperacionNombre</span> }
                                         </div>
                                         @if (!string.IsNullOrWhiteSpace(r.MotivoUso)) { <small class="text-muted">@r.MotivoUso</small> }
                                     }
@@ -299,6 +300,22 @@ else
             <button class="cie-modal-close" @onclick="Cerrar">&times;</button>
         </div>
         <div class="cie-modal-body">
+            @if (_operaciones.Count > 0)
+            {
+                @* IMP-34 (8B-1): codigo de segunda persona para una operacion; vacio = token de fecha como siempre. *@
+                <div class="az-field">
+                    <label>Operacion <small class="text-muted">(opcional: codigo de segunda persona para una operacion)</small></label>
+                    <select class="form-select form-select-sm" @bind="_fOperacion" style="width:100%;" data-testid="az-operacion">
+                        <option value="">-- Ninguna (autorizacion de fecha de atencion) --</option>
+                        @foreach (var o in _operaciones)
+                        {
+                            <option value="@o.Clave">@o.Nombre</option>
+                        }
+                    </select>
+                </div>
+            }
+            @if (string.IsNullOrEmpty(_fOperacion))
+            {
             <div class="az-field">
                 <label>Concepto <small class="text-muted">(categoria)</small></label>
                 <select class="form-select form-select-sm" @bind="_fConcepto" style="width:100%;">
@@ -309,6 +326,7 @@ else
                     }
                 </select>
             </div>
+            }
             <div class="az-field">
                 <label>Observacion de uso * <small class="text-muted">(por que se autoriza; la vera quien use el token, en la historia clinica)</small></label>
                 <div class="az-ed"><textarea id="@EditorId"></textarea></div>
@@ -417,6 +435,10 @@ else
 
     private bool _modalOpen;
     private string _fConcepto = "";
+    // IMP-34 (8B-1): operaciones cuyo permiso generador tiene el usuario (claim perms, sin implicito por rol, Q7).
+    private string _fOperacion = "";
+    private IReadOnlyList<AutorizacionOperacion> _operaciones = [];
+    private string[] _perms = [];
     private string? _modalError;
     private string? _tokenGenerado;
     private DateTimeOffset? _tokenGeneradoVence;
@@ -474,6 +496,8 @@ else
                    || string.Equals(rol, "Administrador", StringComparison.OrdinalIgnoreCase)
                    || string.Equals(platformRole, "SuperAdmin", StringComparison.OrdinalIgnoreCase);
         var perms = st.User.FindFirst("perms")?.Value;
+        _perms = (perms ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        _operaciones = AutorizacionOperaciones.Permitidas(_perms);
         var tienePermiso = !string.IsNullOrEmpty(perms)
             && perms.Split(',', StringSplitOptions.RemoveEmptyEntries)
                     .Any(p => string.Equals(p.Trim(), "autorizaciones", StringComparison.OrdinalIgnoreCase));
@@ -580,7 +604,7 @@ else
 
     private void AbrirGenerar()
     {
-        _modalError = null; _fConcepto = "";
+        _modalError = null; _fConcepto = ""; _fOperacion = "";
         _modalOpen = true;
         _edPendiente = true;
     }
@@ -604,7 +628,17 @@ else
         try
         {
             var (actor, nombre) = await ActorAsync();
-            var codigo = await Svc.GenerarAsync(_fConcepto, html, nombre, actor);
+            string codigo;
+            if (AutorizacionOperaciones.Buscar(_fOperacion) is { } op)
+            {
+                // El servicio vuelve a exigir el permiso generador (fail-closed).
+                var permitido = _perms.Contains(op.PermisoGenerador, StringComparer.OrdinalIgnoreCase);
+                codigo = await Svc.GenerarAsync(html, nombre, actor, op.Clave, permitido);
+            }
+            else
+            {
+                codigo = await Svc.GenerarAsync(_fConcepto, html, nombre, actor);
+            }
             _tokenGenerado = codigo;
             _tokenGeneradoVence = DateTimeOffset.UtcNow.AddMinutes(30);
             await DestruirEditorAsync();

@@ -1174,6 +1174,7 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
             b.Property(x => x.GeneradoPorNombre).HasMaxLength(200);
             b.Property(x => x.UsadoPorNombre).HasMaxLength(200);
             b.Property(x => x.MotivoUso).HasColumnType("text");
+            b.Property(x => x.OperacionTipo).HasMaxLength(60);   // IMP-34 (8B-1)
             b.Property(x => x.Estado).HasConversion<int>();
             b.HasIndex(x => new { x.TenantId, x.Codigo }).IsUnique();
             b.HasIndex(x => new { x.TenantId, x.Estado });

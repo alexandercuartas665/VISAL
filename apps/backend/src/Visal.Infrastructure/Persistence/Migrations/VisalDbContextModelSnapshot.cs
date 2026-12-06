@@ -2606,6 +2606,15 @@ namespace Visal.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("observacion_html");
 
+                    b.Property<Guid?>("OperacionRef")
+                        .HasColumnType("uuid")
+                        .HasColumnName("operacion_ref");
+
+                    b.Property<string>("OperacionTipo")
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)")
+                        .HasColumnName("operacion_tipo");
+
                     b.Property<Guid>("TenantId")
                         .HasColumnType("uuid")
                         .HasColumnName("tenant_id");

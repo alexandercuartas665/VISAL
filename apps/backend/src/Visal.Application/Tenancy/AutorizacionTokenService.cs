@@ -39,7 +39,21 @@ public sealed class AutorizacionTokenService(
         throw new InvalidOperationException("No se pudo generar un codigo de token unico.");
     }
 
-    public async Task<string> GenerarAsync(string? conceptoNombre, string observacion, string? generadoPorNombre, Guid actor, CancellationToken ct = default)
+    public Task<string> GenerarAsync(string? conceptoNombre, string observacion, string? generadoPorNombre, Guid actor, CancellationToken ct = default) =>
+        GenerarCoreAsync(conceptoNombre, observacion, generadoPorNombre, actor, null, ct);
+
+    public Task<string> GenerarAsync(string observacion, string? generadoPorNombre, Guid actor, string operacionTipo, bool tienePermisoOperacion,
+        CancellationToken ct = default)
+    {
+        var op = AutorizacionOperaciones.Buscar(operacionTipo)
+            ?? throw new InvalidOperationException("La operacion para la que se pide el codigo no existe.");
+        if (!tienePermisoOperacion)
+            throw new InvalidOperationException($"Generar un codigo para \"{op.Nombre}\" requiere el permiso {op.PermisoGenerador}.");
+        return GenerarCoreAsync(op.Nombre, observacion, generadoPorNombre, actor, op.Clave, ct);
+    }
+
+    private async Task<string> GenerarCoreAsync(string? conceptoNombre, string observacion, string? generadoPorNombre, Guid actor,
+        string? operacionTipo, CancellationToken ct)
     {
         if (tenant.TenantId is not Guid tid) { throw new InvalidOperationException("Sin tenant activo."); }
         // IMP-71: la observacion puede venir del editor enriquecido (HTML + imagenes).
@@ -58,11 +72,14 @@ public sealed class AutorizacionTokenService(
             GeneradoPorNombre = string.IsNullOrWhiteSpace(generadoPorNombre) ? null : generadoPorNombre.Trim(),
             ExpiresAt = clock.GetUtcNow().Add(Vigencia),
             Estado = AutorizacionTokenEstado.Activo,
+            OperacionTipo = operacionTipo,
+            // N1 (IMP-34): el generador es el actor del comando; el interceptor solo sella CreatedBy si viene null.
+            CreatedBy = actor,
         };
         db.AutorizacionTokens.Add(token);
         audit.Write(db, actor, "autorizacion-token.generar", nameof(AutorizacionToken), token.Id,
             previousValue: null,
-            newValue: new { token.Codigo, token.ConceptoNombre, token.Observacion, imagenes = rica.Imagenes, token.ExpiresAt },
+            newValue: new { token.Codigo, token.ConceptoNombre, token.Observacion, imagenes = rica.Imagenes, token.ExpiresAt, token.OperacionTipo },
             tenantId: tid);
         await db.SaveChangesAsync(ct);
         return token.Codigo;
@@ -320,7 +337,7 @@ public sealed class AutorizacionTokenService(
             {
                 t.Id, t.Codigo, t.ConceptoNombre, t.Observacion, t.GeneradoPorNombre, t.CreatedAt, t.ExpiresAt,
                 t.Estado, t.UsadoEn, t.UsadoPorNombre, t.HistoriaClinicaId, t.AsignacionId, t.MotivoUso,
-                Rica = t.ObservacionHtml != null,
+                Rica = t.ObservacionHtml != null, t.OperacionTipo,
             })
             .ToListAsync(ct);
 
@@ -344,7 +361,8 @@ public sealed class AutorizacionTokenService(
             r.HistoriaClinicaId is Guid hid && hcCons.TryGetValue(hid, out var hc) ? hc : (long?)null,
             r.AsignacionId,
             r.AsignacionId is Guid aid && asigCons.TryGetValue(aid, out var ac) ? ac : (long?)null,
-            r.MotivoUso, r.Rica)).ToList();
+            r.MotivoUso, r.Rica, r.OperacionTipo,
+            AutorizacionOperaciones.Buscar(r.OperacionTipo)?.Nombre ?? r.OperacionTipo)).ToList();
     }
 
     // -- IMP-71: observaciones enriquecidas --------------------------------------
@@ -417,6 +435,8 @@ public sealed class AutorizacionTokenService(
         if (token.Estado == AutorizacionTokenEstado.Usado) { return new UsarTokenResult(false, "Este token ya fue usado."); }
         var now = clock.GetUtcNow();
         if (token.ExpiresAt < now) { return new UsarTokenResult(false, "El token esta vencido (vigencia de 30 minutos)."); }
+        // IMP-34 (Q1): un codigo de segunda persona para otra operacion no autoriza una fecha de atencion.
+        if (token.OperacionTipo is not null) { return new UsarTokenResult(false, MsgOtraOperacion); }
 
         token.Estado = AutorizacionTokenEstado.Usado;
         token.UsadoEn = now;
@@ -431,5 +451,44 @@ public sealed class AutorizacionTokenService(
             tenantId: tid);
         // Sin SaveChanges: lo persiste HistoriaClinicaService junto con la HC (atomico).
         return new UsarTokenResult(true, null, token.Id);
+    }
+
+    // -- IMP-34 (8B-1): codigo de segunda persona para una operacion -------------
+
+    public const string MsgOtraOperacion = "Este codigo es para otra operacion.";
+    public const string MsgGeneradorDesconocido = "No se puede verificar quien genero este codigo; pide uno nuevo.";
+    public const string MsgMismoUsuario = "Quien genero el codigo no puede usarlo; lo debe confirmar otra persona.";
+
+    public async Task<UsarTokenResult> ConsumirParaOperacionAsync(IApplicationDbContext db, string codigo, string operacionTipo, Guid operacionRef,
+        string? motivo, Guid consumidor, string? consumidorNombre, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        if (tenant.TenantId is not Guid tid) { return new UsarTokenResult(false, "Sin tenant activo."); }
+        var code = (codigo ?? "").Trim().ToUpperInvariant();
+        if (code.Length == 0) { return new UsarTokenResult(false, "Ingresa el codigo de autorizacion."); }
+
+        // Tracked: la mutacion la guarda el llamador en su transaccion (D16). El query filter descarta otro tenant.
+        var token = await db.AutorizacionTokens.FirstOrDefaultAsync(t => t.Codigo == code, ct);
+        if (token is null) { return new UsarTokenResult(false, "Codigo de autorizacion no encontrado."); }
+        if (token.Estado == AutorizacionTokenEstado.Usado) { return new UsarTokenResult(false, "Este codigo ya fue usado."); }
+        var now = clock.GetUtcNow();
+        if (token.ExpiresAt < now) { return new UsarTokenResult(false, "El codigo esta vencido (vigencia de 30 minutos)."); }
+        if (token.OperacionTipo is null || !string.Equals(token.OperacionTipo, operacionTipo, StringComparison.Ordinal))
+            return new UsarTokenResult(false, MsgOtraOperacion);
+        if (token.CreatedBy is not Guid generador || generador == Guid.Empty) { return new UsarTokenResult(false, MsgGeneradorDesconocido); }
+        if (generador == consumidor) { return new UsarTokenResult(false, MsgMismoUsuario); }
+
+        var mot = string.IsNullOrWhiteSpace(motivo) ? null : motivo.Trim();
+        token.Estado = AutorizacionTokenEstado.Usado;
+        token.UsadoEn = now;
+        token.UsadoPorUserId = consumidor;
+        token.UsadoPorNombre = string.IsNullOrWhiteSpace(consumidorNombre) ? null : consumidorNombre.Trim();
+        token.MotivoUso = mot;
+        token.OperacionRef = operacionRef;
+        audit.Write(db, consumidor, "autorizacion-token.usar", nameof(AutorizacionToken), token.Id,
+            previousValue: null,
+            newValue: new { token.Codigo, token.OperacionTipo, token.OperacionRef, generadoPor = generador },
+            tenantId: tid);
+        return new UsarTokenResult(true, null, token.Id, generador);
     }
 }

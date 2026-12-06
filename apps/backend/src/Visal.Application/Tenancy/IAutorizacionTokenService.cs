@@ -25,7 +25,10 @@ public sealed record AutorizacionTokenDto(
     long? AsignacionConsecutivo,
     string? MotivoUso,
     // IMP-71: la observacion tiene version enriquecida (se carga aparte con ObtenerObservacionHtmlAsync).
-    bool ObservacionRica = false);
+    bool ObservacionRica = false,
+    // IMP-34 (8B-1): operacion para la que se genero (null = token clasico de fecha) y su nombre visible.
+    string? OperacionTipo = null,
+    string? OperacionNombre = null);
 
 /// <summary>Fila del tab "Solicitudes" de /autorizaciones (solicitudes de cierre fuera del
 /// patron que hacen los profesionales).</summary>
@@ -66,8 +69,9 @@ public sealed record ObservacionAutorizacionDto(
     string? AutorNombre,
     DateTimeOffset En);
 
-/// <summary>Resultado de validar/consumir un token.</summary>
-public sealed record UsarTokenResult(bool Ok, string? Mensaje, Guid? TokenId = null);
+/// <summary>Resultado de validar/consumir un token. <paramref name="GeneradoPorUsuarioId"/>: quien genero el codigo
+/// (IMP-34, solo en ConsumirParaOperacionAsync).</summary>
+public sealed record UsarTokenResult(bool Ok, string? Mensaje, Guid? TokenId = null, Guid? GeneradoPorUsuarioId = null);
 
 /// <summary>
 /// Tokens de autorizacion de 6 caracteres (un solo uso, 30 min de vigencia) que permiten
@@ -83,6 +87,23 @@ public interface IAutorizacionTokenService
     /// <summary>Genera un token nuevo con un concepto (opcional) y una observacion obligatoria.
     /// Devuelve el codigo de 6 chars.</summary>
     Task<string> GenerarAsync(string? conceptoNombre, string observacion, string? generadoPorNombre, Guid actor, CancellationToken ct = default);
+
+    /// <summary>
+    /// IMP-34 (8B-1): genera un codigo de segunda persona para una operacion del catalogo <see cref="AutorizacionOperaciones"/>.
+    /// Exige el permiso generador de esa operacion (<paramref name="tienePermisoOperacion"/>, fail-closed) y rechaza un tipo
+    /// desconocido. ConceptoNombre = nombre visible de la operacion; CreatedBy = <paramref name="actor"/> (N1).
+    /// </summary>
+    Task<string> GenerarAsync(string observacion, string? generadoPorNombre, Guid actor, string operacionTipo, bool tienePermisoOperacion,
+        CancellationToken ct = default);
+
+    /// <summary>
+    /// IMP-34 (8B-1, revision nivel4 N4): consume un codigo de segunda persona en el contexto <paramref name="db"/> del
+    /// llamador (misma transaccion que la operacion; sin SaveChanges). Rechazos, en orden: vacio, no encontrado (otro tenant
+    /// no se ve), ya usado, vencido, sin tipo o de otra operacion, generador desconocido, generador = consumidor. Marca
+    /// UsadoEn, UsadoPorUserId, UsadoPorNombre, MotivoUso y OperacionRef; audita sin datos de paciente. Devuelve el generador.
+    /// </summary>
+    Task<UsarTokenResult> ConsumirParaOperacionAsync(IApplicationDbContext db, string codigo, string operacionTipo, Guid operacionRef,
+        string? motivo, Guid consumidor, string? consumidorNombre, CancellationToken ct = default);
 
     // ── Solicitudes de autorizacion (sin token) ─────────────────────────────────
     /// <summary>Lista solicitudes (pendientes primero, luego recientes).</summary>

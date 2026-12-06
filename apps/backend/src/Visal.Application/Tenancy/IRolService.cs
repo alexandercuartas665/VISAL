@@ -73,6 +73,8 @@ public static class ModuloCatalogo
         new("urgencias.egreso_menor_autorizar", "Urgencias - Autorizar egreso de menor sin acompanante con documento firmado", "Operacion Hospitalaria"),
         new("urgencias.ver_casos_sensibles", "Urgencias - Ver casos sensibles (violencia y salud mental)", "Operacion Hospitalaria"),
         new("urgencias.autorizar_saturacion_negra", "Urgencias - Autorizar: saturacion negra (codigo de Direccion Medica)", "Operacion Hospitalaria"),
+        // IMP-34 (Ola 8B-1, clave de la fila IMP-34): genera el codigo de segunda persona para cambiar el nivel de triaje.
+        new("urgencias.autorizar_cambio_triaje", "Urgencias - Autorizar: cambio de nivel de triaje (codigo de segunda persona)", "Operacion Hospitalaria"),
         new("cfg-urgencias", "Configuracion de urgencias (protocolos, politica por sede, catalogo de codigos; no aprueba)", "Operacion Hospitalaria"),
         new("cfg-aprobadores-clinicos", "Configuracion de aprobadores clinicos por ambito y sede", "Operacion Hospitalaria"),
         // Autorizaciones: genera tokens de 6 chars (30 min, un solo uso) para saltar el

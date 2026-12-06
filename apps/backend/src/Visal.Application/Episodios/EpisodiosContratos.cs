@@ -16,6 +16,11 @@ public sealed record LocationDto(Guid Id, Guid? ParentId, LocationNivel Nivel, s
 public sealed record LocationArbolDto(LocationDto Nodo, IReadOnlyList<LocationArbolDto> Hijos,
     int OcupablesTotal, int OcupablesDisponibles);
 
+/// <remarks>
+/// IMP-96 (Capa 8 Ola 8C, U6): DatosExtraJson llega como "{}" en lecturas y listados (puede llevar marcas sensibles de
+/// urgencias); solo ActualizarDatosExtraAsync devuelve el JSON que acaba de escribir. Quien necesita el dato lee la
+/// entidad Episodio dentro de Application.
+/// </remarks>
 public sealed record EpisodioDto(Guid Id, Guid PacienteId, string PacienteNombre, string PacienteDocumento,
     EpisodioTipo Tipo, EpisodioEstado Estado, EpisodioPrioridad Prioridad, Guid SucursalId,
     Guid? UnidadActualId, string? UnidadActualNombre, Guid? UbicacionActualId, string? UbicacionActualCodigo,
@@ -39,12 +44,15 @@ public sealed record EpisodioTimelineItemDto(DateTimeOffset En, string Tipo, str
 
 /// <param name="EstadoInicial">Planned (prealerta / programado) o Arrived (llegada directa). Domiciliario: Planned o InProgress.</param>
 /// <param name="LocationInicialId">Si viene: reserva (Planned) u ocupa (resto) en la misma transaccion.</param>
+/// <param name="EsTraspaso">IMP-95: permite el hijo con padre Finished (urgencias -> observacion / hospitalizacion / UCI,
+/// mismo paciente, dentro de EpisodioService.TraspasoMargen del cierre); auditado episodio.abrir_traspaso.</param>
 public sealed record AbrirEpisodioCmd(Guid PacienteId, EpisodioTipo Tipo, Guid SucursalId,
     EpisodioEstado EstadoInicial,
     EpisodioPrioridad Prioridad, string? MotivoConsulta, EpisodioTipoIngreso? TipoIngreso,
     Guid? EpisodioPadreId, Guid? AsignacionId, bool EsNn, string? DatosExtraJson,
     Guid? LocationInicialId,
-    Guid? ProfesionalAdmisorId);
+    Guid? ProfesionalAdmisorId,
+    bool EsTraspaso = false);
 
 public sealed record CambiarEstadoEpisodioCmd(Guid EpisodioId, EpisodioEstado NuevoEstado, string? Motivo);
 public sealed record CerrarEpisodioCmd(Guid EpisodioId, EpisodioTipoEgreso TipoEgreso, string? DestinoEgreso,

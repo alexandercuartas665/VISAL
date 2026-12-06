@@ -21,6 +21,13 @@ public sealed class EpisodioService(
 {
     private const int MotivoMin = 5;
 
+    /// <summary>
+    /// IMP-95 (Capa 8 Ola 8C, U2): margen para abrir un hijo por traspaso con el padre ya cerrado, contado desde la
+    /// hora real del cierre (fila episodio.cerrar sellada por el interceptor con el mismo TimeProvider), no desde
+    /// FechaFin, que puede ser retroactiva. Sin politica ni esquema.
+    /// </summary>
+    public static readonly TimeSpan TraspasoMargen = TimeSpan.FromMinutes(10);
+
     private async Task<T> EnTransaccion<T>(Func<IApplicationDbContext, Task<T>> accion, CancellationToken ct)
     {
         using var db = dbFactory.Create();
@@ -56,13 +63,24 @@ public sealed class EpisodioService(
         if (cmd.EsNn && !string.Equals(paciente.TipoDocumento, "NN", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Un episodio NN debe abrirse sobre un paciente provisional con tipo de documento NN.");
 
+        Episodio? padreTraspaso = null;
+        TraspasoCierre? cierrePadre = null;
         if (cmd.EpisodioPadreId is not null)
         {
             var padre = await db.Episodios.AsNoTracking().FirstOrDefaultAsync(e => e.Id == cmd.EpisodioPadreId, ct)
                 ?? throw new InvalidOperationException("El episodio padre no existe.");
             if (EpisodioTransicionValidator.EsTerminal(padre.Estado))
-                throw new InvalidOperationException("El episodio padre ya esta cerrado.");
+            {
+                if (!cmd.EsTraspaso)
+                    throw new InvalidOperationException("El episodio padre ya esta cerrado.");
+                cierrePadre = await ValidarTraspasoAsync(db, cmd, padre, tenantId, ct);
+                padreTraspaso = padre;
+            }
+            else if (cmd.EsTraspaso)
+                throw new InvalidOperationException("El traspaso solo aplica a un episodio padre cerrado.");
         }
+        else if (cmd.EsTraspaso)
+            throw new InvalidOperationException("Un traspaso requiere el episodio padre.");
         if (cmd.AsignacionId is not null)
         {
             if (!await db.Asignaciones.AnyAsync(a => a.Id == cmd.AsignacionId, ct))
@@ -95,6 +113,20 @@ public sealed class EpisodioService(
         };
         db.Episodios.Add(episodio);
         await EpisodiosDb.GuardarAsync(db, ct, "Ya existe un episodio con ese numero, esa asignacion o ese identificador NN.");
+        if (padreTraspaso is not null)
+        {
+            // IMP-95 / M5: sin PHI; margen usado y hora del cierre del padre (null = misma transaccion, aun sin sellar).
+            audit.Auditar(db, tenant, "episodio.abrir_traspaso", nameof(Episodio), episodio.Id, null,
+                new
+                {
+                    EpisodioPadreId = padreTraspaso.Id, Tipo = episodio.Tipo.ToString(), PadreTipo = padreTraspaso.Tipo.ToString(),
+                    PadreTipoEgreso = padreTraspaso.TipoEgreso?.ToString(), PadreFechaFin = padreTraspaso.FechaFin,
+                    MargenMinutos = (int)TraspasoMargen.TotalMinutes, CierreRegistradoEn = cierrePadre!.RegistradoEn,
+                    MismaTransaccion = cierrePadre.MismaTransaccion,
+                },
+                tenantId);
+            await db.SaveChangesAsync(ct);
+        }
         if (cmd.AsignacionId is not null)
         {
             // Ola 3 (doc 3 seccion 5): la asignacion apunta a su episodio, igual que lo deja el ETL homecare.
@@ -428,7 +460,8 @@ public sealed class EpisodioService(
         }
         e.DatosExtraJson = actual.ToJsonString();
         await db.SaveChangesAsync(ct);
-        return await EpisodiosDb.EpisodioDtoAsync(db, e, ct);
+        // IMP-96: unico DTO con el JSON completo (eco de lo que el llamador acaba de escribir).
+        return await EpisodiosDb.EpisodioDtoAsync(db, e, ct, incluirDatosExtra: true);
     }
 
     private static string NormalizarJsonObjeto(string? json)
@@ -552,6 +585,47 @@ public sealed class EpisodioService(
         if (string.IsNullOrWhiteSpace(motivo) || motivo.Trim().Length < MotivoMin)
             throw new InvalidOperationException($"Indica el motivo para {accion} (minimo {MotivoMin} caracteres).");
         return motivo.Trim();
+    }
+
+    private sealed record TraspasoCierre(bool MismaTransaccion, DateTimeOffset? RegistradoEn);
+
+    /// <summary>
+    /// IMP-95 (U2, revision nivel4 M1-M5): reglas del hijo con padre terminal. Padre Finished, mismo paciente y
+    /// tenant, de urgencias a observacion / hospitalizacion / UCI, cierre del padre en esta transaccion (fila
+    /// episodio.cerrar aun en el contexto) o registrado hace a lo sumo TraspasoMargen, y sin otro hijo abierto.
+    /// </summary>
+    private async Task<TraspasoCierre> ValidarTraspasoAsync(IApplicationDbContext db, AbrirEpisodioCmd cmd, Episodio padre,
+        Guid tenantId, CancellationToken ct)
+    {
+        if (padre.Estado != EpisodioEstado.Finished)
+            throw new InvalidOperationException("El episodio padre fue cancelado o anulado; no admite traspaso.");
+        if (padre.TenantId != tenantId)
+            throw new InvalidOperationException("El episodio padre no pertenece a esta entidad.");
+        if (padre.PacienteId != cmd.PacienteId)
+            throw new InvalidOperationException("El traspaso debe ser del mismo paciente del episodio padre.");
+        if (padre.Tipo != EpisodioTipo.Urgencias || cmd.Tipo is not (EpisodioTipo.Observacion or EpisodioTipo.Hospitalizacion or EpisodioTipo.Uci))
+            throw new InvalidOperationException("Un traspaso solo va de urgencias a observacion, hospitalizacion o UCI.");
+
+        TraspasoCierre? cierre = null;
+        // M1: el cierre compuesto en la misma transaccion deja su fila en el contexto (Added sin sellar o ya guardada).
+        if (db.SuperAdminAuditLogs.Local.Any(a => a.ActionName == "episodio.cerrar" && a.EntityId == padre.Id))
+            cierre = new TraspasoCierre(true, null);
+        else
+        {
+            var limite = clock.GetUtcNow() - TraspasoMargen;   // M2: mismo TimeProvider que sella CreatedAt
+            var registrado = await db.SuperAdminAuditLogs.AsNoTracking()
+                .Where(a => a.ActionName == "episodio.cerrar" && a.EntityId == padre.Id && a.TenantId == tenantId && a.CreatedAt >= limite)
+                .OrderByDescending(a => a.CreatedAt).Select(a => (DateTimeOffset?)a.CreatedAt).FirstOrDefaultAsync(ct);
+            if (registrado is not null) cierre = new TraspasoCierre(false, registrado);
+        }
+        if (cierre is null)
+            throw new InvalidOperationException(
+                $"El traspaso debe hacerse dentro de los {(int)TraspasoMargen.TotalMinutes} minutos del cierre del episodio padre.");
+
+        if (await db.Episodios.AnyAsync(h => h.EpisodioPadreId == padre.Id && h.Activo
+                && h.Estado != EpisodioEstado.Finished && h.Estado != EpisodioEstado.Cancelled && h.Estado != EpisodioEstado.EnteredInError, ct))
+            throw new InvalidOperationException("El episodio padre ya tiene un episodio hijo abierto.");
+        return cierre;
     }
 
     private static async Task ValidarSinHijosAbiertosAsync(IApplicationDbContext db, Guid episodioId, CancellationToken ct)

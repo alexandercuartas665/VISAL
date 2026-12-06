@@ -85,15 +85,17 @@ internal static class EpisodiosDb
         return null;
     }
 
-    internal static async Task<EpisodioDto> EpisodioDtoAsync(IApplicationDbContext db, Episodio e, CancellationToken ct) =>
-        (await EpisodioDtosAsync(db, new[] { e }, ct))[0];
+    internal static async Task<EpisodioDto> EpisodioDtoAsync(IApplicationDbContext db, Episodio e, CancellationToken ct,
+        bool incluirDatosExtra = false) =>
+        (await EpisodioDtosAsync(db, new[] { e }, ct, incluirDatosExtra))[0];
 
     /// <summary>
     /// Arma los DTO de una lista de episodios con un numero fijo de consultas (pacientes + ubicaciones), sin
     /// N+1 (Fase 8.1 Ola 5): lo usan las listas por paciente, por sede y la ocupacion de una unidad.
     /// Conserva el orden de la lista.
     /// </summary>
-    internal static async Task<IReadOnlyList<EpisodioDto>> EpisodioDtosAsync(IApplicationDbContext db, IReadOnlyList<Episodio> lista, CancellationToken ct)
+    internal static async Task<IReadOnlyList<EpisodioDto>> EpisodioDtosAsync(IApplicationDbContext db, IReadOnlyList<Episodio> lista, CancellationToken ct,
+        bool incluirDatosExtra = false)
     {
         if (lista.Count == 0) return Array.Empty<EpisodioDto>();
         var pacIds = lista.Select(e => e.PacienteId).Distinct().ToList();
@@ -115,15 +117,20 @@ internal static class EpisodiosDb
             var pac = pacs.GetValueOrDefault(e.PacienteId);
             string? unidadNombre = e.UnidadActualId is Guid u && locs.TryGetValue(u, out var lu) ? lu.Nombre : null;
             string? ubicCodigo = e.UbicacionActualId is Guid b && locs.TryGetValue(b, out var lb) ? lb.Codigo : null;
-            return ToDto(e, pac?.NombreCompleto ?? "", pac is null ? "" : $"{pac.TipoDocumento} {pac.NumeroDocumento}", unidadNombre, ubicCodigo);
+            return ToDto(e, pac?.NombreCompleto ?? "", pac is null ? "" : $"{pac.TipoDocumento} {pac.NumeroDocumento}", unidadNombre, ubicCodigo,
+                incluirDatosExtra);
         }).ToList();
     }
 
-    internal static EpisodioDto ToDto(Episodio e, string pacienteNombre, string pacienteDocumento, string? unidadNombre, string? ubicacionCodigo) =>
+    /// <summary>IMP-96 (Capa 8 Ola 8C, U6): sin <paramref name="incluirDatosExtra"/> el DTO lleva "{}" en DatosExtraJson.</summary>
+    internal static EpisodioDto ToDto(Episodio e, string pacienteNombre, string pacienteDocumento, string? unidadNombre, string? ubicacionCodigo,
+        bool incluirDatosExtra = false) =>
         new(e.Id, e.PacienteId, pacienteNombre, pacienteDocumento, e.Tipo, e.Estado, e.Prioridad, e.SucursalId,
             e.UnidadActualId, unidadNombre, e.UbicacionActualId, ubicacionCodigo, e.FechaInicio, e.FechaFin,
             e.MotivoConsulta, e.TipoIngreso, e.TipoEgreso, e.DestinoEgreso, e.EpisodioPadreId, e.AsignacionId,
-            e.Numero, e.EsNn, e.NnTemporalId, e.DatosExtraJson);
+            e.Numero, e.EsNn, e.NnTemporalId, incluirDatosExtra ? e.DatosExtraJson : SinDatosExtra);
+
+    internal const string SinDatosExtra = "{}";
 
     /// <summary>Lee DatosExtraJson.aislamiento ("Contacto", "Gotas", ...) si existe.</summary>
     internal static LocationAislamiento? AislamientoDeEpisodio(Episodio e)

@@ -33,6 +33,8 @@ public sealed class SuperAdminFactory : WebApplicationFactory<Program>, IAsyncLi
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
+        // O3 8A: en Testing el host toma la rama !IsDevelopment de Program (manejador de errores, HSTS) y el seeder de dev
+        // no corre: la cuenta e2e no existe en este host; los usuarios de prueba salen de la cabecera X-Test-Claims.
         builder.UseEnvironment("Testing");
         builder.UseSetting("ConnectionStrings:Default", _db.GetConnectionString());
         builder.ConfigureTestServices(services =>

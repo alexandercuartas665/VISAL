@@ -155,6 +155,10 @@ public interface IPacienteService
     /// paciente tiene datos clinicos que impiden el hard delete.</summary>
     Task<bool> DesactivarAsync(Guid id, Guid actor, CancellationToken ct = default);
 
+    /// <summary>Cierre de la Ola 8, C2.1: true si el paciente es NN y tiene un episodio de urgencias activo y no
+    /// terminal (Admision oculta "Desactivar"; DesactivarAsync lo rechaza con PacienteNn.MsgNnConEpisodioAbierto).</summary>
+    Task<bool> NnConEpisodioUrgenciasAbiertoAsync(Guid id, CancellationToken ct = default);
+
     /// <summary>Actualiza solo el telefono del paciente (rapido desde el chat WhatsApp).
     /// Devuelve null si el paciente no existe, o el telefono ya normalizado a digitos.</summary>
     Task<string?> UpdateTelefonoAsync(Guid pacienteId, string telefono, Guid actor, CancellationToken ct = default);

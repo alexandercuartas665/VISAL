@@ -872,7 +872,11 @@
                                     &#8635; Recalcular Barthel
                                 </button>
                             }
-                            <button class="btn btn-outline-secondary btn-sm" @onclick="Desactivar" disabled="@_busy" title="Marcar como inactivo sin borrar el historial clinico">Desactivar</button>
+                            @* Cierre Ola 8 C2.1: un NN con episodio de urgencias abierto lo inactiva Urgencias (guarda tambien en el servicio). *@
+                            @if (!_nnUrgAbierto)
+                            {
+                                <button class="btn btn-outline-secondary btn-sm" @onclick="Desactivar" disabled="@_busy" title="Marcar como inactivo sin borrar el historial clinico">Desactivar</button>
+                            }
                             <button class="btn btn-outline-danger btn-sm" @onclick="Delete" disabled="@_busy" title="Eliminar definitivamente. Solo se puede si el paciente no tiene HC, notas ni asignaciones.">Eliminar</button>
                         }
                     }
@@ -1371,6 +1375,7 @@
     private string _filtroNn = "todos";
     /// <summary>Ola 8F (S4/S5): la ficha cargada es un paciente NN provisional de Urgencias.</summary>
     private bool _esNn;
+    private bool _nnUrgAbierto;
     private IEnumerable<PacienteDto> ListaVisible => _filtroNn switch
     {
         "solo" => _lista.Where(p => p.EsNn),
@@ -2527,7 +2532,7 @@
 
     private void New()
     {
-        _id = null; _esNn = false;
+        _id = null; _esNn = false; _nnUrgAbierto = false;
         _doc = ""; _tipoDoc = "CC";
         _pNombre = _sNombre = _pApellido = _sApellido = null;
         _fnac = null; _edad = null;
@@ -2569,6 +2574,7 @@
         _id = d.Id;
         await CargarHistorialAsync();
         _doc = d.NumeroDocumento; _tipoDoc = d.TipoDocumento; _esNn = PacienteNn.Es(d.TipoDocumento);
+        _nnUrgAbierto = _esNn && await Svc.NnConEpisodioUrgenciasAbiertoAsync(d.Id);
         _pNombre = d.PrimerNombre; _sNombre = d.SegundoNombre; _pApellido = d.PrimerApellido; _sApellido = d.SegundoApellido;
         _fnac = d.FechaNacimiento;
         // Recalculamos siempre: la edad guardada en BD puede haber quedado

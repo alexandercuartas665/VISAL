@@ -41,16 +41,6 @@ public static class TriajeAbreviado
         _ => c.ToString().ToUpperInvariant(),
     };
 
-    /// <summary>Color de pantalla fijo (no el del nivel del protocolo).</summary>
-    public static string Hex(ColorAbreviado c) => c switch
-    {
-        ColorAbreviado.Rojo => "#dc2626",
-        ColorAbreviado.Amarillo => "#ca8a04",
-        ColorAbreviado.Verde => "#16a34a",
-        ColorAbreviado.Negro => "#111827",
-        _ => "#6b7280",
-    };
-
     /// <summary>Texto guardado en RespuestasJson ("rojo", "amarillo", ...).</summary>
     public static string Codigo(ColorAbreviado c) => c.ToString().ToLowerInvariant();
 

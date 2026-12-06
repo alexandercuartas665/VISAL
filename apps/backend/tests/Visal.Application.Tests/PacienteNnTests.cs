@@ -203,4 +203,91 @@ public sealed class PacienteNnTests
         Assert.NotEmpty(r.CamposFaltantes);
         Assert.Contains(await svc.ListAsync(null), p => p.Id == creado.Id && !p.EsNn && p.Activo);
     }
+    // ---------- Cierre de la Ola 8, C2.1 (O1 de la 8F, Q-C-2 a): Desactivar un NN con episodio de urgencias abierto ----------
+
+    private static Episodio Ep(Guid tenant, Guid pacienteId, EpisodioTipo tipo, EpisodioEstado estado, bool activo = true) => new()
+    {
+        Id = Guid.NewGuid(), TenantId = tenant, PacienteId = pacienteId, Tipo = tipo, Estado = estado, Activo = activo,
+        SucursalId = Guid.NewGuid(), Numero = "URG-T-" + Guid.NewGuid().ToString("N")[..6], FechaInicio = DateTimeOffset.UtcNow,
+    };
+
+    [Theory]
+    [InlineData(EpisodioEstado.Planned)]
+    [InlineData(EpisodioEstado.Arrived)]
+    [InlineData(EpisodioEstado.Triaged)]
+    [InlineData(EpisodioEstado.InProgress)]
+    [InlineData(EpisodioEstado.OnLeave)]
+    public async Task C2_1_NN_con_episodio_de_urgencias_abierto_no_se_desactiva(EpisodioEstado estado)
+    {
+        var nombre = nameof(C2_1_NN_con_episodio_de_urgencias_abierto_no_se_desactiva) + estado;
+        using var db = NewCtx(nombre, TenantA);
+        var nn = Pac(TenantA, "NN", "NN-2026-00098", "NN NN-2026-00098");
+        db.Pacientes.Add(nn);
+        db.Episodios.Add(Ep(TenantA, nn.Id, EpisodioTipo.Urgencias, EpisodioEstado.Finished));
+        db.Episodios.Add(Ep(TenantA, nn.Id, EpisodioTipo.Urgencias, estado));
+        await db.SaveChangesAsync();
+        var svc = Svc(db, TenantA);
+
+        Assert.True(await svc.NnConEpisodioUrgenciasAbiertoAsync(nn.Id));
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => svc.DesactivarAsync(nn.Id, Actor));
+        Assert.Equal(PacienteNn.MsgNnConEpisodioAbierto, ex.Message);
+        using var check = NewCtx(nombre, TenantA);
+        Assert.True((await check.Pacientes.AsNoTracking().SingleAsync()).Activo);
+    }
+
+    [Fact]
+    public async Task C2_1_NN_con_episodios_cerrados_anulados_o_de_otro_tipo_se_desactiva_como_hoy()
+    {
+        using var db = NewCtx(nameof(C2_1_NN_con_episodios_cerrados_anulados_o_de_otro_tipo_se_desactiva_como_hoy), TenantA);
+        var nn = Pac(TenantA, "nn", "NN-2026-00099", "NN NN-2026-00099");
+        db.Pacientes.Add(nn);
+        db.Episodios.Add(Ep(TenantA, nn.Id, EpisodioTipo.Urgencias, EpisodioEstado.Finished));
+        db.Episodios.Add(Ep(TenantA, nn.Id, EpisodioTipo.Urgencias, EpisodioEstado.Cancelled));
+        db.Episodios.Add(Ep(TenantA, nn.Id, EpisodioTipo.Urgencias, EpisodioEstado.EnteredInError));
+        db.Episodios.Add(Ep(TenantA, nn.Id, EpisodioTipo.Urgencias, EpisodioEstado.Arrived, activo: false));
+        db.Episodios.Add(Ep(TenantA, nn.Id, EpisodioTipo.Hospitalizacion, EpisodioEstado.InProgress));
+        await db.SaveChangesAsync();
+        var svc = Svc(db, TenantA);
+
+        Assert.False(await svc.NnConEpisodioUrgenciasAbiertoAsync(nn.Id));
+        Assert.True(await svc.DesactivarAsync(nn.Id, Actor));
+        using var check = NewCtx(nameof(C2_1_NN_con_episodios_cerrados_anulados_o_de_otro_tipo_se_desactiva_como_hoy), TenantA);
+        Assert.False((await check.Pacientes.AsNoTracking().SingleAsync()).Activo);
+    }
+
+    [Fact]
+    public async Task C2_1_no_regresion_paciente_no_NN_con_urgencias_abierto_se_desactiva_como_antes()
+    {
+        using var db = NewCtx(nameof(C2_1_no_regresion_paciente_no_NN_con_urgencias_abierto_se_desactiva_como_antes), TenantA);
+        var p = Pac(TenantA, "CC", "3002", "PACIENTE TEST");
+        db.Pacientes.Add(p);
+        db.Episodios.Add(Ep(TenantA, p.Id, EpisodioTipo.Urgencias, EpisodioEstado.InProgress));
+        await db.SaveChangesAsync();
+        var svc = Svc(db, TenantA);
+
+        Assert.False(await svc.NnConEpisodioUrgenciasAbiertoAsync(p.Id));
+        Assert.True(await svc.DesactivarAsync(p.Id, Actor));
+        Assert.True(await svc.DesactivarAsync(p.Id, Actor));
+        Assert.False(await svc.DesactivarAsync(Guid.NewGuid(), Actor));
+        using var check = NewCtx(nameof(C2_1_no_regresion_paciente_no_NN_con_urgencias_abierto_se_desactiva_como_antes), TenantA);
+        Assert.False((await check.Pacientes.AsNoTracking().SingleAsync()).Activo);
+    }
+
+    [Fact]
+    public async Task C2_1_aislamiento_el_NN_del_tenant_B_no_se_desactiva_ni_se_consulta_desde_A()
+    {
+        var nombre = nameof(C2_1_aislamiento_el_NN_del_tenant_B_no_se_desactiva_ni_se_consulta_desde_A);
+        using (var dbB = NewCtx(nombre, TenantB))
+        {
+            var nnB = Pac(TenantB, "NN", "NN-2026-00100", "NN NN-2026-00100");
+            dbB.Pacientes.Add(nnB);
+            dbB.Episodios.Add(Ep(TenantB, nnB.Id, EpisodioTipo.Urgencias, EpisodioEstado.Arrived));
+            await dbB.SaveChangesAsync();
+            using var dbA = NewCtx(nombre, TenantA);
+            var svcA = Svc(dbA, TenantA);
+            Assert.False(await svcA.NnConEpisodioUrgenciasAbiertoAsync(nnB.Id));
+            Assert.False(await svcA.DesactivarAsync(nnB.Id, Actor));
+            Assert.True(await Svc(dbB, TenantB).NnConEpisodioUrgenciasAbiertoAsync(nnB.Id));
+        }
+    }
 }

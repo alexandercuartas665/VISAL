@@ -91,8 +91,8 @@ public class EpisodioIngresoCamaTests
 
         Assert.Equal(EpisodioService.MsgHospitalizacionSoloIngresoCama, (await Assert.ThrowsAsync<InvalidOperationException>(() =>
             m.K.Episodios.CerrarAsync(Ingreso(m.Padre.Id), false))).Message);
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            CerrarPorIngresoAsync(m, hijo.Id, Ingreso(m.Padre.Id, EpisodioTipoEgreso.AltaMedica)));
+        Assert.Equal(EpisodioService.MsgIngresoCamaSoloHospitalizacion, (await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            CerrarPorIngresoAsync(m, hijo.Id, Ingreso(m.Padre.Id, EpisodioTipoEgreso.AltaMedica)))).Message);
         Assert.Equal(EpisodioEstado.InProgress, m.K.Episodio(m.Padre.Id).Estado);
     }
 

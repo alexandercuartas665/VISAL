@@ -19,14 +19,12 @@ public class TriajeAbreviadoTests
     }
 
     [Fact]
-    public void Todos_los_colores_tienen_nivel_etiqueta_y_color_de_pantalla()
+    public void Todos_los_colores_tienen_nivel_y_etiqueta()
     {
         Assert.Equal(Enum.GetValues<ColorAbreviado>(), TriajeAbreviado.Colores);
         foreach (var c in Enum.GetValues<ColorAbreviado>())
         {
             Assert.InRange(TriajeAbreviado.Nivel(c), 1, 5);
-            Assert.Matches("^#[0-9a-f]{6}$", TriajeAbreviado.Hex(c));
-            Assert.NotEqual("#6b7280", TriajeAbreviado.Hex(c));
             Assert.Equal(c.ToString().ToUpperInvariant(), TriajeAbreviado.Etiqueta(c));
         }
     }

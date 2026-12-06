@@ -14,6 +14,11 @@ public static class PacienteNn
 
     public const string MsgSoloUrgencias = "El tipo de documento NN solo lo crea Urgencias.";
 
+    /// <summary>Cierre de la Ola 8, C2.1 (O1 de la 8F, Q-C-2 a): un NN con un episodio de urgencias abierto no se
+    /// desactiva desde Admision.</summary>
+    public const string MsgNnConEpisodioAbierto =
+        "Este paciente NN tiene un episodio de urgencias abierto; Urgencias lo inactiva al reconciliarlo o cancelarlo.";
+
     /// <summary>true si el tipo de documento es NN (sin distinguir mayusculas ni espacios).</summary>
     public static bool Es(string? tipoDocumento) =>
         tipoDocumento is not null && string.Equals(tipoDocumento.Trim(), Tipo, StringComparison.OrdinalIgnoreCase);

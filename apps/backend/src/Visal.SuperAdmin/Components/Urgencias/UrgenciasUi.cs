@@ -106,7 +106,18 @@ internal static class UrgenciasUi
 
     /// <summary>8G (V3): con triaje abreviado vigente manda el color fijo del abreviado; si no, el color del nivel.</summary>
     public static string EstiloChip(string? nivelColor, ColorAbreviado? abreviado) =>
-        EstiloNivel(abreviado is ColorAbreviado c ? TriajeAbreviado.Hex(c) : nivelColor);
+        EstiloNivel(abreviado is ColorAbreviado c ? HexAbreviado(c) : nivelColor);
+
+    /// <summary>8G (O-8G-1, cierre C2): color de pantalla fijo del abreviado (no el del nivel del protocolo); vive en la
+    /// UI, Domain solo guarda el codigo del color.</summary>
+    public static string HexAbreviado(ColorAbreviado c) => c switch
+    {
+        ColorAbreviado.Rojo => "#dc2626",
+        ColorAbreviado.Amarillo => "#ca8a04",
+        ColorAbreviado.Verde => "#16a34a",
+        ColorAbreviado.Negro => "#111827",
+        _ => "#6b7280",
+    };
 
     /// <summary>8G (V3): "AMARILLO - abreviado" con triaje abreviado vigente; si no, el nivel ("N3 Urgencia").</summary>
     public static string TextoChip(int? nivel, string? nombre, ColorAbreviado? abreviado) =>

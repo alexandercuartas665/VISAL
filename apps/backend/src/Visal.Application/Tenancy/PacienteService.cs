@@ -435,10 +435,26 @@ public sealed class PacienteService : IPacienteService
         var p = await db.Pacientes.FirstOrDefaultAsync(x => x.Id == id, ct);
         if (p is null) { return false; }
         if (!p.Activo) { return true; }
+        // Cierre de la Ola 8, C2.1 (Q-C-2 a): un NN con su episodio de urgencias abierto lo inactiva Urgencias.
+        if (PacienteNn.Es(p.TipoDocumento) && await EpisodioUrgenciasAbiertoAsync(db, p.Id, ct))
+            throw new InvalidOperationException(PacienteNn.MsgNnConEpisodioAbierto);
         p.Activo = false;
         await db.SaveChangesAsync(ct);
         return true;
     }
+
+    public async Task<bool> NnConEpisodioUrgenciasAbiertoAsync(Guid id, CancellationToken ct = default)
+    {
+        using var db = _dbFactory.Create();
+        var tipo = await db.Pacientes.AsNoTracking().Where(x => x.Id == id).Select(x => x.TipoDocumento).FirstOrDefaultAsync(ct);
+        return PacienteNn.Es(tipo) && await EpisodioUrgenciasAbiertoAsync(db, id, ct);
+    }
+
+    /// <summary>Episodio de urgencias activo y no terminal del paciente (misma regla que la 8.1 para "abierto").</summary>
+    private static Task<bool> EpisodioUrgenciasAbiertoAsync(IApplicationDbContext db, Guid pacienteId, CancellationToken ct) =>
+        db.Episodios.AsNoTracking().AnyAsync(e => e.PacienteId == pacienteId && e.Tipo == EpisodioTipo.Urgencias && e.Activo
+            && e.Estado != EpisodioEstado.Finished && e.Estado != EpisodioEstado.Cancelled
+            && e.Estado != EpisodioEstado.EnteredInError, ct);
 
     public async Task<string?> UpdateTelefonoAsync(Guid pacienteId, string telefono, Guid actor, CancellationToken ct = default)
     {

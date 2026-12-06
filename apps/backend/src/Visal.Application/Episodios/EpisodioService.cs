@@ -235,6 +235,8 @@ public sealed class EpisodioService(
 
     public const string MsgHospitalizacionSoloIngresoCama =
         "El egreso a hospitalizacion lo registra el ingreso a cama del paciente; no se cierra con un egreso comun.";
+    /// <summary>Cierre de la Ola 8, C2 (O-C1-1): el ingreso a cama solo cierra con el egreso Hospitalizacion.</summary>
+    public const string MsgIngresoCamaSoloHospitalizacion = "El cierre por ingreso a cama usa el egreso Hospitalizacion.";
     public const string MsgIngresoCamaHijoInvalido =
         "El episodio de hospitalizacion indicado no es un hijo abierto de este episodio de urgencias.";
 
@@ -255,7 +257,7 @@ public sealed class EpisodioService(
         if (cmd.TipoEgreso == EpisodioTipoEgreso.Hospitalizacion && hijoIngresoCamaId is null)
             throw new InvalidOperationException(MsgHospitalizacionSoloIngresoCama);
         if (hijoIngresoCamaId is not null && cmd.TipoEgreso != EpisodioTipoEgreso.Hospitalizacion)
-            throw new InvalidOperationException("El cierre por ingreso a cama usa el egreso Hospitalizacion.");
+            throw new InvalidOperationException(MsgIngresoCamaSoloHospitalizacion);
         var errEgreso = EpisodioTransicionValidator.ValidarEgreso(e.Tipo, e.Estado, cmd.TipoEgreso, cmd.DestinoEgreso);
         if (errEgreso is not null) throw new InvalidOperationException(errEgreso);
         if (cmd.SaltarLimpieza && !tienePermisoSaltarLimpieza)

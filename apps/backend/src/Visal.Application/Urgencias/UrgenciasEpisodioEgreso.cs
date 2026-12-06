@@ -197,28 +197,36 @@ public sealed partial class UrgenciasEpisodioService
             var cerrar = vivas.Where(t => !sobreviven.Contains(t)).ToList();
             var alertasCerradas = cerrar.Count == 0 ? 0 : await UrgenciasAlertas.CerrarAsync(alertas, db, e.Id, MotivoCerrado, ct, [.. cerrar]);
 
+            // Ola 8D (U9): rol destino por sede para las alertas con destino (null = alerta de la unidad, como antes).
+            var politicaSede = await politicas.GetAsync(await SedeDelEpisodioAsync(db, e, ct), ct);
+            var aTrabajoSocial = await UrgenciasAlertas.DestinoAsync(db, politicaSede, UrgenciasAlertaPara.TrabajoSocial, log, ct);
+            var aPsiquiatria = await UrgenciasAlertas.DestinoAsync(db, politicaSede, UrgenciasAlertaPara.Psiquiatria, log, ct);
+            var aCalidad = await UrgenciasAlertas.DestinoAsync(db, politicaSede, UrgenciasAlertaPara.Calidad, log, ct);
+
             if (pendAvisoMenor)
                 await AlertaPendienteAsync(db, e, UrgenciasAlertaTipos.MenorSinAcompanante, AlertaSeveridad.Advertencia,
                     $"Menor sin acompanante - {e.Numero}", "Registrar el aviso a la autoridad del egreso.",
-                    new { para = UrgenciasAlertaPara.TrabajoSocial, avisoPendiente = true }, ct);
+                    new { para = UrgenciasAlertaPara.TrabajoSocial, avisoPendiente = true }, ct, aTrabajoSocial);
             if (pendViolencia)
                 await AlertaPendienteAsync(db, e, UrgenciasAlertaTipos.NotificacionObligatoria, AlertaSeveridad.Advertencia,
                     UrgenciasAlertas.TituloNotificacion, UrgenciasAlertas.TituloNotificacion,
-                    new { causa = UrgenciasAlertas.Causa(ingreso!), para = UrgenciasAlertaPara.Calidad, reportePendiente = true }, ct);
+                    new { causa = UrgenciasAlertas.Causa(ingreso!), para = UrgenciasAlertaPara.Calidad, reportePendiente = true }, ct, aCalidad);
 
             // G5 / G7: alertas de unidad creadas por el cierre (titulos neutros; la causa solo en el payload, D33).
             if (tipo == EpisodioTipoEgreso.Fallecimiento && cmd.CausaSospechosa)
                 await alertas.CrearSiNoExisteAsync(db, UrgenciasAlertas.Cmd(UrgenciasEgresoAlertaTipos.CausaSospechosa, AlertaSeveridad.Critica,
                     $"No liberar el cuerpo sin autorizacion judicial - {e.Numero}", "Cadena de custodia y aviso a Medicina Legal.", e,
-                    payload: new { para = UrgenciasAlertaPara.Calidad }), ct);
+                    payload: new { para = UrgenciasAlertaPara.Calidad }, destino: aCalidad), ct);
             if (suicida && tipo is EpisodioTipoEgreso.AltaVoluntaria or EpisodioTipoEgreso.Fuga or EpisodioTipoEgreso.Abandono)
             {
                 await alertas.CrearSiNoExisteAsync(db, UrgenciasAlertas.Cmd(UrgenciasEgresoAlertaTipos.SaludMental, AlertaSeveridad.Critica,
                     $"Seguimiento inmediato tras salida no prevista - {e.Numero}", "Aviso inmediato a Psiquiatria / salud mental.", e,
-                    payload: new { para = UrgenciasAlertaPara.Psiquiatria, causa = "conducta_suicida", tipoEgreso = tipo.ToString() }), ct);
+                    payload: new { para = UrgenciasAlertaPara.Psiquiatria, causa = "conducta_suicida", tipoEgreso = tipo.ToString() },
+                    destino: aPsiquiatria), ct);
                 await alertas.CrearSiNoExisteAsync(db, UrgenciasAlertas.Cmd(UrgenciasEgresoAlertaTipos.TrabajoSocial, AlertaSeveridad.Critica,
                     $"Seguimiento inmediato tras salida no prevista - {e.Numero}", "Aviso inmediato a Trabajo Social.", e,
-                    payload: new { para = UrgenciasAlertaPara.TrabajoSocial, causa = "conducta_suicida", tipoEgreso = tipo.ToString() }), ct);
+                    payload: new { para = UrgenciasAlertaPara.TrabajoSocial, causa = "conducta_suicida", tipoEgreso = tipo.ToString() },
+                    destino: aTrabajoSocial), ct);
             }
 
             // G15: datos sin columna.
@@ -285,11 +293,14 @@ public sealed partial class UrgenciasEpisodioService
         if (!ok) throw new InvalidOperationException($"{que} debe ser un consentimiento cerrado de una historia clinica del paciente.");
     }
 
-    /// <summary>Deja viva la alerta pendiente del cierre (la crea si no existe) y marca su destino en el payload.</summary>
+    /// <summary>
+    /// Deja viva la alerta pendiente del cierre (la crea si no existe) y marca su destino en el payload. Ola 8D (U9): si la
+    /// alerta ya existia (nacio con el ingreso), la Capa 20 no permite cambiar DestinatarioRol: el rol queda en el payload.
+    /// </summary>
     private async Task AlertaPendienteAsync(IApplicationDbContext db, Episodio e, string tipo, AlertaSeveridad severidad, string titulo, string detalle,
-        object payload, CancellationToken ct)
+        object payload, CancellationToken ct, UrgenciasAlertas.DestinoAlerta? destino = null)
     {
-        var cmd = UrgenciasAlertas.Cmd(tipo, severidad, titulo, detalle, e, payload: payload);
+        var cmd = UrgenciasAlertas.Cmd(tipo, severidad, titulo, detalle, e, payload: payload, destino: destino);
         var r = await alertas.CrearSiNoExisteAsync(db, cmd, ct);
         if (!r.Creada) await alertas.ActualizarPayloadAsync(db, r.AlertaId, cmd.PayloadJson, ct);
     }

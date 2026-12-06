@@ -27,10 +27,14 @@ public interface ISaturacionService
     /// <summary>
     /// Declaracion manual (urgencias.saturacion). Motivo obligatorio; acciones libres sin datos de paciente (F8). Ola 8B-2:
     /// Negra con codigoAutorizacion (N6); bajar desde Negra con tienePermisoAutorizarNegra (Q3). usuarioId = quien declara
-    /// (consume el codigo; no puede ser quien lo genero).
+    /// (consume el codigo; no puede ser quien lo genero). Ola 8D (U15): checklistMarcados = items del checklist institucional
+    /// del nivel (politica de la sede) marcados en la pantalla; se guardan con su texto literal junto a las acciones libres.
     /// </summary>
     Task<EventoSaturacionDto> DeclararAsync(Guid unidadLocationId, SaturacionNivel nivel, string? motivo, IReadOnlyList<string>? acciones, Guid usuarioId,
-        bool tienePermiso, string? codigoAutorizacion = null, bool tienePermisoAutorizarNegra = false, CancellationToken ct = default);
+        bool tienePermiso, string? codigoAutorizacion = null, bool tienePermisoAutorizarNegra = false, IReadOnlyList<string>? checklistMarcados = null,
+        CancellationToken ct = default);
+    /// <summary>Ola 8D (U15): checklist institucional del nivel segun la politica de la sede de la unidad (vacio si no hay).</summary>
+    Task<IReadOnlyList<string>> ChecklistAsync(Guid unidadLocationId, SaturacionNivel nivel, CancellationToken ct = default);
     /// <summary>null = sin declaracion (Verde implicito).</summary>
     Task<EventoSaturacionDto?> GetVigenteAsync(Guid unidadLocationId, CancellationToken ct = default);
     /// <summary>Niveles del dia (hora de Colombia) de la unidad, recientes primero, incluido el vigente aunque empezara antes.</summary>
@@ -75,8 +79,16 @@ public sealed class SaturacionService(
         return await CalcularAsync(db, unidad.Id, politica, ct, clock.GetUtcNow());
     }
 
+    public async Task<IReadOnlyList<string>> ChecklistAsync(Guid unidadLocationId, SaturacionNivel nivel, CancellationToken ct = default)
+    {
+        using var db = dbFactory.Create();
+        var unidad = await UnidadAsync(db, unidadLocationId, ct);
+        return (await PoliticaAsync(db, unidad, ct)).ChecklistSaturacion(nivel);
+    }
+
     public async Task<EventoSaturacionDto> DeclararAsync(Guid unidadLocationId, SaturacionNivel nivel, string? motivo, IReadOnlyList<string>? acciones,
-        Guid usuarioId, bool tienePermiso, string? codigoAutorizacion = null, bool tienePermisoAutorizarNegra = false, CancellationToken ct = default)
+        Guid usuarioId, bool tienePermiso, string? codigoAutorizacion = null, bool tienePermisoAutorizarNegra = false,
+        IReadOnlyList<string>? checklistMarcados = null, CancellationToken ct = default)
     {
         if (!tienePermiso) throw new InvalidOperationException("Declarar la saturacion requiere el permiso urgencias.saturacion.");
         // N6: sin codigo (o sin el servicio de Autorizaciones) la Negra se rechaza, fail-closed.
@@ -85,13 +97,16 @@ public sealed class SaturacionService(
         if (!Enum.IsDefined(nivel)) throw new InvalidOperationException("Nivel de saturacion invalido.");
         var m = Txt(motivo);
         if (m is null || m.Length < MotivoMin) throw new InvalidOperationException($"Indica el motivo de la declaracion (minimo {MotivoMin} caracteres).");
-        var accionesJson = AccionesJson(acciones);
+        AccionesJson(acciones);   // validacion temprana de las acciones libres (tope y largo)
         Guid id;
         using (var db = dbFactory.Create())
         {
             await using var tx = await db.Database.BeginTransactionAsync(ct);
             var unidad = await UnidadAsync(db, unidadLocationId, ct);
             var politica = await PoliticaAsync(db, unidad, ct);
+            // Ola 8D (U15, P6): lo marcado debe ser del checklist del nivel; se guarda con el texto de la politica y cuenta en el tope.
+            var marcados = ChecklistMarcados(politica, nivel, checklistMarcados);
+            var accionesJson = AccionesJson([.. marcados, .. acciones ?? []]);
             var vigente = await VigenteAsync(db, unidad.Id, ct);
             var actual = vigente?.Nivel ?? SaturacionNivel.Verde;
             if (nivel == actual) throw new InvalidOperationException($"La unidad ya esta en nivel {Nombre(actual)}.");
@@ -102,7 +117,7 @@ public sealed class SaturacionService(
             if (actual == SaturacionNivel.Negra && nivel < actual && !tienePermisoAutorizarNegra) throw new InvalidOperationException(MsgLevantarNegra);
             var calculo = await CalcularAsync(db, unidad.Id, politica, ct, clock.GetUtcNow());
             id = await DeclararCoreAsync(db, unidad, vigente, nivel, m, accionesJson, automatico: false, usuarioId, calculo, ct,
-                nivel == SaturacionNivel.Negra ? codigoAutorizacion : null);
+                nivel == SaturacionNivel.Negra ? codigoAutorizacion : null, marcados.Count);
             await tx.CommitAsync(ct);
         }
         return (await GetAsync(id, ct))!;
@@ -164,7 +179,8 @@ public sealed class SaturacionService(
 
     /// <summary>Cierra la vigente (si hay) y abre la nueva en la transaccion del llamador; alerta de unidad y auditoria.</summary>
     private async Task<Guid> DeclararCoreAsync(IApplicationDbContext db, Location unidad, EventoSaturacion? vigente, SaturacionNivel nivel, string? motivo,
-        string? accionesJson, bool automatico, Guid? usuarioId, SaturacionCalculoDto calculo, CancellationToken ct, string? codigoNegra = null)
+        string? accionesJson, bool automatico, Guid? usuarioId, SaturacionCalculoDto calculo, CancellationToken ct, string? codigoNegra = null,
+        int checklistMarcados = 0)
     {
         var tenantId = EpisodiosDb.Tenant(tenant);
         var ahora = clock.GetUtcNow();
@@ -218,7 +234,7 @@ public sealed class SaturacionService(
         audit.Auditar(db, tenant, "urgencias.saturacion_declarar", nameof(EventoSaturacion), evento.Id, new { Nivel = anterior.ToString(), VigenteId = vigente?.Id },
             new { Nivel = nivel.ToString(), UnidadLocationId = unidad.Id, Automatico = automatico, calculo.OcupacionPct, calculo.PacientesEnEspera,
                 Acciones = accionesJson is null ? 0 : JsonSerializer.Deserialize<List<string>>(accionesJson)!.Count,
-                AutorizadoPor = autorizadoPor, LevantaNegra = anterior == SaturacionNivel.Negra && nivel < anterior },
+                AutorizadoPor = autorizadoPor, LevantaNegra = anterior == SaturacionNivel.Negra && nivel < anterior, ChecklistMarcados = checklistMarcados },
             tenantId, evento.Motivo);
         await db.SaveChangesAsync(ct);
         return evento.Id;
@@ -268,6 +284,20 @@ public sealed class SaturacionService(
 
     private async Task<UrgenciasPolicyDto> PoliticaAsync(IApplicationDbContext db, Location unidad, CancellationToken ct) =>
         await UrgenciasEpisodioService.SedeDeAsync(db, unidad, ct) is Guid sede ? await politicas.GetAsync(sede, ct) : await politicas.GetDelTenantAsync(ct);
+
+    public static string MsgChecklistFuera(SaturacionNivel nivel) =>
+        $"Hay acciones marcadas que no estan en el checklist de {Nombre(nivel)} de la politica de la sede.";
+
+    /// <summary>Ola 8D (U15): items marcados, validados contra el checklist del nivel y con el texto literal de la politica.</summary>
+    internal static List<string> ChecklistMarcados(UrgenciasPolicyDto politica, SaturacionNivel nivel, IReadOnlyList<string>? marcados)
+    {
+        var pedidos = (marcados ?? []).Select(x => x?.Trim()).Where(x => !string.IsNullOrEmpty(x)).Select(x => x!)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (pedidos.Count == 0) return [];
+        var checklist = politica.ChecklistSaturacion(nivel);
+        if (pedidos.Any(p => !checklist.Contains(p, StringComparer.OrdinalIgnoreCase))) throw new InvalidOperationException(MsgChecklistFuera(nivel));
+        return checklist.Where(i => pedidos.Contains(i, StringComparer.OrdinalIgnoreCase)).ToList();
+    }
 
     /// <summary>F8: lista libre de acciones (una por linea en la pantalla); sin datos de paciente. null si no hay.</summary>
     internal static string? AccionesJson(IReadOnlyList<string>? acciones)

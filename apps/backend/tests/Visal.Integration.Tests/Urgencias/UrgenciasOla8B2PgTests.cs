@@ -99,7 +99,7 @@ public sealed class UrgenciasOla8B2PgTests(EpisodiosPgFixture fx) : IClassFixtur
         var triaje = new TriajeService(conFalla, tenant, audit, reloj, s.Episodios, protocolos, politicas, alertas, autorizaciones);
         var saturacion = new SaturacionService(conFalla, tenant, audit, reloj, politicas, alertas, autorizaciones);
         var codigos = new CodigoActivacionService(s.Factory, tenant, audit, reloj, politicas, alertas, s.Ubicaciones,
-            new CodigoActivacionNotifierPendiente(NullLogger<CodigoActivacionNotifierPendiente>.Instance), NullLogger<CodigoActivacionService>.Instance);
+            NotificadorCodigoNulo.Instancia, NullLogger<CodigoActivacionService>.Instance);
         return new Montaje(s, reloj, tenant, audit, alertas, politicas, urg, protocolos, autorizaciones, triaje, saturacion, codigos, falla);
     }
 

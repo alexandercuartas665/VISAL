@@ -23,7 +23,8 @@ public sealed record CodigoChecklistItemDto(string Hito, int? ObjetivoMin, bool 
 /// <summary>
 /// Ola 5A (F5, Q6 diferido): puerto de la notificacion WhatsApp de un codigo activado. Best-effort: el servicio lo llama
 /// FUERA de la transaccion y solo si la politica de la sede tiene NotificarCodigosWhatsApp; una excepcion nunca aborta
-/// la activacion. Sin datos del paciente ni telefonos. Los destinatarios por sede son decision del USUARIO (URG-PA).
+/// la activacion. Sin datos del paciente ni telefonos. Ola 8D (U14): destinatarios por sede en la politica e
+/// implementacion real en segundo plano (CodigoActivacionNotifierWhatsApp).
 /// </summary>
 public interface ICodigoActivacionNotifier
 {

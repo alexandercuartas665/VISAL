@@ -81,6 +81,22 @@ public sealed class UrgenciasPolicyService(
         {
             throw new InvalidOperationException("El rol al que se escalan las alertas no existe en esta empresa.");
         }
+        // Ola 8D (U9, P3): rol destino existente, del tenant (query filter) y activo.
+        foreach (var (rolDestino, destino) in new[] { (dto.RolTrabajoSocialId, "Trabajo Social"), (dto.RolPsiquiatriaId, "Psiquiatria"), (dto.RolCalidadId, "Calidad") })
+        {
+            if (rolDestino is Guid r && !await db.Roles.AnyAsync(x => x.Id == r && x.Activo, ct))
+            {
+                throw new InvalidOperationException(MsgRolDestino(destino));
+            }
+        }
+        // Ola 8D (U14, P4): los codigos de cada destinatario deben ser del catalogo del tenant.
+        if (UrgenciasPolicyValidator.LeerDestinatariosWhatsApp(dto.CodigosWhatsAppDestinatariosJson) is { Count: > 0 } dest
+            && dest.SelectMany(d => d.Tipos).Distinct(StringComparer.OrdinalIgnoreCase).ToList() is { Count: > 0 } tipos)
+        {
+            var catalogo = await db.CodigoActivacionTipos.AsNoTracking().Select(t => t.Codigo).ToListAsync(ct);
+            var faltan = tipos.Where(t => !catalogo.Contains(t, StringComparer.OrdinalIgnoreCase)).ToList();
+            if (faltan.Count > 0) { throw new InvalidOperationException($"Codigos que no estan en el catalogo: {string.Join(", ", faltan)}."); }
+        }
 
         var fila = await db.UrgenciasPolicies.FirstOrDefaultAsync(p => p.SucursalId == dto.SucursalId, ct);
         var nueva = fila is null;
@@ -90,9 +106,14 @@ public sealed class UrgenciasPolicyService(
             db.UrgenciasPolicies.Add(fila);
         }
         var antes = nueva ? null : Configuracion(fila);
+        var antesDestinatarios = fila.CodigosWhatsAppDestinatariosJson;
         Copiar(dto, fila);
         var despues = Configuracion(fila);
-        if (!nueva && Equals(antes, despues)) { return UrgenciasPolicyDto.Desde(fila, dto.SucursalNombre, Origen(fila)); }
+        // La auditoria lleva los telefonos enmascarados (Q-8D-8); la comparacion usa el JSON completo.
+        if (!nueva && Equals(antes, despues) && antesDestinatarios == fila.CodigosWhatsAppDestinatariosJson)
+        {
+            return UrgenciasPolicyDto.Desde(fila, dto.SucursalNombre, Origen(fila));
+        }
         // Ola 8B-2 (Q4): con la politica en produccion no se cambia nada; primero se quita de produccion (auditado).
         if (!nueva && fila.HabilitadoProduccion) { throw new InvalidOperationException(MsgHabilitadaEnProduccion); }
 
@@ -171,6 +192,8 @@ public sealed class UrgenciasPolicyService(
         return UrgenciasPolicyDto.Desde(fila, nombre, Origen(fila));
     }
 
+    public static string MsgRolDestino(string destino) => $"El rol elegido para {destino} no existe o esta inactivo.";
+
     public const string MsgHabilitadaEnProduccion = "La politica esta habilitada en produccion: quitala de produccion antes de cambiarla.";
 
     public const string ErrorProduccionSinProtocolo =
@@ -215,7 +238,48 @@ public sealed class UrgenciasPolicyService(
         p.CodigosChecklistJson = string.IsNullOrWhiteSpace(d.CodigosChecklistJson) ? null : d.CodigosChecklistJson.Trim();
         p.TableroRefrescoSeg = d.TableroRefrescoSeg;
         p.HospitalesDesvioJson = NormalizarHospitales(d.HospitalesDesvioJson);
+        // Ola 8D (U8, U9, U14, U15).
+        p.ReservaTraumaMin = d.ReservaTraumaMin;
+        p.RolTrabajoSocialId = d.RolTrabajoSocialId;
+        p.RolPsiquiatriaId = d.RolPsiquiatriaId;
+        p.RolCalidadId = d.RolCalidadId;
+        p.CodigosWhatsAppDestinatariosJson = NormalizarDestinatarios(d.CodigosWhatsAppDestinatariosJson);
+        p.SaturacionChecklistJson = NormalizarChecklist(d.SaturacionChecklistJson);
     }
+
+    /// <summary>Ola 8D (U14): nombres y telefonos recortados, tipos sin vacios; lista vacia = null; forma invalida se deja para el validador.</summary>
+    private static string? NormalizarDestinatarios(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        var lista = UrgenciasPolicyValidator.LeerDestinatariosWhatsApp(json);
+        if (lista is null) return json.Trim();
+        if (lista.Count == 0) return null;
+        return System.Text.Json.JsonSerializer.Serialize(lista.Select(x => new { nombre = x.Nombre.Trim(), telefono = x.Telefono.Trim(), tipos = x.Tipos }));
+    }
+
+    /// <summary>Ola 8D (U15): items recortados, niveles sin items fuera; sin niveles = null; forma invalida se deja para el validador.</summary>
+    private static string? NormalizarChecklist(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        var mapa = UrgenciasPolicyValidator.LeerSaturacionChecklist(json);
+        if (mapa is null) return json.Trim();
+        var limpio = UrgenciasPolicyValidator.SaturacionChecklistNiveles.Where(mapa.ContainsKey)
+            .Select(n => (n, items: mapa[n].Select(i => i.Trim()).ToList())).Where(x => x.items.Count > 0)
+            .ToDictionary(x => x.n, x => x.items);
+        return limpio.Count == 0 ? null : System.Text.Json.JsonSerializer.Serialize(limpio);
+    }
+
+    /// <summary>Q-8D-8: telefono enmascarado (ultimos 4 digitos) para auditoria y pantalla.</summary>
+    public static string Enmascarar(string? telefono)
+    {
+        var t = telefono?.Trim() ?? "";
+        return t.Length <= 4 ? new string('*', t.Length) : new string('*', t.Length - 4) + t[^4..];
+    }
+
+    private static string? DestinatariosAuditables(string? json) =>
+        UrgenciasPolicyValidator.LeerDestinatariosWhatsApp(json) is { Count: > 0 } l
+            ? string.Join("; ", l.Select(x => $"{x.Nombre.Trim()} {Enmascarar(x.Telefono)} [{string.Join(",", x.Tipos)}]"))
+            : null;
 
     /// <summary>Lista recortada; vacia = null. Un JSON que no es lista se deja tal cual para que el validador lo rechace.</summary>
     private static string? NormalizarHospitales(string? json)
@@ -235,13 +299,16 @@ public sealed class UrgenciasPolicyService(
         p.KpiUmbralesJson, p.OverrideRequiereSegundoUsuario, p.OverrideMinChars, p.EscalarAlertaSinAcuseMin, p.EscalarAlertaARolId,
         p.NnProlongadoHoras, p.PrealertaSinLlegadaMin, p.SeguirReevaluandoEnAtencion, p.SaturacionAmarillaPct, p.SaturacionRojaPct,
         p.SaturacionNegraPct, p.SaturacionAutomatica, p.WorkerIntervaloSeg, p.NotificarCodigosWhatsApp, p.CodigosChecklistJson, p.TableroRefrescoSeg,
-        p.HospitalesDesvioJson);
+        p.HospitalesDesvioJson, p.ReservaTraumaMin, p.RolTrabajoSocialId, p.RolPsiquiatriaId, p.RolCalidadId,
+        DestinatariosAuditables(p.CodigosWhatsAppDestinatariosJson), p.SaturacionChecklistJson);
 
     private sealed record ConfiguracionPolicy(bool HabilitadoProduccion, bool PermitirProtocoloNoAprobado, int NivelCriticoMax,
         int CriticoSinUbicacionMin, bool OrdenNivelesAscendente, string KpiUmbralesJson, bool OverrideRequiereSegundoUsuario, int OverrideMinChars,
         int EscalarAlertaSinAcuseMin, Guid? EscalarAlertaARolId, int NnProlongadoHoras, int PrealertaSinLlegadaMin, bool SeguirReevaluandoEnAtencion,
         decimal SaturacionAmarillaPct, decimal SaturacionRojaPct, decimal SaturacionNegraPct, bool SaturacionAutomatica, int WorkerIntervaloSeg,
-        bool NotificarCodigosWhatsApp, string? CodigosChecklistJson, int TableroRefrescoSeg, string? HospitalesDesvioJson);
+        bool NotificarCodigosWhatsApp, string? CodigosChecklistJson, int TableroRefrescoSeg, string? HospitalesDesvioJson,
+        int? ReservaTraumaMin, Guid? RolTrabajoSocialId, Guid? RolPsiquiatriaId, Guid? RolCalidadId, string? CodigosWhatsAppDestinatarios,
+        string? SaturacionChecklistJson);
 
     private void Guardar(Guid tid, string key, UrgenciasPolicyDto dto)
     {

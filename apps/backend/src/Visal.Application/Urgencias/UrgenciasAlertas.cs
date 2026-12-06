@@ -1,4 +1,7 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Visal.Application.AlertasClinicas;
 using Visal.Application.Common;
 using Visal.Domain.Entities;
@@ -16,9 +19,40 @@ internal static class UrgenciasAlertas
     internal const string TituloNotificacion = "Notificacion obligatoria pendiente";
 
     internal static CrearAlertaCmd Cmd(string tipo, AlertaSeveridad severidad, string titulo, string? detalle, Episodio e,
-        Guid? referenciaId = null, string? referenciaTipo = null, object? payload = null) =>
+        Guid? referenciaId = null, string? referenciaTipo = null, object? payload = null, DestinoAlerta? destino = null) =>
         new(AlertaModulo.Urgencias, tipo, severidad, titulo, detalle, e.Id, e.PacienteId, e.UnidadActualId, referenciaId, referenciaTipo,
-            payload is null ? null : JsonSerializer.Serialize(payload), null, null);
+            Payload(payload, destino), destino?.Rol, null);
+
+    /// <summary>Ola 8D (U9): rol del tenant que recibe la alerta (DestinatarioRol de la Capa 20 + payload.rolId / payload.rol).</summary>
+    internal sealed record DestinoAlerta(Guid RolId, string Rol);
+
+    private static string? Payload(object? payload, DestinoAlerta? destino)
+    {
+        if (destino is null) return payload is null ? null : JsonSerializer.Serialize(payload);
+        var nodo = (payload is null ? null : JsonSerializer.SerializeToNode(payload) as JsonObject) ?? [];
+        nodo["rolId"] = destino.RolId;
+        nodo["rol"] = destino.Rol;
+        return nodo.ToJsonString();
+    }
+
+    /// <summary>
+    /// Ola 8D (U9, P3): rol configurado en la politica de la sede para el destino (TrabajoSocial, Psiquiatria, Calidad).
+    /// null = alerta de la unidad, como antes. Un rol inactivado despues de guardarse sigue recibiendo la alerta con su
+    /// nombre; el log solo lleva el id del rol.
+    /// </summary>
+    internal static async Task<DestinoAlerta?> DestinoAsync(IApplicationDbContext db, UrgenciasPolicyDto politica, string para, ILogger? log,
+        CancellationToken ct)
+    {
+        if (politica.RolDestino(para) is not Guid rolId) return null;
+        var rol = await db.Roles.AsNoTracking().Where(r => r.Id == rolId).Select(r => new { r.Nombre, r.Activo }).FirstOrDefaultAsync(ct);
+        if (rol is null)
+        {
+            log?.LogWarning("Urgencias: el rol destino {RolId} ({Para}) no existe; la alerta queda de la unidad.", rolId, para);
+            return null;
+        }
+        if (!rol.Activo) log?.LogInformation("Urgencias: el rol destino {RolId} ({Para}) esta inactivo; la alerta se le asigna igual.", rolId, para);
+        return new DestinoAlerta(rolId, rol.Nombre);
+    }
 
     /// <summary>
     /// Alertas que dependen de los flags del ingreso: menor sin acompanante (abre/cierra con el flag) y notificacion

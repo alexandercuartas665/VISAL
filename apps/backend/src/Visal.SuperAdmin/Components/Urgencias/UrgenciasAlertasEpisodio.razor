@@ -29,7 +29,8 @@
             var viva = a.Estado is AlertaEstado.Abierta or AlertaEstado.Escalada;
             <div class="urg-alerta urg-alerta-@((int)a.Severidad) @(viva ? "" : "urg-alerta-off")" data-testid="urg-alerta">
                 <div class="urg-alerta-h">
-                    <span><b>@a.Titulo</b> <span class="urg-chip">@UrgenciasUi.Severidad(a.Severidad)</span> <span class="urg-chip">@UrgenciasUi.EstadoAlerta(a.Estado)</span></span>
+                    <span><b>@a.Titulo</b> <span class="urg-chip">@UrgenciasUi.Severidad(a.Severidad)</span> <span class="urg-chip">@UrgenciasUi.EstadoAlerta(a.Estado)</span>
+                        @if (UrgenciasUi.RolDestino(a) is { } rolDestino) { <span class="urg-chip" data-testid="urg-alerta-para">Para: @rolDestino</span> }</span>
                     <small class="text-muted">@UrgenciasUi.FechaHora(a.CreadaEn)</small>
                 </div>
                 @if (!string.IsNullOrWhiteSpace(a.Detalle) && a.Detalle != a.Titulo) { <div>@a.Detalle</div> }

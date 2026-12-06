@@ -62,7 +62,7 @@ internal sealed class UrgenciasConfigTestKit
         Politicas = new UrgenciasPolicyService(Factory, Tenant, Cache, audit, Aprobacion);
         Protocolos = new ProtocoloTriajeService(Factory, Tenant, audit, Clock, Aprobacion, Politicas);
         Codigos = new CodigoActivacionService(Factory, Tenant, audit, Clock, Politicas, new AlertaClinicaService(Factory, Tenant, audit, Clock),
-            new EpisodioUbicacionService(Factory, Tenant, audit, Clock), new CodigoActivacionNotifierPendiente(NullLogger<CodigoActivacionNotifierPendiente>.Instance),
+            new EpisodioUbicacionService(Factory, Tenant, audit, Clock), NotificadorCodigoNulo.Instancia,
             NullLogger<CodigoActivacionService>.Instance);
     }
 

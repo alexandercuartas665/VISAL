@@ -225,8 +225,8 @@ public static class DependencyInjection
         services.AddScoped<Urgencias.IUrgenciasPolicyService, Urgencias.UrgenciasPolicyService>();
         services.AddScoped<Urgencias.IProtocoloTriajeService, Urgencias.ProtocoloTriajeService>();
         services.AddScoped<Urgencias.ICodigoActivacionService, Urgencias.CodigoActivacionService>();
-        // Capa 8 Ola 5A (F5): puerto WhatsApp de codigos; sin destinatarios configurados solo registra (decision del USUARIO).
-        services.AddScoped<Urgencias.ICodigoActivacionNotifier, Urgencias.CodigoActivacionNotifierPendiente>();
+        // Capa 8 Ola 5A (F5) / Ola 8D (U14, P5): notificacion WhatsApp real de codigos, en segundo plano y best-effort.
+        services.AddScoped<Urgencias.ICodigoActivacionNotifier, Urgencias.CodigoActivacionNotifierWhatsApp>();
         // Capa 8 Ola 5A (F6, F10): saturacion de la unidad.
         services.AddScoped<Urgencias.ISaturacionService, Urgencias.SaturacionService>();
         // Capa 8 Ola 3A: episodio de urgencias (prealerta, llegada, box, NN) y tablero, sobre la Fase 8.1.

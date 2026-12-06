@@ -72,7 +72,10 @@ public sealed record UrgenciasPolicyDto(
     decimal SaturacionAmarillaPct, decimal SaturacionRojaPct, decimal SaturacionNegraPct, bool SaturacionAutomatica, int WorkerIntervaloSeg,
     bool NotificarCodigosWhatsApp, string? CodigosChecklistJson, int TableroRefrescoSeg,
     // Ola 8B-2 (U10, D-4A-8: opcional al final): ["hospital", ...] de desvio con saturacion Negra.
-    string? HospitalesDesvioJson = null)
+    string? HospitalesDesvioJson = null,
+    // Ola 8D (U8, U9, U14, U15; opcionales al final): null = como antes de la 8D.
+    int? ReservaTraumaMin = null, Guid? RolTrabajoSocialId = null, Guid? RolPsiquiatriaId = null, Guid? RolCalidadId = null,
+    string? CodigosWhatsAppDestinatariosJson = null, string? SaturacionChecklistJson = null)
 {
     /// <summary>Defaults del doc 3 seccion 9 (los de la entidad), sin fila.</summary>
     public static UrgenciasPolicyDto Defaults(Guid? sucursalId = null) => Desde(new UrgenciasPolicy { Id = Guid.Empty, SucursalId = sucursalId }, null, UrgenciasPolicyOrigen.Defaults);
@@ -83,7 +86,24 @@ public sealed record UrgenciasPolicyDto(
         p.KpiUmbralesJson, p.OverrideRequiereSegundoUsuario, p.OverrideMinChars, p.EscalarAlertaSinAcuseMin, p.EscalarAlertaARolId,
         p.NnProlongadoHoras, p.PrealertaSinLlegadaMin, p.SeguirReevaluandoEnAtencion, p.SaturacionAmarillaPct, p.SaturacionRojaPct,
         p.SaturacionNegraPct, p.SaturacionAutomatica, p.WorkerIntervaloSeg, p.NotificarCodigosWhatsApp, p.CodigosChecklistJson, p.TableroRefrescoSeg,
-        p.HospitalesDesvioJson);
+        p.HospitalesDesvioJson, p.ReservaTraumaMin, p.RolTrabajoSocialId, p.RolPsiquiatriaId, p.RolCalidadId,
+        p.CodigosWhatsAppDestinatariosJson, p.SaturacionChecklistJson);
+
+    /// <summary>Ola 8D (U9): rol destino configurado para un destino de alerta (TrabajoSocial, Psiquiatria, Calidad); null = unidad.</summary>
+    public Guid? RolDestino(string para) => para switch
+    {
+        UrgenciasAlertaPara.TrabajoSocial => RolTrabajoSocialId,
+        UrgenciasAlertaPara.Psiquiatria => RolPsiquiatriaId,
+        UrgenciasAlertaPara.Calidad => RolCalidadId,
+        _ => null,
+    };
+
+    /// <summary>Ola 8D (U15): items del checklist institucional del nivel (vacio si no hay o el JSON no es valido).</summary>
+    public IReadOnlyList<string> ChecklistSaturacion(SaturacionNivel nivel) =>
+        Visal.Domain.Urgencias.UrgenciasPolicyValidator.LeerSaturacionChecklist(SaturacionChecklistJson) is { } m
+        && m.TryGetValue(nivel.ToString(), out var items)
+            ? items.Where(i => !string.IsNullOrWhiteSpace(i)).Select(i => i.Trim()).ToList()
+            : [];
 
     /// <summary>Ola 8B-2: nombres de la lista de desvio (vacia si no hay o el JSON no es una lista).</summary>
     public IReadOnlyList<string> HospitalesDesvio => LeerHospitales(HospitalesDesvioJson);

@@ -489,17 +489,3 @@ public sealed partial class CodigoActivacionService
     private static string? Txt(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
     private static string? Cortar(string? s) => s is { Length: > 2000 } ? s[..2000] : s;
 }
-
-/// <summary>
-/// F5 (Q6 diferido): implementacion que NO envia nada; deja constancia de que la sede pidio la notificacion y no hay
-/// destinatarios configurados (decision del USUARIO). Sin PHI ni telefonos en el log.
-/// </summary>
-public sealed class CodigoActivacionNotifierPendiente(ILogger<CodigoActivacionNotifierPendiente> log) : ICodigoActivacionNotifier
-{
-    public Task NotificarActivacionAsync(CodigoActivacionNotificacion n, CancellationToken ct = default)
-    {
-        log.LogInformation("Notificacion del codigo {CodigoId} ({Tipo}) pendiente de destinatarios: la sede {SucursalId} no tiene destinatarios configurados.",
-            n.CodigoId, n.Tipo, n.SucursalId);
-        return Task.CompletedTask;
-    }
-}

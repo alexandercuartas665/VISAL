@@ -9,6 +9,7 @@
 @inject IUrgenciasPolicyService Svc
 @inject IAprobacionClinicaService Aprobacion
 @inject IRolService Roles
+@inject ICodigoActivacionService CodigosSvc
 
 @*
     Capa 8 Ola 2B, wireframe C3 (doc 4 seccion 5.8): politica de urgencias por sede. Resolucion sede -> tenant ->
@@ -102,6 +103,27 @@
                         </select>
                     </label>
                 </div>
+                @* Ola 8D (U9): sin rol, la alerta queda de la unidad como antes. *@
+                <div class="urc-grid">
+                    <label>Rol que recibe las alertas de Trabajo Social
+                        <select class="form-select form-select-sm" @bind="_f.RolTrabajoSocial" data-testid="urc-rol-trabajo-social">
+                            <option value="">(alerta de la unidad)</option>
+                            @foreach (var r in _roles) { <option value="@r.Id">@r.Nombre</option> }
+                        </select>
+                    </label>
+                    <label>Rol que recibe las alertas de Psiquiatria
+                        <select class="form-select form-select-sm" @bind="_f.RolPsiquiatria" data-testid="urc-rol-psiquiatria">
+                            <option value="">(alerta de la unidad)</option>
+                            @foreach (var r in _roles) { <option value="@r.Id">@r.Nombre</option> }
+                        </select>
+                    </label>
+                    <label>Rol que recibe las alertas de Calidad
+                        <select class="form-select form-select-sm" @bind="_f.RolCalidad" data-testid="urc-rol-calidad">
+                            <option value="">(alerta de la unidad)</option>
+                            @foreach (var r in _roles) { <option value="@r.Id">@r.Nombre</option> }
+                        </select>
+                    </label>
+                </div>
             </div>
         </div>
 
@@ -125,6 +147,68 @@
                     <textarea class="form-control form-control-sm" rows="3" @bind="_f.HospitalesTxt" data-testid="urc-hospitales-desvio"
                               placeholder="@("Hospital Universitario del Valle\nClinica de la red 2")"></textarea>
                 </label>
+                @* Ola 8D (U8): vacio = la reserva vence con la prealerta, como antes. *@
+                <div class="urc-grid" style="margin-top:8px">
+                    <label>Tiempo maximo de un box reservado por un codigo (min)
+                        <input type="number" min="@UrgenciasPolicyValidator.ReservaTraumaMinMinimo" max="@UrgenciasPolicyValidator.ReservaTraumaMinMaximo"
+                               class="form-control form-control-sm" @bind="_f.ReservaTraumaMin" data-testid="urc-reserva-min"
+                               placeholder="Vacio = vence con la prealerta" />
+                    </label>
+                </div>
+
+                @* Ola 8D (U15): checklist institucional por nivel. *@
+                <div style="margin-top:10px"><b>Checklist del protocolo institucional por nivel de saturacion</b>
+                    <small class="text-muted"> (una accion por linea, maximo @UrgenciasPolicyValidator.SaturacionChecklistMaxItems por nivel)</small></div>
+                <div class="urc-grid">
+                    @foreach (var nivel in UrgenciasPolicyValidator.SaturacionChecklistNiveles)
+                    {
+                        var n = nivel;
+                        <label>@n
+                            <textarea class="form-control form-control-sm" rows="3" data-testid="@($"urc-checklist-{n.ToLowerInvariant()}")"
+                                      value="@_f.Checklist[n]" @onchange="e => _f.Checklist[n] = e.Value?.ToString() ?? string.Empty"></textarea>
+                        </label>
+                    }
+                </div>
+
+                @* Ola 8D (U14, Q-8D-8): telefonos enmascarados; completos solo al editar la fila. *@
+                <div style="margin-top:10px"><b>A quien avisar por WhatsApp cuando se activa un codigo</b></div>
+                <small class="text-muted">Solo telefonos del equipo; el mensaje no lleva datos del paciente. Maximo @UrgenciasPolicyValidator.DestinatariosWhatsAppMax.
+                    Codigos vacio = todos@(_codigos.Count > 0 ? $" ({string.Join(", ", _codigos)})" : "").</small>
+                <table class="table table-sm urc-tbl" data-testid="urc-destinatarios">
+                    <thead><tr><th>Nombre</th><th>Telefono</th><th>Codigos</th><th></th></tr></thead>
+                    <tbody>
+                        @foreach (var d in _f.Destinatarios)
+                        {
+                            var fila = d;
+                            @if (fila.Editando)
+                            {
+                                <tr>
+                                    <td><input class="form-control form-control-sm" maxlength="@UrgenciasPolicyValidator.DestinatarioNombreMaxLength" @bind="fila.Nombre" placeholder="Cargo o persona" data-testid="urc-dest-nombre" /></td>
+                                    <td><input class="form-control form-control-sm" maxlength="15" @bind="fila.Telefono" placeholder="573001234567" data-testid="urc-dest-telefono" /></td>
+                                    <td><input class="form-control form-control-sm" @bind="fila.TiposTxt" placeholder="Ictus, Iam (vacio = todos)" data-testid="urc-dest-tipos" /></td>
+                                    <td><button type="button" class="btn btn-outline-secondary btn-sm" @onclick="() => fila.Editando = false">Listo</button></td>
+                                </tr>
+                            }
+                            else
+                            {
+                                <tr>
+                                    <td>@fila.Nombre</td>
+                                    <td data-testid="urc-dest-mascara">@UrgenciasPolicyService.Enmascarar(fila.Telefono)</td>
+                                    <td>@(string.IsNullOrWhiteSpace(fila.TiposTxt) ? "Todos" : fila.TiposTxt)</td>
+                                    <td>
+                                        <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="() => fila.Editando = true">Editar</button>
+                                        <button type="button" class="btn btn-outline-danger btn-sm" @onclick="() => _f.Destinatarios.Remove(fila)">Quitar</button>
+                                    </td>
+                                </tr>
+                            }
+                        }
+                    </tbody>
+                </table>
+                @if (_f.Destinatarios.Count < UrgenciasPolicyValidator.DestinatariosWhatsAppMax)
+                {
+                    <button type="button" class="btn btn-outline-primary btn-sm" data-testid="urc-dest-agregar"
+                            @onclick="() => _f.Destinatarios.Add(new DestinoFila { Editando = true })">+ Destinatario</button>
+                }
             </div>
         </div>
 
@@ -203,6 +287,7 @@
     private Form? _f;
     private List<KpiFila> _kpis = [];
     private List<RolDto> _roles = [];
+    private List<string> _codigos = [];
 
     private Guid? SedeSel => Guid.TryParse(_filtro, out var g) ? g : null;
 
@@ -222,6 +307,8 @@
     protected override async Task OnInitializedAsync()
     {
         try { _roles = (await Roles.ListAsync()).Where(r => r.Activo).OrderBy(r => r.Nombre, StringComparer.OrdinalIgnoreCase).ToList(); }
+        catch (Exception ex) { _error = ex.Message; }
+        try { _codigos = (await CodigosSvc.ListarTiposAsync(soloActivos: true)).Select(t => t.Codigo).ToList(); }
         catch (Exception ex) { _error = ex.Message; }
         await CargarAsync();
     }
@@ -327,9 +414,23 @@
         public bool NotificarCodigosWhatsApp { get; set; }
         public int TableroRefrescoSeg { get; set; }
         public string? HospitalesTxt { get; set; }
+        // Ola 8D (U8, U9, U14, U15).
+        public int? ReservaTraumaMin { get; set; }
+        public string RolTrabajoSocial { get; set; } = "";
+        public string RolPsiquiatria { get; set; } = "";
+        public string RolCalidad { get; set; } = "";
+        public List<DestinoFila> Destinatarios { get; set; } = [];
+        public Dictionary<string, string> Checklist { get; set; } = UrgenciasPolicyValidator.SaturacionChecklistNiveles.ToDictionary(n => n, _ => "");
 
         public static Form Desde(UrgenciasPolicyDto d) => new()
         {
+            ReservaTraumaMin = d.ReservaTraumaMin, RolTrabajoSocial = d.RolTrabajoSocialId?.ToString() ?? "",
+            RolPsiquiatria = d.RolPsiquiatriaId?.ToString() ?? "", RolCalidad = d.RolCalidadId?.ToString() ?? "",
+            Destinatarios = (UrgenciasPolicyValidator.LeerDestinatariosWhatsApp(d.CodigosWhatsAppDestinatariosJson) ?? [])
+                .Select(x => new DestinoFila { Nombre = x.Nombre, Telefono = x.Telefono, TiposTxt = string.Join(", ", x.Tipos) }).ToList(),
+            Checklist = UrgenciasPolicyValidator.SaturacionChecklistNiveles.ToDictionary(n => n,
+                n => UrgenciasPolicyValidator.LeerSaturacionChecklist(d.SaturacionChecklistJson) is { } m && m.TryGetValue(n, out var items)
+                    ? string.Join("\n", items) : ""),
             PermitirProtocoloNoAprobado = d.PermitirProtocoloNoAprobado, HospitalesTxt = string.Join("\n", d.HospitalesDesvio),
             NivelCriticoMax = d.NivelCriticoMax, CriticoSinUbicacionMin = d.CriticoSinUbicacionMin, OrdenNivelesAscendente = d.OrdenNivelesAscendente,
             OverrideRequiereSegundoUsuario = d.OverrideRequiereSegundoUsuario, OverrideMinChars = d.OverrideMinChars,
@@ -351,7 +452,33 @@
             SaturacionAmarillaPct = SaturacionAmarillaPct, SaturacionRojaPct = SaturacionRojaPct, SaturacionNegraPct = SaturacionNegraPct,
             SaturacionAutomatica = SaturacionAutomatica, WorkerIntervaloSeg = WorkerIntervaloSeg, NotificarCodigosWhatsApp = NotificarCodigosWhatsApp,
             TableroRefrescoSeg = TableroRefrescoSeg,
+            ReservaTraumaMin = ReservaTraumaMin,
+            RolTrabajoSocialId = Guid.TryParse(RolTrabajoSocial, out var ts) ? ts : null,
+            RolPsiquiatriaId = Guid.TryParse(RolPsiquiatria, out var ps) ? ps : null,
+            RolCalidadId = Guid.TryParse(RolCalidad, out var ca) ? ca : null,
+            CodigosWhatsAppDestinatariosJson = DestinatariosJson(Destinatarios),
+            SaturacionChecklistJson = ChecklistJson(Checklist),
         };
+
+        /// <summary>Filas a JSON; ninguna = null (el servicio valida telefonos, maximo y codigos del catalogo).</summary>
+        private static string? DestinatariosJson(List<DestinoFila> filas)
+        {
+            var lista = filas.Where(f => !string.IsNullOrWhiteSpace(f.Nombre) || !string.IsNullOrWhiteSpace(f.Telefono))
+                .Select(f => new
+                {
+                    nombre = (f.Nombre ?? "").Trim(), telefono = (f.Telefono ?? "").Trim(),
+                    tipos = (f.TiposTxt ?? "").Split(',').Select(t => t.Trim()).Where(t => t.Length > 0).ToList(),
+                }).ToList();
+            return lista.Count == 0 ? null : JsonSerializer.Serialize(lista);
+        }
+
+        /// <summary>Una accion por linea por nivel; niveles vacios fuera; ninguno = null.</summary>
+        private static string? ChecklistJson(Dictionary<string, string> porNivel)
+        {
+            var mapa = porNivel.Select(kv => (kv.Key, items: (kv.Value ?? "").Split('\n').Select(i => i.Trim()).Where(i => i.Length > 0).ToList()))
+                .Where(x => x.items.Count > 0).ToDictionary(x => x.Key, x => x.items);
+            return mapa.Count == 0 ? null : JsonSerializer.Serialize(mapa);
+        }
 
         /// <summary>Una por linea, sin vacias; ninguna = null (el servicio valida maximo, repetidos y telefonos).</summary>
         private static string? Hospitales(string? txt)
@@ -359,6 +486,15 @@
             var lista = (txt ?? "").Split('\n').Select(h => h.Trim()).Where(h => h.Length > 0).ToList();
             return lista.Count == 0 ? null : JsonSerializer.Serialize(lista);
         }
+    }
+
+    /// <summary>Ola 8D (U14): fila editable de destinatario de WhatsApp (telefono completo solo mientras se edita).</summary>
+    private sealed class DestinoFila
+    {
+        public string? Nombre { get; set; }
+        public string? Telefono { get; set; }
+        public string? TiposTxt { get; set; }
+        public bool Editando { get; set; }
     }
 
     /// <summary>Fila del editor de KpiUmbralesJson {"clave":{"objetivo":n,"alerta":n,...}}; conserva propiedades extra de cada clave.</summary>

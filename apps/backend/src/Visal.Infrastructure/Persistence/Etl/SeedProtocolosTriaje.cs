@@ -30,8 +30,19 @@ public static class SeedProtocolosTriaje
     /// Capa 8 Ola 4A (Q12 nivel4, IMP-90): <c>KpiUmbralesJson</c> sembrado SOLO en la politica del tenant NUEVO
     /// (onboarding). Valores del doc 2 seccion 15.1 / doc 3 seccion 9; el cliente los ajusta por pantalla. La migracion
     /// sigue sembrando <c>{}</c> (no cambia lo ya migrado).
+    /// Ola 8D (U7, P7, IMP-90 ampliada): las claves de la seccion 15 que tienen valor en el requerimiento. Verde y Roja de
+    /// saturacion llevan alerta = objetivo porque el requerimiento solo da el objetivo (Q-8D-6: sin franja intermedia);
+    /// overridesDesviaciones usa la alerta como k desviaciones. No se siembran estanciaP75Min ni
+    /// observacionEstanciaP75Min (sin valor), sobretriajePct (sin tiposDocumento no se calcula) ni hitos ni bundles de
+    /// codigos (el requerimiento da tiempos, no porcentajes).
     /// </summary>
-    public const string KpiTenantNuevo = """{"llegadaTriajeP75Min":{"objetivo":10,"alerta":15}}""";
+    public const string KpiTenantNuevo = """{"llegadaTriajeP75Min":{"objetivo":10,"alerta":15},"triajeMedicoAlertaPct":{"objetivo":0,"alerta":50},"reevaluacionesATiempoPct":{"objetivo":95,"alerta":90},"abandonoPct":{"objetivo":2,"alerta":5},"ocupacionBoxP95Pct":{"objetivo":85,"alerta":95},"reingreso72hPct":{"objetivo":3,"alerta":5},"overridesDesviaciones":{"objetivo":2,"alerta":2},"saturacionNegraMin":{"objetivo":0,"alerta":0},"saturacionVerdePct":{"objetivo":90,"alerta":90},"saturacionRojaPct":{"objetivo":2,"alerta":2}}""";
+
+    /// <summary>
+    /// Ola 8D (U15, Q-8D-7): checklist de saturacion del requerimiento (seccion 12.5) sembrado SOLO en la politica del
+    /// tenant nuevo; editable (la politica nace en Borrador). El demo y las filas existentes no cambian.
+    /// </summary>
+    public const string SaturacionChecklistTenantNuevo = """{"Amarilla":["Alertar al coordinador de urgencias","Revisar altas pendientes"],"Roja":["Suspender electivos de urgencias","Activar refuerzo de personal"],"Negra":["Cerrar a ambulancias nuevas (con Direccion Medica)","Desviar a hospital de red"]}""";
 
     // Declarados ANTES de los esquemas: los inicializadores estaticos corren en orden textual.
     private static readonly string[] SiNo = { "Si", "No" };
@@ -77,7 +88,13 @@ public static class SeedProtocolosTriaje
     public static string Script => Construir(Tenants, JsonVacio);
 
     /// <summary>Un solo tenant (onboarding, IMP-90; con <see cref="KpiTenantNuevo"/>). El Guid se formatea, no se concatena texto libre.</summary>
-    public static string ScriptPara(Guid tenantId) => Construir($"FROM (SELECT id FROM tenants WHERE id = '{tenantId:D}') t", KpiTenantNuevo);
+    public static string ScriptPara(Guid tenantId) => Construir($"FROM (SELECT id FROM tenants WHERE id = '{tenantId:D}') t", KpiTenantNuevo)
+        // Ola 8D (U15): UPDATE aparte para no tocar el INSERT que comparte la migracion antigua (corre antes de la columna).
+        + $"""
+
+UPDATE urgencias_policies SET saturacion_checklist_json = '{SaturacionChecklistTenantNuevo}'::jsonb
+WHERE tenant_id = '{tenantId:D}' AND sucursal_id IS NULL AND es_seed AND updated_at IS NULL AND saturacion_checklist_json IS NULL;
+""";
 
     /// <summary>
     /// Down de la migracion (A5 nivel4): borra solo lo sembrado que nadie toco: protocolos y policy con EsSeed = true,

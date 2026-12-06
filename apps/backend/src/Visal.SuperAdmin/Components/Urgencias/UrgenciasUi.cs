@@ -157,6 +157,23 @@ internal static class UrgenciasUi
         catch (System.Text.Json.JsonException) { return null; }
     }
 
+    /// <summary>
+    /// Ola 8D (U9, P3): rol destino de la alerta para el chip "Para: rol". DestinatarioRol si la alerta nacio con el; si no,
+    /// payload.rol (alertas de ingreso ya abiertas, donde Capa 20 no permite cambiar el destinatario).
+    /// </summary>
+    public static string? RolDestino(Visal.Application.AlertasClinicas.AlertaClinicaDto a)
+    {
+        if (!string.IsNullOrWhiteSpace(a.DestinatarioRol)) return a.DestinatarioRol;
+        if (string.IsNullOrWhiteSpace(a.PayloadJson)) return null;
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(a.PayloadJson);
+            return doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object && doc.RootElement.TryGetProperty("rol", out var r)
+                && r.ValueKind == System.Text.Json.JsonValueKind.String && !string.IsNullOrWhiteSpace(r.GetString()) ? r.GetString() : null;
+        }
+        catch (System.Text.Json.JsonException) { return null; }
+    }
+
     /// <summary>C13 (cierra D-3B-6): texto de las acciones de urgencias en EpisodioTimeline (8.1).</summary>
     public static readonly IReadOnlyDictionary<string, string> EtiquetasTimeline = new Dictionary<string, string>
     {

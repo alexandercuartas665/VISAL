@@ -62,7 +62,7 @@ public sealed class UrgenciasTriajePgTests(EpisodiosPgFixture fx) : IClassFixtur
         var protocolos = new ProtocoloTriajeService(s.Factory, tenant, audit, reloj, aprobacion, politicas);
         var triaje = new TriajeService(s.Factory, tenant, audit, reloj, s.Episodios, protocolos, politicas, alertas);
         var codigos = new CodigoActivacionService(s.Factory, tenant, audit, reloj, politicas, alertas, s.Ubicaciones,
-            new CodigoActivacionNotifierPendiente(NullLogger<CodigoActivacionNotifierPendiente>.Instance), NullLogger<CodigoActivacionService>.Instance);
+            NotificadorCodigoNulo.Instancia, NullLogger<CodigoActivacionService>.Instance);
         var saturacion = new SaturacionService(s.Factory, tenant, audit, reloj, politicas, alertas);
         var venc = new UrgenciasVencimientosService(s.Factory, reloj, politicas, alertas, NullLogger<UrgenciasVencimientosService>.Instance,
             s.Ubicaciones, audit, tenant, saturacion);

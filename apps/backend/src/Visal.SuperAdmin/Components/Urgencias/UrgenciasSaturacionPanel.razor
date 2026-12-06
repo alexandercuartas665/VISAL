@@ -44,7 +44,7 @@
             <div class="urg-sec-t"><span>Declarar nivel</span></div>
             <div class="urg-grid">
                 <label>Nivel
-                    <select class="form-select form-select-sm" @bind="_nivelTxt" data-testid="urg-sat-nivel">
+                    <select class="form-select form-select-sm" value="@_nivelTxt" @onchange="CambiarNivelAsync" data-testid="urg-sat-nivel">
                         <option value="">Elige el nivel...</option>
                         @foreach (var n in UrgenciasUi.NivelesSaturacion) { <option value="@n">@UrgenciasUi.Saturacion(n)</option> }
                     </select>
@@ -61,6 +61,21 @@
                 <label style="grid-column: 1 / -1"><span class="urg-req">Motivo</span>
                     <input class="form-control form-control-sm" @bind="_motivo" maxlength="2000" data-testid="urg-sat-motivo" />
                 </label>
+                @if (_checklist.Count > 0)
+                {
+                    @* Ola 8D (U15): checklist institucional del nivel (politica de la sede); se guarda con su texto. *@
+                    <div style="grid-column: 1 / -1" data-testid="urg-sat-checklist">
+                        <b>Checklist del protocolo institucional</b>
+                        @foreach (var item in _checklist)
+                        {
+                            var it = item;
+                            <label class="d-block fw-normal">
+                                <input type="checkbox" checked="@_marcados.Contains(it)" data-testid="urg-sat-check-item"
+                                       @onchange="e => MarcarItem(it, e)" /> @it
+                            </label>
+                        }
+                    </div>
+                }
                 <label style="grid-column: 1 / -1">Acciones tomadas (una por linea; sin datos de pacientes)
                     <textarea class="form-control form-control-sm" rows="3" @bind="_acciones" data-testid="urg-sat-acciones"
                               placeholder="Ej: se abre la sala de expansion&#10;se llama al medico de disponibilidad"></textarea>
@@ -113,6 +128,8 @@
     private bool _ocupado;
     private string? _error, _ok, _motivo, _acciones, _codigo;
     private string _nivelTxt = "";
+    private IReadOnlyList<string> _checklist = [];
+    private readonly HashSet<string> _marcados = new(StringComparer.Ordinal);
     private IReadOnlyList<EventoSaturacionDto> _historial = [];
     private (Guid, Guid?) _cargadoDe;
 
@@ -126,6 +143,21 @@
         catch (InvalidOperationException ex) { _error = ex.Message; }
     }
 
+    private async Task CambiarNivelAsync(ChangeEventArgs e)
+    {
+        _nivelTxt = e.Value?.ToString() ?? "";
+        _marcados.Clear();
+        _checklist = [];
+        if (!Enum.TryParse<SaturacionNivel>(_nivelTxt, out var nivel)) { return; }
+        try { _checklist = await SaturacionSvc.ChecklistAsync(UnidadId, nivel); }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+    }
+
+    private void MarcarItem(string item, ChangeEventArgs e)
+    {
+        if (e.Value is true) { _marcados.Add(item); } else { _marcados.Remove(item); }
+    }
+
     private async Task DeclararAsync()
     {
         if (!Enum.TryParse<SaturacionNivel>(_nivelTxt, out var nivel)) { return; }
@@ -137,12 +169,15 @@
             var acciones = (_acciones ?? "").Split('\n').Select(a => a.Trim()).Where(a => a.Length > 0).ToList();
             var usuario = Tenant.UserId ?? throw new InvalidOperationException("No hay un usuario autenticado.");
             await SaturacionSvc.DeclararAsync(UnidadId, nivel, _motivo, acciones, usuario, Permisos.Saturacion,
-                nivel == SaturacionNivel.Negra ? _codigo?.Trim() : null, Permisos.AutorizarSaturacionNegra);
+                nivel == SaturacionNivel.Negra ? _codigo?.Trim() : null, Permisos.AutorizarSaturacionNegra,
+                checklistMarcados: _checklist.Where(_marcados.Contains).ToList());
             _ok = "Nivel declarado: " + UrgenciasUi.Saturacion(nivel) + ".";
             _nivelTxt = "";
             _motivo = null;
             _acciones = null;
             _codigo = null;
+            _checklist = [];
+            _marcados.Clear();
             await OnCambio.InvokeAsync();
         }
         catch (InvalidOperationException ex) { _error = ex.Message; }

@@ -29,7 +29,7 @@ public interface IUrgenciasVencimientosService
 /// <param name="IntervaloSeg">WorkerIntervaloSeg de la politica de la sede de la unidad (cuando volver a correrla).</param>
 public sealed record VencimientosResultado(int ReevaluacionesVencidas, int TiempoObjetivo, int CriticosSinUbicacion, int NnProlongados,
     int PrealertasSinLlegada, int Escaladas, int PasosConError, int IntervaloSeg, int SaturacionDeclarada = 0, int HitosVencidos = 0,
-    int TerminalesBarridos = 0)
+    int TerminalesBarridos = 0, int ReservasVencidas = 0)
 {
     public int AlertasCreadas => ReevaluacionesVencidas + TiempoObjetivo + CriticosSinUbicacion + NnProlongados + PrealertasSinLlegada + HitosVencidos;
 }
@@ -110,7 +110,10 @@ public sealed class UrgenciasVencimientosService(
         var r7 = esUrgencias ? await Paso("saturacion", db => saturacion.DeclararAutomaticoAsync(db, unidadLocationId, politica, ct)) : 0;
         var r8 = await Paso("hitos_codigos", db => HitosVencidosAsync(db, unidadLocationId, ct));
         var r9 = await Paso("barrido_terminales", db => BarrerTerminalesAsync(db, unidadLocationId, ct));
-        return new VencimientosResultado(r1, r2, r3, r4, r5, r6, errores, politica.WorkerIntervaloSeg, r7, r8, r9);
+        // Ola 8D (U8, P2): solo con ReservaTraumaMin configurado (si no, la reserva vence con la prealerta, paso 5).
+        var r10 = politica.ReservaTraumaMin is int reservaMin
+            ? await Paso("reserva_vencida", db => ReservasVencidasAsync(db, unidadLocationId, reservaMin, ct)) : 0;
+        return new VencimientosResultado(r1, r2, r3, r4, r5, r6, errores, politica.WorkerIntervaloSeg, r7, r8, r9, r10);
     }
 
     // ---------- pasos ----------
@@ -197,7 +200,8 @@ public sealed class UrgenciasVencimientosService(
     /// <summary>
     /// Paso 5: prealerta Planned con PrealertaEn + ETA + PrealertaSinLlegadaMin vencido. D29 (F4): si tiene box reservado por
     /// un codigo, en la misma transaccion se libera (8.1) con auditoria urgencias.reserva_trauma_vencida y la alerta lleva
-    /// PayloadJson.reservaLiberada = true.
+    /// PayloadJson.reservaLiberada = true. Ola 8D (U8, Q-8D-1): con ReservaTraumaMin configurado este paso solo alerta; la
+    /// reserva la libera su propio tiempo (paso reserva_vencida).
     /// </summary>
     private async Task<int> PrealertaSinLlegadaAsync(IApplicationDbContext db, Guid unidad, UrgenciasPolicyDto politica, CancellationToken ct)
     {
@@ -211,7 +215,7 @@ public sealed class UrgenciasVencimientosService(
         {
             var limite = p.PrealertaEn!.Value.AddMinutes((p.EtaMinutos ?? 0) + politica.PrealertaSinLlegadaMin);
             if (limite >= ahora) continue;
-            var reserva = await UrgenciasEpisodioService.ReservaAbiertaAsync(db, p.e.Id, ct);
+            var reserva = politica.ReservaTraumaMin is null ? await UrgenciasEpisodioService.ReservaAbiertaAsync(db, p.e.Id, ct) : null;
             var cmd = reserva is null
                 ? UrgenciasAlertas.Cmd(UrgenciasAlertaTipos.PrealertaSinLlegada, AlertaSeveridad.Advertencia,
                     $"Prealerta sin llegada - {p.e.Numero}", null, p.e, payload: new { p.PrealertaEn, p.EtaMinutos, politica.PrealertaSinLlegadaMin })
@@ -229,6 +233,37 @@ public sealed class UrgenciasVencimientosService(
             }
         }
         return creadas;
+    }
+
+    public const string MotivoReservaVencida = "Vencio el tiempo de la reserva";
+
+    /// <summary>
+    /// Ola 8D (U8, P2): reserva abierta de un codigo sobre una prealerta Planned cuyo inicio (EpisodioUbicacion.Desde) +
+    /// ReservaTraumaMin ya paso -> se libera (8.1 CancelarReservaAsync) con la auditoria existente
+    /// urgencias.reserva_trauma_vencida y la alerta PrealertaSinLlegada con reservaLiberada = true (o su payload
+    /// actualizado si ya existia). Idempotente: liberada la reserva, el siguiente tick no la encuentra.
+    /// </summary>
+    private async Task<int> ReservasVencidasAsync(IApplicationDbContext db, Guid unidad, int reservaMin, CancellationToken ct)
+    {
+        var limite = clock.GetUtcNow().AddMinutes(-reservaMin);
+        var vencidas = await (from e in AbiertosDeUnidad(db, unidad).Where(e => e.Estado == EpisodioEstado.Planned)
+                              join u in db.EpisodioUbicaciones on e.Id equals u.EpisodioId
+                              where u.EsReserva && u.Hasta == null && u.Desde < limite
+                              select new { e, u.LocationId, u.Desde }).ToListAsync(ct);
+        var liberadas = 0;
+        foreach (var v in vencidas)
+        {
+            var cmd = UrgenciasAlertas.Cmd(UrgenciasAlertaTipos.PrealertaSinLlegada, AlertaSeveridad.Advertencia,
+                $"Prealerta sin llegada - {v.e.Numero}", "Se libero el box reservado: vencio el tiempo de la reserva.", v.e,
+                payload: new { reservaDesde = v.Desde, reservaTraumaMin = reservaMin, reservaLiberada = true });
+            var a = await alertas.CrearSiNoExisteAsync(db, cmd, ct);
+            if (!a.Creada) await alertas.ActualizarPayloadAsync(db, a.AlertaId, cmd.PayloadJson, ct);
+            await ubicaciones.CancelarReservaAsync(db, new CancelarReservaCmd(v.e.Id, MotivoReservaVencida), ct);
+            audit.Auditar(db, tenant, "urgencias.reserva_trauma_vencida", nameof(Episodio), v.e.Id, new { BoxReservado = v.LocationId },
+                new { BoxReservado = (Guid?)null }, v.e.TenantId, MotivoReservaVencida);
+            liberadas++;
+        }
+        return liberadas;
     }
 
     /// <summary>Paso 6 (C10): alertas de urgencias de la unidad sin acuse en EscalarAlertaSinAcuseMin -> rol de la politica.</summary>

@@ -39,7 +39,7 @@ public sealed class UrgenciasOla8APgTests(EpisodiosPgFixture fx) : IClassFixture
         var politicas = new UrgenciasPolicyService(s.Factory, tenant, new MemoryCache(new MemoryCacheOptions()), audit, aprobacion);
         var urg = new UrgenciasEpisodioService(s.Factory, tenant, audit, TimeProvider.System, s.Episodios, s.Ubicaciones, s.Consecutivos, alertas, politicas);
         var codigos = new CodigoActivacionService(s.Factory, tenant, audit, TimeProvider.System, politicas, alertas, s.Ubicaciones,
-            new CodigoActivacionNotifierPendiente(NullLogger<CodigoActivacionNotifierPendiente>.Instance), NullLogger<CodigoActivacionService>.Instance);
+            NotificadorCodigoNulo.Instancia, NullLogger<CodigoActivacionService>.Instance);
         return new Montaje(s, urg, alertas, codigos);
     }
 

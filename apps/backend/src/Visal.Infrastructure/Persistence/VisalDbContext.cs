@@ -2653,12 +2653,18 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
             b.Property(x => x.KpiUmbralesJson).HasColumnType("jsonb").IsRequired();
             b.Property(x => x.CodigosChecklistJson).HasColumnType("jsonb");
             b.Property(x => x.HospitalesDesvioJson).HasColumnType("jsonb");   // Ola 8B-2 (U10)
+            b.Property(x => x.CodigosWhatsAppDestinatariosJson).HasColumnName("codigos_whatsapp_destinatarios_json").HasColumnType("jsonb");   // Ola 8D (U14)
+            b.Property(x => x.SaturacionChecklistJson).HasColumnType("jsonb");            // Ola 8D (U15)
             b.Property(x => x.SaturacionAmarillaPct).HasPrecision(5, 2);
             b.Property(x => x.SaturacionRojaPct).HasPrecision(5, 2);
             b.Property(x => x.SaturacionNegraPct).HasPrecision(5, 2);
             b.HasOne(x => x.Sucursal).WithMany().HasForeignKey(x => x.SucursalId).OnDelete(DeleteBehavior.Restrict);
             b.HasOne<TenantUser>().WithMany().HasForeignKey(x => x.AprobadoPorUsuarioId).OnDelete(DeleteBehavior.Restrict);
             b.HasOne<Rol>().WithMany().HasForeignKey(x => x.EscalarAlertaARolId).OnDelete(DeleteBehavior.Restrict);
+            // Ola 8D (U9, P1/P3): rol destino de las alertas por destino, FK Restrict como EscalarAlertaARolId.
+            b.HasOne<Rol>().WithMany().HasForeignKey(x => x.RolTrabajoSocialId).OnDelete(DeleteBehavior.Restrict);
+            b.HasOne<Rol>().WithMany().HasForeignKey(x => x.RolPsiquiatriaId).OnDelete(DeleteBehavior.Restrict);
+            b.HasOne<Rol>().WithMany().HasForeignKey(x => x.RolCalidadId).OnDelete(DeleteBehavior.Restrict);
             b.HasIndex(x => new { x.TenantId, x.SucursalId }).IsUnique().AreNullsDistinct(false)
                 .HasDatabaseName("ux_urgencias_policies_sede");
         });

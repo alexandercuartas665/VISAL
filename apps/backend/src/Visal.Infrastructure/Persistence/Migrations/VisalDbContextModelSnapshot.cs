@@ -15403,6 +15403,10 @@ namespace Visal.Infrastructure.Persistence.Migrations
                         .HasColumnType("jsonb")
                         .HasColumnName("codigos_checklist_json");
 
+                    b.Property<string>("CodigosWhatsAppDestinatariosJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("codigos_whatsapp_destinatarios_json");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
@@ -15481,6 +15485,22 @@ namespace Visal.Infrastructure.Persistence.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("prealerta_sin_llegada_min");
 
+                    b.Property<int?>("ReservaTraumaMin")
+                        .HasColumnType("integer")
+                        .HasColumnName("reserva_trauma_min");
+
+                    b.Property<Guid?>("RolCalidadId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("rol_calidad_id");
+
+                    b.Property<Guid?>("RolPsiquiatriaId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("rol_psiquiatria_id");
+
+                    b.Property<Guid?>("RolTrabajoSocialId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("rol_trabajo_social_id");
+
                     b.Property<decimal>("SaturacionAmarillaPct")
                         .HasPrecision(5, 2)
                         .HasColumnType("numeric(5,2)")
@@ -15489,6 +15509,10 @@ namespace Visal.Infrastructure.Persistence.Migrations
                     b.Property<bool>("SaturacionAutomatica")
                         .HasColumnType("boolean")
                         .HasColumnName("saturacion_automatica");
+
+                    b.Property<string>("SaturacionChecklistJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("saturacion_checklist_json");
 
                     b.Property<decimal>("SaturacionNegraPct")
                         .HasPrecision(5, 2)
@@ -15536,6 +15560,15 @@ namespace Visal.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("EscalarAlertaARolId")
                         .HasDatabaseName("ix_urgencias_policies_escalar_alerta_a_rol_id");
+
+                    b.HasIndex("RolCalidadId")
+                        .HasDatabaseName("ix_urgencias_policies_rol_calidad_id");
+
+                    b.HasIndex("RolPsiquiatriaId")
+                        .HasDatabaseName("ix_urgencias_policies_rol_psiquiatria_id");
+
+                    b.HasIndex("RolTrabajoSocialId")
+                        .HasDatabaseName("ix_urgencias_policies_rol_trabajo_social_id");
 
                     b.HasIndex("SucursalId")
                         .HasDatabaseName("ix_urgencias_policies_sucursal_id");
@@ -17408,6 +17441,24 @@ namespace Visal.Infrastructure.Persistence.Migrations
                         .HasForeignKey("EscalarAlertaARolId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .HasConstraintName("fk_urgencias_policies_roles_escalar_alerta_a_rol_id");
+
+                    b.HasOne("Visal.Domain.Entities.Rol", null)
+                        .WithMany()
+                        .HasForeignKey("RolCalidadId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_urgencias_policies_roles_rol_calidad_id");
+
+                    b.HasOne("Visal.Domain.Entities.Rol", null)
+                        .WithMany()
+                        .HasForeignKey("RolPsiquiatriaId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_urgencias_policies_roles_rol_psiquiatria_id");
+
+                    b.HasOne("Visal.Domain.Entities.Rol", null)
+                        .WithMany()
+                        .HasForeignKey("RolTrabajoSocialId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_urgencias_policies_roles_rol_trabajo_social_id");
 
                     b.HasOne("Visal.Domain.Entities.Sucursal", "Sucursal")
                         .WithMany()

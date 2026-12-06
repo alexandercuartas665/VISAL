@@ -63,4 +63,24 @@ public class UrgenciasPolicy : TenantEntity, IVersionClinicaAprobable
     /// ["nombre", ...], maximo 10, sin repetidos ni vacios, solo nombres (sin telefonos ni datos de paciente). null = sin lista.
     /// </summary>
     public string? HospitalesDesvioJson { get; set; }
+
+    // Ola 8D (U8, U9, U14, U15; condiciones P1-P8 de nivel4). Todos opcionales: null = como antes de la 8D.
+    /// <summary>
+    /// U8 (D29): minutos maximos de un box reservado por un codigo sobre una prealerta, contados desde el inicio de la
+    /// reserva (5 a 240). null = la reserva vence con la prealerta (PrealertaSinLlegadaMin), como en la Ola 5.
+    /// </summary>
+    public int? ReservaTraumaMin { get; set; }
+    /// <summary>U9: rol del tenant que recibe las alertas para Trabajo Social (null = alerta de la unidad).</summary>
+    public Guid? RolTrabajoSocialId { get; set; }
+    /// <summary>U9: rol del tenant que recibe las alertas para Psiquiatria / salud mental (null = alerta de la unidad).</summary>
+    public Guid? RolPsiquiatriaId { get; set; }
+    /// <summary>U9: rol del tenant que recibe las alertas para Calidad (null = alerta de la unidad).</summary>
+    public Guid? RolCalidadId { get; set; }
+    /// <summary>
+    /// U14: a quien avisar por WhatsApp cuando se activa un codigo: [{"nombre","telefono","tipos":[...]}], maximo 10;
+    /// telefonos del equipo (no del paciente); tipos vacio = todos los codigos. null = sin destinatarios.
+    /// </summary>
+    public string? CodigosWhatsAppDestinatariosJson { get; set; }
+    /// <summary>U15: checklist del protocolo institucional por nivel: {"Amarilla":["..."],"Roja":[...],...}. null = sin checklist.</summary>
+    public string? SaturacionChecklistJson { get; set; }
 }

@@ -77,6 +77,8 @@ public static class ModuloCatalogo
         new("urgencias.autorizar_cambio_triaje", "Urgencias - Autorizar: cambio de nivel de triaje (codigo de segunda persona)", "Operacion Hospitalaria"),
         // Ola 8B-2 (U5, N9): habilitar o quitar la politica de urgencias de produccion. Explicito: sin implicito por rol (Q7).
         new("urgencias.habilitar_produccion", "Urgencias - Habilitar o quitar la politica de urgencias de produccion", "Operacion Hospitalaria"),
+        // Ola 8E (U12, R2): muestreo y evaluacion ciega de concordancia. Explicito: sin implicito por rol.
+        new("urgencias.kappa", "Urgencias - Muestreo y evaluacion ciega de concordancia de triaje (Calidad)", "Operacion Hospitalaria"),
         new("cfg-urgencias", "Configuracion de urgencias (protocolos, politica por sede, catalogo de codigos; no aprueba)", "Operacion Hospitalaria"),
         new("cfg-aprobadores-clinicos", "Configuracion de aprobadores clinicos por ambito y sede", "Operacion Hospitalaria"),
         // Autorizaciones: genera tokens de 6 chars (30 min, un solo uso) para saltar el

@@ -27,6 +27,13 @@ public interface IUrgenciasKpiService
 
     /// <summary>7B (K1): codigo de la unidad o de la sede del filtro para el nombre del archivo (solo A-Z, 0-9 y guion; sin PHI).</summary>
     Task<string> EtiquetaExportAsync(UrgenciasFiltro filtro, CancellationToken ct = default);
+
+    /// <summary>
+    /// Ola 8E (U13, R7, R8): CSV agregado de los indicadores de la pantalla (15.1, 15.2, 15.3 + aviso etico), sin datos de
+    /// paciente ni ids. Requiere urgencias.kpis. Al terminar (o si se corta) deja la fila de Exportacion de la Capa 20.
+    /// </summary>
+    IAsyncEnumerable<string> ExportarIndicadoresCsvAsync(Guid unidadLocationId, DateOnly desde, DateOnly hasta, bool tienePermisoKpis,
+        CancellationToken ct = default);
 }
 
 /// <summary>Sentido del indicador (J3): semantica en C#, el valor del umbral en la politica.</summary>
@@ -92,10 +99,20 @@ public sealed record UrgenciasKpiOverrideProfesionalDto(Guid ProfesionalId, stri
 /// <summary>Q3: aproximado (sin documentos de HC de los tipos configurados); sin lista = no configurado.</summary>
 public sealed record UrgenciasKpiSobretriajeDto(bool Configurado, IReadOnlyList<string> TiposDocumento, KpiValorDto Pct, int Criticos, int Sobretriados);
 
-/// <summary>15.3 sin ranking (J7): overrides ordenados por nombre; subtriaje no disponible (Q2); kappa fuera (Q6).</summary>
+/// <summary>
+/// Ola 8E (U12, R5, R6): concordancia entre observadores. Kappa ponderado lineal con 2 decimales (MayorEsMejor, clave
+/// concordanciaKappa), matriz 5x5 de conteos (filas = nivel original, columnas = nivel ciego), muestras pendientes de la
+/// poblacion y pares fuera de escala. Nota = "sin datos" o "indeterminado" cuando no hay valor. Sin ids ni pacientes.
+/// </summary>
+public sealed record UrgenciasKpiConcordanciaDto(KpiValorDto Kappa, IReadOnlyList<IReadOnlyList<int>> Matriz, int Pendientes, int FueraDeEscala,
+    string? Nota);
+
+/// <summary>15.3 sin ranking (J7): overrides ordenados por nombre; subtriaje no disponible (Q2); kappa desde la 8E (U12).</summary>
 public sealed record UrgenciasKpiCalidadDto(IReadOnlyList<UrgenciasKpiOverrideProfesionalDto> Overrides, decimal? OverridesPromedioPct,
     decimal? OverridesDesviacionPct, KpiUmbralDto? UmbralDesviaciones, string SubtriajeNota, UrgenciasKpiSobretriajeDto Sobretriaje,
-    string AvisoEtico);
+    string AvisoEtico,
+    // Ola 8E (R6, opcional al final como Desvio): concordancia entre observadores.
+    UrgenciasKpiConcordanciaDto? Concordancia = null);
 
 /// <summary>
 /// Ola 8B-2 (N7): prealertas de la unidad creadas en el periodo (n) y cuantas se desviaron a un hospital de red con
@@ -141,6 +158,8 @@ public static class UrgenciasKpiClaves
     public const string OverridesDesviaciones = "overridesDesviaciones";
     /// <summary>Ademas de objetivo y alerta lleva "tiposDocumento": ["..."] (Q3); sin la lista el indicador no se calcula.</summary>
     public const string SobretriajePct = "sobretriajePct";
+    /// <summary>Ola 8E (R5): kappa ponderado lineal, MayorEsMejor (requerimiento 15.3: objetivo 0.70).</summary>
+    public const string ConcordanciaKappa = "concordanciaKappa";
     public static string CodigoHito(string tipo, string hito) => $"codigo_{tipo}_{hito}";
     public static string CodigoBundle(string tipo) => $"codigo_{tipo}_bundle";
 }

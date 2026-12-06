@@ -221,6 +221,7 @@ public interface IApplicationDbContext : System.IDisposable, System.IAsyncDispos
     DbSet<CodigoActivacion> CodigosActivacion { get; }
     DbSet<CodigoActivacionTipo> CodigoActivacionTipos { get; }
     DbSet<EventoSaturacion> EventosSaturacion { get; }
+    DbSet<TriajeMuestraConcordancia> TriajeMuestrasConcordancia { get; }
     DbSet<UrgenciasPolicy> UrgenciasPolicies { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);

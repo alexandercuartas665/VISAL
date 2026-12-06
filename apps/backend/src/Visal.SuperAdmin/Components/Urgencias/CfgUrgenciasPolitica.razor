@@ -175,7 +175,7 @@
                 <small class="text-muted">Solo telefonos del equipo; el mensaje no lleva datos del paciente. Maximo @UrgenciasPolicyValidator.DestinatariosWhatsAppMax.
                     Codigos vacio = todos@(_codigos.Count > 0 ? $" ({string.Join(", ", _codigos)})" : "").</small>
                 <table class="table table-sm urc-tbl" data-testid="urc-destinatarios">
-                    <thead><tr><th>Nombre</th><th>Telefono</th><th>Codigos</th><th></th></tr></thead>
+                    <thead><tr><th>Nombre</th><th>Telefono</th><th>Codigos <small class="text-muted fw-normal" data-testid="urc-dest-codigos-nota">(vacio = todos los codigos)</small></th><th></th></tr></thead>
                     <tbody>
                         @foreach (var d in _f.Destinatarios)
                         {

@@ -1802,6 +1802,30 @@ app.MapGet(Visal.Application.Urgencias.UrgenciasExportHttp.Ruta, async (
         kpis.ExportarEpisodiosCsvAsync(filtro, true, plan.TieneSensibles, ct), ct), "text/csv; charset=utf-8", nombre);
 }).RequireAuthorization();
 
+// Capa 8 Ola 8E (U13, R7): CSV agregado de indicadores. Plan puro (403 sin urgencias.kpis, 400 rango) ANTES de escribir.
+app.MapGet(Visal.Application.Urgencias.UrgenciasKpiExportHttp.Ruta, async (
+    HttpContext http,
+    Guid? unidadId,
+    DateOnly? desde,
+    DateOnly? hasta,
+    Visal.Application.Urgencias.IUrgenciasKpiService kpis,
+    TimeProvider clock,
+    CancellationToken ct) =>
+{
+    var ahora = clock.GetUtcNow();
+    var plan = Visal.Application.Urgencias.UrgenciasKpiExportHttp.Preparar(
+        Visal.Application.Urgencias.UrgenciasPermisos.Desde(http.User),
+        new Visal.Application.Urgencias.UrgenciasKpiExportConsulta(unidadId, desde, hasta), ahora);
+    if (plan.Resultado != Visal.Application.Urgencias.UrgenciasExportResultado.Ok)
+    {
+        return Results.Text(plan.Mensaje, "text/plain; charset=utf-8", statusCode: (int)plan.Resultado);
+    }
+    var etiqueta = await kpis.EtiquetaExportAsync(new Visal.Application.Urgencias.UrgenciasFiltro(null, plan.UnidadId, null, null, null, null, null, null), ct);
+    var nombre = Visal.Application.Urgencias.UrgenciasKpiExportHttp.NombreArchivo(etiqueta, plan.Desde, plan.Hasta, ahora);
+    return Results.Stream(output => Visal.Application.Urgencias.UrgenciasKpiService.EscribirCsvAsync(output,
+        kpis.ExportarIndicadoresCsvAsync(plan.UnidadId, plan.Desde, plan.Hasta, true, ct), ct), "text/csv; charset=utf-8", nombre);
+}).RequireAuthorization();
+
 // Descarga de un RDA evento. ?format=json -> solo el bundle FHIR. ?format=zip
 // (default cuando el evento esta Rechazado/Error) -> ZIP con envio/rda-<id>.json
 // y error/error-<id>.json separados, listo para adjuntar al ticket de MinSalud

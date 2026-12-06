@@ -126,6 +126,7 @@ public sealed class UrgenciasOla8DPgTests(EpisodiosPgFixture fx) : IClassFixture
             ["llegadaTriajeP75Min"] = (10, 15), ["triajeMedicoAlertaPct"] = (0, 50), ["reevaluacionesATiempoPct"] = (95, 90),
             ["abandonoPct"] = (2, 5), ["ocupacionBoxP95Pct"] = (85, 95), ["reingreso72hPct"] = (3, 5), ["overridesDesviaciones"] = (2, 2),
             ["saturacionNegraMin"] = (0, 0), ["saturacionVerdePct"] = (90, 90), ["saturacionRojaPct"] = (2, 2),
+            ["concordanciaKappa"] = (0.70m, 0.70m),   // Ola 8E (Q-8E-6, IMP-90 ampliada otra vez)
         };
         Assert.Equal(esperado.Keys.Order(), kpi.RootElement.EnumerateObject().Select(x => x.Name).Order());
         foreach (var (clave, (objetivo, alerta)) in esperado)

@@ -423,7 +423,27 @@ public sealed class UrgenciasKpiService(
         }).ToList();
 
         return new UrgenciasKpiCalidadDto(overrides, R(promedio), R(desviacion), umbralDe, SubtriajeNoDisponible,
-            await SobretriajeAsync(db, filas, primerTriaje, politica, umbrales, ct), AvisoEtico);
+            await SobretriajeAsync(db, filas, primerTriaje, politica, umbrales, ct), AvisoEtico,
+            await ConcordanciaAsync(db, filas, umbrales, ct));
+    }
+
+    /// <summary>
+    /// Ola 8E (U12, R5, Q-8E-7): muestras de concordancia de los episodios de la poblacion (llegada en el rango, unidad +
+    /// Observacion). Kappa con 2 decimales (no pasa por R, que redondea a 1).
+    /// </summary>
+    private static async Task<UrgenciasKpiConcordanciaDto> ConcordanciaAsync(IApplicationDbContext db, List<EpFila> filas, Umbrales umbrales,
+        CancellationToken ct)
+    {
+        var ids = filas.Select(f => f.Id).ToList();
+        var muestras = ids.Count == 0 ? []
+            : await db.TriajeMuestrasConcordancia.AsNoTracking().Where(m => ids.Contains(m.EpisodioId))
+                .Select(m => new { m.NivelOriginal, m.NivelCiego }).ToListAsync(ct);
+        var k = TriajeConcordancia.KappaPonderadoLineal(muestras.Where(m => m.NivelCiego != null && m.NivelOriginal != null)
+            .Select(m => (m.NivelOriginal!.Value, m.NivelCiego!.Value)));
+        var u = umbrales.Umbral(UrgenciasKpiClaves.ConcordanciaKappa);
+        var valor = new KpiValorDto(UrgenciasKpiClaves.ConcordanciaKappa, k.Kappa, k.N, k.N > 0 && k.N < MuestraPequenaN, KpiSentido.MayorEsMejor,
+            u, Semaforo(k.Kappa, k.N, u, KpiSentido.MayorEsMejor));
+        return new UrgenciasKpiConcordanciaDto(valor, k.Matriz, muestras.Count(m => m.NivelCiego == null), k.FueraDeEscala, k.Nota);
     }
 
     private static async Task<UrgenciasKpiSobretriajeDto> SobretriajeAsync(IApplicationDbContext db, List<EpFila> filas,
@@ -449,6 +469,35 @@ public sealed class UrgenciasKpiService(
         return new UrgenciasKpiSobretriajeDto(true, tipos,
             Valor(UrgenciasKpiClaves.SobretriajePct, n == 0 ? null : 100m * sobretriados / n, n, KpiSentido.MenorEsMejor, umbrales),
             n, sobretriados);
+    }
+
+    // ---------------- export agregado de indicadores (Ola 8E, U13) ----------------
+
+    public async IAsyncEnumerable<string> ExportarIndicadoresCsvAsync(Guid unidadLocationId, DateOnly desde, DateOnly hasta, bool tienePermisoKpis,
+        [EnumeratorCancellation] CancellationToken ct = default)
+    {
+        // Gate y rango antes de la primera linea (GetResumenAsync lanza sin permiso o con rango invalido).
+        var r = await GetResumenAsync(unidadLocationId, desde, hasta, tienePermisoKpis, false, ct);
+        var filtrosJson = JsonSerializer.Serialize(new
+        {
+            unidadLocationId, desde = desde.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            hasta = hasta.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        });
+        var filas = 0;
+        try
+        {
+            foreach (var l in UrgenciasKpiCsv.Lineas(r))
+            {
+                yield return l;
+                filas++;
+            }
+        }
+        finally
+        {
+            // R8: sin paciente; filas = lineas de datos (sin el encabezado).
+            await auditor.RegistrarExportacionAsync(new ExportacionClinicaCmd(null, ObjetoClinicoTipo.Exportacion, UrgenciasKpiExportHttp.Pantalla,
+                Math.Max(0, filas - 1), filtrosJson), CancellationToken.None);
+        }
     }
 
     // ---------------- export de la Lista ----------------

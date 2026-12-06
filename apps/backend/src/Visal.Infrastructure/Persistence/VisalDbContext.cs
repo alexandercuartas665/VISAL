@@ -235,6 +235,7 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
     public DbSet<CodigoActivacion> CodigosActivacion => Set<CodigoActivacion>();
     public DbSet<CodigoActivacionTipo> CodigoActivacionTipos => Set<CodigoActivacionTipo>();
     public DbSet<EventoSaturacion> EventosSaturacion => Set<EventoSaturacion>();
+    public DbSet<TriajeMuestraConcordancia> TriajeMuestrasConcordancia => Set<TriajeMuestraConcordancia>();
     public DbSet<UrgenciasPolicy> UrgenciasPolicies => Set<UrgenciasPolicy>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
@@ -2644,6 +2645,17 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
             // Un nivel vigente por unidad.
             b.HasIndex(x => new { x.TenantId, x.UnidadLocationId }).IsUnique().HasFilter("fin IS NULL")
                 .HasDatabaseName("ux_eventos_saturacion_vigente");
+        });
+
+        // Ola 8E (U12, R1): muestras de concordancia; un triaje se muestrea una sola vez.
+        modelBuilder.Entity<TriajeMuestraConcordancia>(b =>
+        {
+            b.ToTable("triaje_muestras_concordancia");
+            b.HasOne<Episodio>().WithMany().HasForeignKey(x => x.EpisodioId).OnDelete(DeleteBehavior.Restrict);
+            b.HasOne<Triaje>().WithMany().HasForeignKey(x => x.TriajeId).OnDelete(DeleteBehavior.Restrict);
+            b.HasOne<Location>().WithMany().HasForeignKey(x => x.UnidadLocationId).OnDelete(DeleteBehavior.Restrict);
+            b.HasIndex(x => new { x.TenantId, x.TriajeId }).IsUnique().HasDatabaseName("ux_triaje_muestras_concordancia_triaje");
+            b.HasIndex(x => new { x.TenantId, x.UnidadLocationId, x.EvaluadaEn });
         });
 
         modelBuilder.Entity<UrgenciasPolicy>(b =>

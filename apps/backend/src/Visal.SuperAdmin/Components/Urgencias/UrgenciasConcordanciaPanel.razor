@@ -1,0 +1,253 @@
+@using System.Text.Json
+@using Visal.Application.Tenancy.Forms
+@using Visal.Application.Urgencias
+@inject ITriajeConcordanciaService Concordancia
+
+@*
+    Capa 8 Ola 8E (U12, R2-R4, Q-8E-2/3/5/8): muestreo y evaluacion ciega de la concordancia de triaje. Solo con
+    urgencias.kappa (la pagina no lo pinta sin el permiso y el servicio vuelve a validarlo). La lista de pendientes no
+    trae episodio, paciente ni nivel; el modal muestra solo el formato y las respuestas recortadas por lista blanca. El
+    nivel original aparece DESPUES de registrar el nivel ciego.
+*@
+
+<div class="ase-card urg-kappa" data-testid="urg-kappa-panel">
+    <div class="urg-sec-t"><span>Concordancia de triaje: muestreo y evaluacion ciega (Calidad)</span></div>
+    <div class="urg-kpi-nota">
+        Se toman al azar triajes iniciales de episodios egresados que llegaron en el rango; excluye casos sensibles (violencia,
+        conducta suicida, menor sin acompanante). Quien evalua no ve el nivel original hasta registrar el suyo y no puede evaluar
+        un triaje que hizo.
+    </div>
+    <div class="urg-filtros">
+        <label>Llegadas desde<input type="date" class="form-control form-control-sm" @bind="_desde" data-testid="urg-kappa-desde" /></label>
+        <label>Hasta<input type="date" class="form-control form-control-sm" @bind="_hasta" data-testid="urg-kappa-hasta" /></label>
+        <label>Cantidad<input type="number" min="1" max="@TriajeConcordanciaService.CantidadMax" class="form-control form-control-sm"
+                              style="width:80px" @bind="_cantidad" data-testid="urg-kappa-cantidad" /></label>
+        <button class="btn btn-primary btn-sm" disabled="@_ocupado" @onclick="GenerarAsync" data-testid="urg-kappa-generar">Generar muestra</button>
+    </div>
+    @if (_mensaje is not null) { <div class="urg-aviso" data-testid="urg-kappa-mensaje">@_mensaje</div> }
+    @if (_error is not null) { <div class="ase-alert" data-testid="urg-kappa-error">@_error</div> }
+    @if (_panel is { } p)
+    {
+        <div class="urg-kpi-linea" data-testid="urg-kappa-resumen">
+            Pendientes: <strong>@p.Pendientes.Count</strong> - evaluadas: @p.Evaluadas
+            - ultima muestra: @(p.UltimaMuestra is { } u ? UrgenciasUi.ABogota(u).ToString("yyyy-MM-dd HH:mm") : "ninguna")
+        </div>
+        @if (p.Pendientes.Count == 0)
+        {
+            <div class="ase-empty">No hay muestras pendientes.</div>
+        }
+        else
+        {
+            <table class="table table-sm urg-tbl" data-testid="urg-kappa-pendientes">
+                <thead><tr><th>Muestra</th><th>Tomada</th><th></th></tr></thead>
+                <tbody>
+                    @foreach (var m in p.Pendientes)
+                    {
+                        var fila = m;
+                        <tr data-testid="urg-kappa-fila">
+                            <td>Muestra @fila.Orden de @p.Pendientes.Count</td>
+                            <td>@UrgenciasUi.ABogota(fila.MuestreadaEn).ToString("yyyy-MM-dd HH:mm")</td>
+                            <td>
+                                <button class="btn btn-outline-primary btn-sm" disabled="@_ocupado" @onclick="() => AbrirAsync(fila.Id)" data-testid="urg-kappa-evaluar">Evaluar</button>
+                                <button class="btn btn-outline-danger btn-sm" disabled="@_ocupado" @onclick="() => AbrirDescartar(fila.Id)" data-testid="urg-kappa-descartar">Descartar</button>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+    }
+</div>
+
+@if (_ciega is { } c)
+{
+    <div class="urg-backdrop"></div>
+    <div class="urg-modal" role="dialog" data-testid="urg-kappa-modal">
+        <div class="urg-mh">
+            <div><h3>Evaluacion ciega del triaje</h3><small>Asigna el nivel con lo que registro el triajista; el nivel original no se muestra.</small></div>
+            <button class="urg-x" @onclick="Cerrar">&times;</button>
+        </div>
+        <div class="urg-mb">
+            <FormViewer Schema="_schema" Valores="_valores" ReadOnly="true" />
+            @if (_resultado is null)
+            {
+                <label class="urg-campo"><span class="urg-req">Tu nivel (1 a 5)</span>
+                    <select class="form-select form-select-sm" @bind="_nivelTxt" data-testid="urg-kappa-nivel">
+                        <option value="">Elige el nivel...</option>
+                        @for (var n = 1; n <= TriajeConcordancia.Niveles; n++)
+                        {
+                            <option value="@n">Nivel @n</option>
+                        }
+                    </select>
+                </label>
+            }
+            else
+            {
+                <div class="urg-aviso" data-testid="urg-kappa-resultado">
+                    Tu nivel: @_resultado.NivelCiego - Nivel original: @_resultado.NivelOriginal
+                    (@(_resultado.Diferencia == 0 ? "concordante" : $"diferencia de {_resultado.Diferencia}"))
+                </div>
+            }
+            @if (_errorModal is not null) { <div class="urg-err" data-testid="urg-kappa-error-modal">@_errorModal</div> }
+        </div>
+        <div class="urg-mf">
+            <button class="btn btn-light btn-sm" @onclick="Cerrar">@(_resultado is null ? "Volver" : "Cerrar")</button>
+            @if (_resultado is null)
+            {
+                <button class="btn btn-primary btn-sm" disabled="@_ocupado" @onclick="() => RegistrarAsync(c.Id)" data-testid="urg-kappa-registrar">Registrar</button>
+            }
+        </div>
+    </div>
+}
+
+@if (_descartarId is Guid did)
+{
+    <div class="urg-backdrop urg-backdrop-sm"></div>
+    <div class="urg-modal urg-modal-sm" role="dialog" data-testid="urg-kappa-descartar-modal">
+        <div class="urg-mh">
+            <div><h3>Descartar muestra</h3><small>La muestra pendiente se borra; queda en la auditoria con el motivo.</small></div>
+            <button class="urg-x" @onclick="() => _descartarId = null">&times;</button>
+        </div>
+        <div class="urg-mb">
+            <label class="urg-campo"><span class="urg-req">Motivo</span>
+                <input class="form-control form-control-sm" @bind="_motivo" maxlength="500" data-testid="urg-kappa-motivo" />
+            </label>
+            @if (_errorModal is not null) { <div class="urg-err" data-testid="urg-kappa-error-descartar">@_errorModal</div> }
+        </div>
+        <div class="urg-mf">
+            <button class="btn btn-light btn-sm" @onclick="() => _descartarId = null">Volver</button>
+            <button class="btn btn-danger btn-sm" disabled="@_ocupado" @onclick="() => DescartarAsync(did)" data-testid="urg-kappa-confirmar-descartar">Descartar</button>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public Guid UnidadId { get; set; }
+    [Parameter, EditorRequired] public UrgenciasPermisos Permisos { get; set; } = default!;
+
+    private DateOnly _hasta = DateOnly.FromDateTime(UrgenciasUi.ABogota(DateTimeOffset.UtcNow).Date);
+    private DateOnly _desde = DateOnly.FromDateTime(UrgenciasUi.ABogota(DateTimeOffset.UtcNow).Date).AddDays(-6);
+    private int _cantidad = TriajeConcordanciaService.CantidadPorDefecto;
+    private ConcordanciaPanelDto? _panel;
+    private MuestraCiegaDto? _ciega;
+    private FormSchema? _schema;
+    private Dictionary<string, string?> _valores = new();
+    private MuestraResultadoDto? _resultado;
+    private string _nivelTxt = "";
+    private Guid? _descartarId;
+    private string? _motivo;
+    private string? _mensaje;
+    private string? _error;
+    private string? _errorModal;
+    private bool _ocupado;
+    private Guid? _cargada;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_cargada == UnidadId) { return; }
+        _cargada = UnidadId;
+        await CargarAsync();
+    }
+
+    private async Task CargarAsync()
+    {
+        try { _panel = await Concordancia.PanelAsync(UnidadId, Permisos.Kappa); }
+        catch (InvalidOperationException ex) { _error = ex.Message; _panel = null; }
+    }
+
+    private async Task GenerarAsync()
+    {
+        _ocupado = true;
+        _error = null;
+        _mensaje = null;
+        try
+        {
+            var r = await Concordancia.GenerarMuestraAsync(UnidadId, _desde, _hasta, _cantidad, Permisos.Kappa);
+            _mensaje = r.Creadas == 0
+                ? "No hay triajes disponibles para muestrear en ese rango."
+                : $"Se tomaron {r.Creadas} de {r.Disponibles} triajes disponibles.";
+            await CargarAsync();
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+        finally { _ocupado = false; }
+    }
+
+    private async Task AbrirAsync(Guid id)
+    {
+        _ocupado = true;
+        _error = null;
+        _errorModal = null;
+        _resultado = null;
+        _nivelTxt = "";
+        try
+        {
+            var c = await Concordancia.ParaEvaluarAsync(id, Permisos.Kappa);
+            _schema = FormSchema.FromJson(c.SchemaJson);
+            _valores = Valores(c.RespuestasJson);
+            _ciega = c;
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; await CargarAsync(); }
+        finally { _ocupado = false; }
+    }
+
+    private async Task RegistrarAsync(Guid id)
+    {
+        _errorModal = null;
+        if (!int.TryParse(_nivelTxt, out var nivel)) { _errorModal = "Elige el nivel."; return; }
+        _ocupado = true;
+        try
+        {
+            _resultado = await Concordancia.RegistrarAsync(id, nivel, Permisos.Kappa);
+            await CargarAsync();
+        }
+        catch (InvalidOperationException ex) { _errorModal = ex.Message; }
+        finally { _ocupado = false; }
+    }
+
+    private void AbrirDescartar(Guid id)
+    {
+        _descartarId = id;
+        _motivo = null;
+        _errorModal = null;
+    }
+
+    private async Task DescartarAsync(Guid id)
+    {
+        _errorModal = null;
+        _ocupado = true;
+        try
+        {
+            await Concordancia.DescartarAsync(id, _motivo ?? "", Permisos.Kappa);
+            _descartarId = null;
+            _mensaje = "Muestra descartada.";
+            await CargarAsync();
+        }
+        catch (InvalidOperationException ex) { _errorModal = ex.Message; }
+        finally { _ocupado = false; }
+    }
+
+    private void Cerrar()
+    {
+        _ciega = null;
+        _schema = null;
+        _valores = new();
+        _resultado = null;
+        _errorModal = null;
+    }
+
+    private static Dictionary<string, string?> Valores(string json)
+    {
+        var r = new Dictionary<string, string?>(StringComparer.Ordinal);
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) { return r; }
+            foreach (var p in doc.RootElement.EnumerateObject())
+            {
+                r[p.Name] = p.Value.ValueKind == JsonValueKind.String ? p.Value.GetString() : p.Value.GetRawText();
+            }
+        }
+        catch (JsonException) { }
+        return r;
+    }
+}

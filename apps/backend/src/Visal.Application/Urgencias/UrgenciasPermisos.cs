@@ -21,6 +21,7 @@ namespace Visal.Application.Urgencias;
 /// Ola 7A (J1): indicadores (incluye la tabla por profesional) = urgencias.kpis; el export de la Lista pide Ver.
 /// Ola 8B-2 (Q3, Q7, N9): levantar una Negra = urgencias.autorizar_saturacion_negra (Direccion Medica); habilitar la politica en
 /// produccion = urgencias.habilitar_produccion. Ambos EXPLICITOS (claim perms), sin implicito por rol, como ProtocoloAprobar.
+/// Ola 8E (U12, R2): muestreo y evaluacion ciega de concordancia = urgencias.kappa, EXPLICITO (claim perms) como los anteriores.
 /// </summary>
 public sealed record UrgenciasPermisos(bool EsAdmin, bool CfgUrgencias, bool CfgAprobadoresClinicos, bool ProtocoloAprobar,
     bool Ver = false, bool Admitir = false, bool Ubicar = false, bool ReconciliarNn = false, bool AutorizarReconciliarNn = false,
@@ -28,7 +29,8 @@ public sealed record UrgenciasPermisos(bool EsAdmin, bool CfgUrgencias, bool Cfg
     bool Atender = false, bool Codigos = false, bool Saturacion = false,
     bool Cerrar = false, bool EgresoMenor = false, bool SaltarLimpieza = false,
     bool Kpis = false,
-    bool AutorizarSaturacionNegra = false, bool HabilitarProduccion = false)
+    bool AutorizarSaturacionNegra = false, bool HabilitarProduccion = false,
+    bool Kappa = false)
 {
     public const string PermCfgUrgencias = "cfg-urgencias";
     public const string PermCfgAprobadoresClinicos = "cfg-aprobadores-clinicos";
@@ -51,6 +53,7 @@ public sealed record UrgenciasPermisos(bool EsAdmin, bool CfgUrgencias, bool Cfg
     public const string PermKpis = "urgencias.kpis";
     public const string PermAutorizarSaturacionNegra = "urgencias.autorizar_saturacion_negra";
     public const string PermHabilitarProduccion = "urgencias.habilitar_produccion";
+    public const string PermKappa = "urgencias.kappa";
 
     public static UrgenciasPermisos Desde(ClaimsPrincipal user)
     {
@@ -85,6 +88,7 @@ public sealed record UrgenciasPermisos(bool EsAdmin, bool CfgUrgencias, bool Cfg
             SaltarLimpieza: esAdmin || perms.Contains(PermSaltarLimpieza),
             Kpis: esAdmin || perms.Contains(PermKpis),
             AutorizarSaturacionNegra: perms.Contains(PermAutorizarSaturacionNegra),
-            HabilitarProduccion: perms.Contains(PermHabilitarProduccion));
+            HabilitarProduccion: perms.Contains(PermHabilitarProduccion),
+            Kappa: perms.Contains(PermKappa));
     }
 }

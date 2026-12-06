@@ -15122,6 +15122,91 @@ namespace Visal.Infrastructure.Persistence.Migrations
                     b.ToTable("triajes", (string)null);
                 });
 
+            modelBuilder.Entity("Visal.Domain.Entities.TriajeMuestraConcordancia", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by");
+
+                    b.Property<Guid>("EpisodioId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("episodio_id");
+
+                    b.Property<DateTimeOffset?>("EvaluadaEn")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("evaluada_en");
+
+                    b.Property<Guid?>("EvaluadorUsuarioId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("evaluador_usuario_id");
+
+                    b.Property<DateTimeOffset>("MuestreadaEn")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("muestreada_en");
+
+                    b.Property<Guid>("MuestreadaPorUsuarioId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("muestreada_por_usuario_id");
+
+                    b.Property<int?>("NivelCiego")
+                        .HasColumnType("integer")
+                        .HasColumnName("nivel_ciego");
+
+                    b.Property<int?>("NivelOriginal")
+                        .HasColumnType("integer")
+                        .HasColumnName("nivel_original");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<Guid>("TriajeId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("triaje_id");
+
+                    b.Property<Guid>("UnidadLocationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("unidad_location_id");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<Guid?>("UpdatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("updated_by");
+
+                    b.HasKey("Id")
+                        .HasName("pk_triaje_muestras_concordancia");
+
+                    b.HasIndex("EpisodioId")
+                        .HasDatabaseName("ix_triaje_muestras_concordancia_episodio_id");
+
+                    b.HasIndex("TriajeId")
+                        .HasDatabaseName("ix_triaje_muestras_concordancia_triaje_id");
+
+                    b.HasIndex("UnidadLocationId")
+                        .HasDatabaseName("ix_triaje_muestras_concordancia_unidad_location_id");
+
+                    b.HasIndex("TenantId", "TriajeId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_triaje_muestras_concordancia_triaje");
+
+                    b.HasIndex("TenantId", "UnidadLocationId", "EvaluadaEn")
+                        .HasDatabaseName("ix_triaje_muestras_concordancia_tenant_id_unidad_location_id_e");
+
+                    b.ToTable("triaje_muestras_concordancia", (string)null);
+                });
+
             modelBuilder.Entity("Visal.Domain.Entities.TurnoProgramacion", b =>
                 {
                     b.Property<Guid>("Id")
@@ -17393,6 +17478,30 @@ namespace Visal.Infrastructure.Persistence.Migrations
                     b.Navigation("Profesional");
 
                     b.Navigation("ProtocoloVersion");
+                });
+
+            modelBuilder.Entity("Visal.Domain.Entities.TriajeMuestraConcordancia", b =>
+                {
+                    b.HasOne("Visal.Domain.Entities.Episodio", null)
+                        .WithMany()
+                        .HasForeignKey("EpisodioId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_triaje_muestras_concordancia_episodios_episodio_id");
+
+                    b.HasOne("Visal.Domain.Entities.Triaje", null)
+                        .WithMany()
+                        .HasForeignKey("TriajeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_triaje_muestras_concordancia_triajes_triaje_id");
+
+                    b.HasOne("Visal.Domain.Entities.Location", null)
+                        .WithMany()
+                        .HasForeignKey("UnidadLocationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_triaje_muestras_concordancia_locations_unidad_location_id");
                 });
 
             modelBuilder.Entity("Visal.Domain.Entities.TurnoProgramacionSucursal", b =>

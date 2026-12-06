@@ -59,7 +59,7 @@ else
 @if (_cancelar is { } cp)
 {
     <UrgenciasMotivoModal Titulo="Cancelar prealerta" Texto="@($"{cp.Numero} - {cp.PacienteNombre}")" Boton="Cancelar prealerta"
-                          Error="_errorCancelar" Ocupado="_ocupado" OnCerrar="() => { _cancelar = null; _errorCancelar = null; }" OnConfirmar="CancelarAsync" />
+                          Error="@_errorCancelar" Ocupado="@_ocupado" OnCerrar="() => { _cancelar = null; _errorCancelar = null; }" OnConfirmar="CancelarAsync" />
 }
 
 @if (_desviar is { } dp)

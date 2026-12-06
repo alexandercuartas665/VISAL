@@ -36,7 +36,7 @@ public static class SeedProtocolosTriaje
     /// observacionEstanciaP75Min (sin valor), sobretriajePct (sin tiposDocumento no se calcula) ni hitos ni bundles de
     /// codigos (el requerimiento da tiempos, no porcentajes).
     /// </summary>
-    public const string KpiTenantNuevo = """{"llegadaTriajeP75Min":{"objetivo":10,"alerta":15},"triajeMedicoAlertaPct":{"objetivo":0,"alerta":50},"reevaluacionesATiempoPct":{"objetivo":95,"alerta":90},"abandonoPct":{"objetivo":2,"alerta":5},"ocupacionBoxP95Pct":{"objetivo":85,"alerta":95},"reingreso72hPct":{"objetivo":3,"alerta":5},"overridesDesviaciones":{"objetivo":2,"alerta":2},"saturacionNegraMin":{"objetivo":0,"alerta":0},"saturacionVerdePct":{"objetivo":90,"alerta":90},"saturacionRojaPct":{"objetivo":2,"alerta":2}}""";
+    public const string KpiTenantNuevo = """{"llegadaTriajeP75Min":{"objetivo":10,"alerta":15},"triajeMedicoAlertaPct":{"objetivo":0,"alerta":50},"reevaluacionesATiempoPct":{"objetivo":95,"alerta":90},"abandonoPct":{"objetivo":2,"alerta":5},"ocupacionBoxP95Pct":{"objetivo":85,"alerta":95},"reingreso72hPct":{"objetivo":3,"alerta":5},"overridesDesviaciones":{"objetivo":2,"alerta":2},"saturacionNegraMin":{"objetivo":0,"alerta":0},"saturacionVerdePct":{"objetivo":90,"alerta":90},"saturacionRojaPct":{"objetivo":2,"alerta":2},"concordanciaKappa":{"objetivo":0.70,"alerta":0.70}}""";
 
     /// <summary>
     /// Ola 8D (U15, Q-8D-7): checklist de saturacion del requerimiento (seccion 12.5) sembrado SOLO en la politica del

@@ -116,7 +116,7 @@ else
             Codigos @if (_tablero is { Contadores.CodigosActivos: > 0 }) { <span class="urg-badge">@_tablero.Contadores.CodigosActivos</span> }
         </button>
         <button class="urg-tab @(_tab == "saturacion" ? "sel" : "")" role="tab" @onclick='() => _tab = "saturacion"' data-testid="urg-tab-saturacion">Saturacion</button>
-        @if (_perm.Kpis)
+        @if (_perm.Kpis || _perm.Kappa)
         {
             <button class="urg-tab @(_tab == "indicadores" ? "sel" : "")" role="tab" @onclick='() => _tab = "indicadores"' data-testid="urg-tab-indicadores">Indicadores</button>
         }
@@ -139,8 +139,16 @@ else
                 <UrgenciasIndicadoresPanel UnidadId="_unidadId.Value" NombresCodigo="_nombresCodigo" SoloCodigos="true" Permisos="_perm!" />
             }
             break;
-        case "indicadores" when _perm.Kpis:
-            <UrgenciasIndicadoresPanel UnidadId="_unidadId.Value" NombresCodigo="_nombresCodigo" Permisos="_perm!" />
+        case "indicadores" when _perm.Kpis || _perm.Kappa:
+            @if (_perm.Kpis)
+            {
+                <UrgenciasIndicadoresPanel UnidadId="_unidadId.Value" NombresCodigo="_nombresCodigo" Permisos="_perm!" />
+            }
+            @* Ola 8E (U12, R2): muestreo y evaluacion ciega solo con urgencias.kappa (explicito). *@
+            @if (_perm.Kappa)
+            {
+                <UrgenciasConcordanciaPanel UnidadId="_unidadId.Value" Permisos="_perm!" />
+            }
             break;
         case "saturacion":
             <UrgenciasSaturacionPanel UnidadId="_unidadId.Value" Permisos="_perm" Vigente="_tablero?.SaturacionVigente" Calculo="_tablero?.SaturacionCalculo"

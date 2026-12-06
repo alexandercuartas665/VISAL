@@ -8,6 +8,8 @@
     umbral de la politica y semaforo). "Actualizar" salta la cache de 60 s. Rango por defecto 7 dias, maximo 93 (el
     mensaje es el del servicio). SoloCodigos = la tabla 15.2 dentro del tab Codigos.
     Ola 8B-2 (N7): "Prealertas desviadas" es un conteo sin umbral ni semaforo (prealertas del rango por hora de prealerta).
+    Ola 8E (U12, R6): concordancia entre observadores (kappa, n, matriz de conteos, pendientes). U13 (R7): "Exportar CSV"
+    descarga los indicadores agregados del rango en pantalla (sin datos de pacientes); el endpoint vuelve a pedir urgencias.kpis.
 *@
 
 <div class="ase-card urg-kpi" data-testid="@(SoloCodigos ? "urg-kpi-codigos" : "urg-indicadores")">
@@ -18,6 +20,11 @@
         <button class="btn btn-primary btn-sm" disabled="@_ocupado" @onclick="() => CargarAsync(false)" data-testid="urg-kpi-consultar">Consultar</button>
         <button class="btn btn-light btn-sm" disabled="@_ocupado" @onclick="() => CargarAsync(true)" title="Recalcula sin esperar la cache de 60 segundos"
                 data-testid="urg-kpi-actualizar">Actualizar</button>
+        @if (!SoloCodigos && Permisos.Kpis)
+        {
+            <a class="btn btn-light btn-sm" href="@ExportUrl" download data-testid="urg-kpi-exportar"
+               title="Indicadores agregados del rango (15.1, 15.2 y 15.3), sin datos de pacientes">Exportar CSV</a>
+        }
         <span class="urg-kpi-nota" title="@TooltipPoblacion" data-testid="urg-kpi-poblacion">
             @(SoloCodigos ? "Codigos activados en el rango en la unidad y su observacion." : "Episodios que hoy estan en la unidad (o en su observacion), llegados en el rango.")
             Dias de Colombia, extremos incluidos; maximo 93 dias.
@@ -267,7 +274,30 @@
                         </span>
                     }
                 </div>
-                <div class="urg-kpi-linea text-muted">Concordancia entre observadores (kappa): no disponible en esta version.</div>
+                @if (c.Concordancia is { } k)
+                {
+                    <div class="urg-kpi-linea" data-testid="urg-kpi-kappa">
+                        <strong>Concordancia entre observadores (kappa ponderado):</strong>
+                        @(k.Kappa.Valor is decimal kv ? kv.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) : k.Nota ?? "sin datos")
+                        (@UrgenciasKpiUi.N(k.Kappa.N, k.Kappa.MuestraPequena))
+                        - <span class="urg-kpi-sem @UrgenciasKpiUi.Clase(k.Kappa.Semaforo)">@UrgenciasKpiUi.Semaforo(k.Kappa.Semaforo)</span>
+                        - @(k.Kappa.Umbral is { } ku ? $"objetivo {ku.Objetivo:0.00} / alerta {ku.Alerta:0.00}" : "sin umbral configurado (clave concordanciaKappa)")
+                        - pendientes de evaluar: @k.Pendientes@(k.FueraDeEscala > 0 ? $"; fuera de escala: {k.FueraDeEscala}" : "")
+                        <div class="text-muted">Evaluacion ciega por Calidad; excluye casos sensibles; objetivo del requerimiento kappa &gt;= 0.70.</div>
+                    </div>
+                    @if (k.Kappa.N > 0)
+                    {
+                        <table class="table table-sm urg-tbl urg-kpi-tbl" style="max-width:420px" data-testid="urg-kpi-kappa-matriz">
+                            <thead><tr><th>Original \ ciego</th>@for (var j = 1; j <= k.Matriz.Count; j++) { <th>@j</th> }</tr></thead>
+                            <tbody>
+                                @for (var i = 0; i < k.Matriz.Count; i++)
+                                {
+                                    <tr><td>Nivel @(i + 1)</td>@foreach (var x in k.Matriz[i]) { <td>@x</td> }</tr>
+                                }
+                            </tbody>
+                        </table>
+                    }
+                }
             </div>
         }
     }
@@ -290,6 +320,9 @@
     private string? _error;
     private bool _ocupado;
     private Guid? _cargada;
+
+    private string ExportUrl =>
+        $"{UrgenciasKpiExportHttp.Ruta}?unidadId={UnidadId}&desde={_desde:yyyy-MM-dd}&hasta={_hasta:yyyy-MM-dd}";
 
     private string SinEvaluacion => $"{_r!.Saturacion.MinutosSinEvaluacion} min sin evaluacion; evaluados {_r.Saturacion.MinutosEvaluados} min";
 

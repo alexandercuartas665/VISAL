@@ -233,6 +233,7 @@ public static class DependencyInjection
         services.AddScoped<Urgencias.IUrgenciasEpisodioService, Urgencias.UrgenciasEpisodioService>();
         services.AddScoped<Urgencias.IUrgenciasTableroService, Urgencias.UrgenciasTableroService>();
         services.AddScoped<Urgencias.IUrgenciasKpiService, Urgencias.UrgenciasKpiService>();
+        services.AddScoped<Urgencias.ITriajeConcordanciaService, Urgencias.TriajeConcordanciaService>();   // Ola 8E (U12)
         // Capa 8 Ola 8A (item 11): guard de la Capa 20 y lectura auditada al abrir el episodio.
         services.AddScoped<Urgencias.IUrgenciasAccesoClinicoService, Urgencias.UrgenciasAccesoClinicoService>();
         // Capa 8 Ola 6A (D13): gancho de egreso; implementacion minima de log (Capas 9, 16 y 17 suman los suyos).

@@ -760,7 +760,8 @@ public sealed partial class UrgenciasEpisodioService(
                 UrgenciasDatosExtra.Reconsulta(UrgenciasDatosExtra.Leer(e.DatosExtraJson)),
                 e.UnidadActualId is Guid un && unidadesObs.Contains(un),
                 e.Estado == EpisodioEstado.Cancelled ? UrgenciasDatosExtra.DesviadaA(UrgenciasDatosExtra.Leer(e.DatosExtraJson)) : null,
-                UrgenciasDatosExtra.DesastreCodigoId(UrgenciasDatosExtra.Leer(e.DatosExtraJson)));
+                UrgenciasDatosExtra.DesastreCodigoId(UrgenciasDatosExtra.Leer(e.DatosExtraJson)),
+                e.NnReconciliadoEn);
         }).ToList();
     }
 

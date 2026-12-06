@@ -43,7 +43,7 @@
         {
             <div>
                 <h3><span class="urg-num" data-testid="urg-ep-numero">@_d.Episodio.Numero</span> - @_d.PacienteNombre
-                    @if (_d.Episodio.EsNn) { <span class="urg-chip urg-chip-nn">NN</span> }
+                    @if (UrgenciasUi.ChipNn(_d.Episodio.EsNn, _d.NnReconciliadoEn) is { } nn) { <span class="urg-chip urg-chip-nn" data-testid="urg-ep-chip-nn">@nn</span> }
                     @if (_d.Nivel is { } nv) { <span class="urg-chip" style="@UrgenciasUi.EstiloChip(nv.Color, nv.Abreviado)" data-testid="urg-ep-nivel">@UrgenciasUi.TextoChip(nv.NivelFinal, nv.Nombre, nv.Abreviado)</span> }
                     @foreach (var k in _d.CodigosActivos ?? []) { <span class="urg-chip urg-chip-codigo" data-testid="urg-ep-chip-codigo">@UrgenciasUi.NombreCodigo(k, NombresCodigo)</span> }
                     @if (_d.EnObservacion && !Terminal) { <span class="urg-chip" data-testid="urg-ep-chip-obs">Observacion</span> }
@@ -414,7 +414,7 @@
     private bool PuedeCasosSensibles => Permisos.Admitir && Permisos.VerCasosSensibles;
     private bool Notificacion => _d is not null && (_d.Ingreso.SospechaViolencia || _d.Ingreso.ConductaSuicida);
     private bool Terminal => _d?.Episodio.Estado is EpisodioEstado.Finished or EpisodioEstado.Cancelled or EpisodioEstado.EnteredInError;
-    private bool MuestraReconciliacion => _d is { Episodio.EsNn: true } && !Terminal && _d.Episodio.Estado != EpisodioEstado.Planned;
+    private bool MuestraReconciliacion => _d is { Episodio.EsNn: true, NnReconciliadoEn: null } && !Terminal && _d.Episodio.Estado != EpisodioEstado.Planned;
     private bool EsSolicitante(UrgenciasReconciliacionPendienteDto s) => Tenant.UserId == s.SolicitadoPorUsuarioId;
 
     protected override async Task OnParametersSetAsync()

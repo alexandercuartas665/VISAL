@@ -135,6 +135,13 @@ internal static class UrgenciasUi
         _ => p.ToString(),
     };
 
+    /// <summary>H-C2-2: chip del paciente NN; reconciliado conserva la marca historica con otro texto.</summary>
+    public static string? ChipNn(bool esNn, DateTimeOffset? nnReconciliadoEn) =>
+        !esNn ? null : nnReconciliadoEn is null ? "NN" : "NN reconciliado";
+
+    /// <summary>H-C2-2: borde morado de la tarjeta solo mientras el NN sigue sin identificar.</summary>
+    public static bool NnSinIdentificar(bool esNn, DateTimeOffset? nnReconciliadoEn) => esNn && nnReconciliadoEn is null;
+
     public static string TipoTriaje(TriajeTipo t) => t switch
     {
         TriajeTipo.Inicial => "Inicial",

@@ -28,7 +28,7 @@ else
             @foreach (var c in Tablero.PendientesTriaje)
             {
                 var tarde = Tablero.LlegadaTriajeObjetivoMin is int obj && c.LlegadaEn is { } l && Ahora - l > TimeSpan.FromMinutes(obj);
-                <div class="urg-card @(c.EsNn ? "urg-card-nn" : "") @(tarde ? "urg-card-tarde" : "")" @onclick="() => OnAbrir.InvokeAsync(c.EpisodioId)" data-testid="urg-card">
+                <div class="urg-card @(UrgenciasUi.NnSinIdentificar(c.EsNn, c.NnReconciliadoEn) ? "urg-card-nn" : "") @(tarde ? "urg-card-tarde" : "")" @onclick="() => OnAbrir.InvokeAsync(c.EpisodioId)" data-testid="urg-card">
                     <div class="urg-card-num">@c.Numero</div>
                     <div class="urg-card-nom">@c.PacienteNombre</div>
                     <div class="urg-card-pie">
@@ -57,7 +57,7 @@ else
                     </div>
                     @foreach (var c in g.Episodios)
                     {
-                        <div class="urg-card @(c.EsNn ? "urg-card-nn" : "") @(c.ExcedeTiempoObjetivo ? "urg-card-tarde" : "")" @onclick="() => OnAbrir.InvokeAsync(c.EpisodioId)" data-testid="urg-card-espera">
+                        <div class="urg-card @(UrgenciasUi.NnSinIdentificar(c.EsNn, c.NnReconciliadoEn) ? "urg-card-nn" : "") @(c.ExcedeTiempoObjetivo ? "urg-card-tarde" : "")" @onclick="() => OnAbrir.InvokeAsync(c.EpisodioId)" data-testid="urg-card-espera">
                             <div class="urg-card-num">@c.Numero</div>
                             <div class="urg-card-nom">@c.PacienteNombre</div>
                             <div class="urg-card-pie">
@@ -85,7 +85,7 @@ else
                     <div class="urg-nivel-h" style="background:#e0e7ff;color:#1e3a8a"><span>En atencion sin box</span><span>@sinBoxAt.Count</span></div>
                     @foreach (var c in sinBoxAt)
                     {
-                        <div class="urg-card @(c.EsNn ? "urg-card-nn" : "")" @onclick="() => OnAbrir.InvokeAsync(c.EpisodioId)" data-testid="urg-card-atencion">
+                        <div class="urg-card @(UrgenciasUi.NnSinIdentificar(c.EsNn, c.NnReconciliadoEn) ? "urg-card-nn" : "")" @onclick="() => OnAbrir.InvokeAsync(c.EpisodioId)" data-testid="urg-card-atencion">
                             <div class="urg-card-num">@c.Numero</div>
                             <div class="urg-card-nom">@c.PacienteNombre</div>
                             <div class="urg-card-pie">
@@ -138,7 +138,7 @@ else
             }
             @foreach (var c in Tablero.Observacion)
             {
-                <div class="urg-card @(c.EsNn ? "urg-card-nn" : "")" @onclick="() => OnAbrir.InvokeAsync(c.EpisodioId)" data-testid="urg-card-obs">
+                <div class="urg-card @(UrgenciasUi.NnSinIdentificar(c.EsNn, c.NnReconciliadoEn) ? "urg-card-nn" : "")" @onclick="() => OnAbrir.InvokeAsync(c.EpisodioId)" data-testid="urg-card-obs">
                     <div class="urg-card-num">@c.Numero @(c.BoxCodigo is null ? "" : "- " + c.BoxCodigo)</div>
                     <div class="urg-card-nom">@c.PacienteNombre</div>
                     <div class="urg-card-pie">

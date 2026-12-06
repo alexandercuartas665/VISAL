@@ -23,7 +23,7 @@
         }
         @if (Card.ReevaluacionVencida) { <span class="urg-chip urg-chip-alerta" data-testid="urg-chip-reev">reevaluacion vencida</span> }
         @if (Card.NotificacionObligatoria) { <span class="urg-chip urg-chip-alerta" data-testid="urg-chip-notificacion">Notificacion obligatoria</span> }
-        @if (Card.EsNn) { <span class="urg-chip urg-chip-nn">NN</span> }
+        @if (UrgenciasUi.ChipNn(Card.EsNn, Card.NnReconciliadoEn) is { } nn) { <span class="urg-chip urg-chip-nn" data-testid="urg-chip-nn">@nn</span> }
         @if (Card.MenorSinAcompanante) { <span class="urg-chip urg-chip-alerta">menor sin acompanante</span> }
         @if (Card.PacientePrivadoLibertad) { <span class="urg-chip urg-chip-alerta">privado de libertad</span> }
         @if (Card.HcAbierta) { <span class="urg-chip" data-testid="urg-chip-hc">HC abierta</span> }

@@ -359,6 +359,34 @@ public sealed class UrgenciasEpisodioServiceTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => k.Urgencias.ConfirmarReconciliacionAsync(d.Episodio.Id, true));
     }
 
+    /// <summary>H-C2-2 (cierre Ola 8): el DTO del episodio y la tarjeta del tablero exponen NnReconciliadoEn; EsNn queda como marca
+    /// historica y la UI deja de ofrecer la reconciliacion y muestra "NN reconciliado".</summary>
+    [Fact]
+    public async Task H_C2_2_episodio_y_tarjeta_exponen_NnReconciliadoEn()
+    {
+        var k = NuevoKit();
+        var suc = k.Sucursal();
+        var (unidad, _) = await k.UnidadAsync(suc);
+        var real = k.Paciente("6666");
+        var d = await k.LlegadaAsync(suc.Id, unidad, null, esNn: true);
+        Assert.Null(d.NnReconciliadoEn);
+        Assert.Null(Assert.Single((await k.Tablero.GetTableroAsync(unidad)).PendientesTriaje).NnReconciliadoEn);
+
+        k.Tenant.UserId = Kit.UsuarioA;
+        await k.Urgencias.SolicitarReconciliacionAsync(d.Episodio.Id, real.Id, "Lo reconoce la familia", true);
+        Assert.Null((await k.Urgencias.GetAsync(d.Episodio.Id))!.NnReconciliadoEn);
+        k.Tenant.UserId = Kit.UsuarioB;
+        var c = await k.Urgencias.ConfirmarReconciliacionAsync(d.Episodio.Id, true);
+
+        var e = k.Episodio(d.Episodio.Id);
+        Assert.NotNull(e.NnReconciliadoEn);
+        Assert.True(c.Episodio.EsNn);
+        Assert.Equal(e.NnReconciliadoEn, c.NnReconciliadoEn);
+        Assert.Equal(e.NnReconciliadoEn, (await k.Urgencias.GetAsync(d.Episodio.Id))!.NnReconciliadoEn);
+        var card = Assert.Single((await k.Tablero.GetTableroAsync(unidad)).PendientesTriaje);
+        Assert.Equal((d.Episodio.Id, true, e.NnReconciliadoEn), (card.EpisodioId, card.EsNn, card.NnReconciliadoEn));
+    }
+
     [Fact]
     public async Task Listar_filtra_pagina_y_aisla_por_tenant()
     {

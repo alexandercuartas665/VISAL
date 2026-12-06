@@ -107,7 +107,7 @@
     /// <summary>F2: por que no se puede abrir la HC (null = se puede). El servicio lo vuelve a validar al crear.</summary>
     private string? MotivoSinHc => Episodio.Episodio.Estado == EpisodioEstado.Planned
         ? "El paciente aun no llega (prealerta): registra la llegada antes de abrir la historia."
-        : Episodio.Episodio.EsNn
+        : UrgenciasUi.NnSinIdentificar(Episodio.Episodio.EsNn, Episodio.NnReconciliadoEn)
             ? "Paciente NN sin identificar: reconcilia su identidad antes de abrir la historia."
             : null;
 

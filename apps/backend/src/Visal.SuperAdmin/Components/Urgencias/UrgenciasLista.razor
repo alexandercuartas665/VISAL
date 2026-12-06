@@ -57,7 +57,7 @@
                 {
                     <tr class="clic" @onclick="() => OnAbrir.InvokeAsync(x.Episodio.Id)" data-testid="urg-lista-fila">
                         <td class="urg-num">@x.Episodio.Numero</td>
-                        <td>@x.PacienteNombre @if (x.Episodio.EsNn) { <span class="urg-chip urg-chip-nn">NN</span> }
+                        <td>@x.PacienteNombre @if (UrgenciasUi.ChipNn(x.Episodio.EsNn, x.NnReconciliadoEn) is { } nn) { <span class="urg-chip urg-chip-nn">@nn</span> }
                             @if (x.DesastreCodigoId is not null) { <span class="urg-chip urg-chip-alerta" data-testid="urg-chip-desastre">Desastre</span> }</td>
                         <td>@x.TipoDocumento @x.NumeroDocumento</td>
                         <td data-testid="urg-lista-estado">@(x.DesviadaA is { } h ? UrgenciasEpisodioService.MotivoDesvio(h) : UrgenciasUi.Estado(x.Episodio.Estado))</td>

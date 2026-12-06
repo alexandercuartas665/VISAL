@@ -44,7 +44,9 @@ public sealed record UrgenciasEpisodioDto(
     bool EnObservacion = false,
     // Ola 8B-2 (N7, N8; opcionales al final): hospital de desvio de una prealerta desviada y codigo Desastre de la llegada.
     string? DesviadaA = null,
-    Guid? DesastreCodigoId = null);
+    Guid? DesastreCodigoId = null,
+    // H-C2-2 (cierre Ola 8, opcional al final): cuando se reconcilio el NN; EsNn se conserva como marca historica.
+    DateTimeOffset? NnReconciliadoEn = null);
 
 public sealed record UrgenciasTableroContadoresDto(int Prealertas, int PendientesTriaje, int EnEspera, int EnBox, int BoxesTotal,
     int EnObservacion, int ObservacionCapacidad, int AlertasAbiertas, int CodigosActivos);
@@ -64,7 +66,9 @@ public sealed record UrgenciasTableroCardDto(Guid EpisodioId, string Numero, Epi
     // Ola 8B-2 (N8, opcional al final): la llegada quedo vinculada a un codigo Desastre (insignia).
     bool EventoDesastre = false,
     // 8G (V3, opcional al final): color del triaje abreviado vigente; manda en la tarjeta (el nivel solo ordena la cola).
-    ColorAbreviado? Abreviado = null);
+    ColorAbreviado? Abreviado = null,
+    // H-C2-2 (cierre Ola 8, opcional al final): cuando se reconcilio el NN (chip "NN reconciliado").
+    DateTimeOffset? NnReconciliadoEn = null);
 
 public sealed record UrgenciasTableroNivelDto(int Nivel, string Nombre, string Color, int TiempoObjetivoMin, IReadOnlyList<UrgenciasTableroCardDto> Episodios);
 

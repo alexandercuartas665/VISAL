@@ -27,13 +27,20 @@ public sealed class PacienteService : IPacienteService
             var f = filtro.Trim().ToLower();
             q = q.Where(p => p.NombreCompleto.ToLower().Contains(f) || p.NumeroDocumento.ToLower().Contains(f));
         }
-        return await q.OrderBy(p => p.NombreCompleto)
-            .Select(p => new PacienteDto(
-                p.Id, p.NumeroDocumento, p.NombreCompleto, p.Ciudad, p.Telefono,
-                p.Aseguradora != null ? p.Aseguradora.Nombre : null,
-                p.SedeAtencion != null ? p.SedeAtencion.Nombre : null,
-                p.Estado, p.FechaIngresoPad))
+        // Ola 8F (S2): la misma consulta trae tipo de documento y activo; EsNn sale de la regla unica PacienteNn.
+        var filas = await q.OrderBy(p => p.NombreCompleto)
+            .Select(p => new
+            {
+                Dto = new PacienteDto(
+                    p.Id, p.NumeroDocumento, p.NombreCompleto, p.Ciudad, p.Telefono,
+                    p.Aseguradora != null ? p.Aseguradora.Nombre : null,
+                    p.SedeAtencion != null ? p.SedeAtencion.Nombre : null,
+                    p.Estado, p.FechaIngresoPad, false, true),
+                p.TipoDocumento,
+                p.Activo,
+            })
             .ToListAsync(ct);
+        return filas.Select(x => x.Dto with { EsNn = PacienteNn.Es(x.TipoDocumento), Activo = x.Activo }).ToList();
     }
 
     public const int BuscarMinCaracteres = 3;
@@ -141,6 +148,8 @@ public sealed class PacienteService : IPacienteService
         if (req.Id is Guid id)
         {
             p = await db.Pacientes.FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new InvalidOperationException("Paciente no encontrado.");
+            // Ola 8F (S5, IMP-97): el NN provisional solo se identifica en Urgencias (reconciliacion D17).
+            if (PacienteNn.Es(p.TipoDocumento)) { throw new InvalidOperationException(PacienteNn.MsgNoModificar); }
             if (await db.Pacientes.AnyAsync(x => x.NumeroDocumento == doc && x.Id != id, ct)) { throw new InvalidOperationException($"Ya existe un paciente con documento '{doc}'."); }
         }
         else
@@ -150,6 +159,8 @@ public sealed class PacienteService : IPacienteService
             p = new Paciente { TenantId = tid };
             db.Pacientes.Add(p);
         }
+        // Ola 8F (S5, IMP-97): Admision (ficha o importacion) no crea NN ni convierte un paciente en NN.
+        if (PacienteNn.Es(req.TipoDocumento)) { throw new InvalidOperationException(PacienteNn.MsgSoloUrgencias); }
 
         // Identificacion
         p.NumeroDocumento = doc;
@@ -556,6 +567,8 @@ public sealed class PacienteService : IPacienteService
             .Include(x => x.ContactosEmergencia)
             .FirstOrDefaultAsync(x => x.Id == id, ct);
         if (p is null) { return new CerrarPacienteResult(false, new[] { "Paciente no existe" }); }
+        // Ola 8F (S5, IMP-97): la admision de un NN provisional no se cierra desde Admision.
+        if (PacienteNn.Es(p.TipoDocumento)) { throw new InvalidOperationException(PacienteNn.MsgNoModificar); }
 
         // PC-4: al menos un contrato en paciente_contratos (reemplaza check Contrato1Id).
         var tieneContrato = await db.PacienteContratos.AsNoTracking()

@@ -53,7 +53,11 @@
     {
         <div class="urg-sec">
             <div class="urg-sec-t"><span>@(EsInicial ? "Triaje inicial" : "Reevaluacion")</span></div>
-            @if (_protocolos.Count == 0)
+            @if (_cargando)
+            {
+                <div class="text-muted" data-testid="urg-triaje-cargando">Cargando...</div>
+            }
+            else if (_protocolos.Count == 0)
             {
                 <div class="urg-aviso">No hay un protocolo de triaje activo para la sede de esta unidad. Configuralo en la politica de urgencias.</div>
             }
@@ -187,6 +191,8 @@
     private string? _error, _ok;
     private CancellationTokenSource? _espera;
     private (Guid, EpisodioEstado, DateTimeOffset?, int?)? _cargado;
+    /// <summary>Ola 8F (V6, O-8E-a): carga en curso; mientras tanto no se pinta el aviso de "sin protocolo".</summary>
+    private bool _cargando;
 
     private EpisodioEstado Estado => Episodio.Episodio.Estado;
     private bool EsInicial => Estado == EpisodioEstado.Arrived && _historial.Count == 0;
@@ -205,19 +211,35 @@
 
     private async Task CargarAsync()
     {
+        // Ola 8F (V6): si la clave cambia mientras se espera (otro episodio u otro estado), el resultado viejo se descarta.
+        var clave = _cargado;
+        _cargando = true;
         try
         {
-            _historial = await TriajeSvc.ListarPorEpisodioAsync(Episodio.Episodio.Id);
+            var historial = await TriajeSvc.ListarPorEpisodioAsync(Episodio.Episodio.Id);
+            if (_cargado != clave) { return; }
+            _historial = historial;
             _vigente = _historial.FirstOrDefault();
-            if (SedeId is Guid sede) { _politica = await Politicas.GetAsync(sede); }
+            if (SedeId is Guid sede)
+            {
+                var politica = await Politicas.GetAsync(sede);
+                if (_cargado != clave) { return; }
+                _politica = politica;
+            }
             if (Permisos.Triaje && PuedeTriar)
             {
-                _protocolos = await TriajeSvc.ProtocolosDisponiblesAsync(Episodio.Episodio.Id);
+                var protocolos = await TriajeSvc.ProtocolosDisponiblesAsync(Episodio.Episodio.Id);
+                if (_cargado != clave) { return; }
+                _protocolos = protocolos;
                 var propuesto = Propuesto();
                 if (propuesto is not null) { await ElegirAsync(propuesto.Id); }
             }
         }
-        catch (InvalidOperationException ex) { _error = ex.Message; }
+        catch (InvalidOperationException ex) { if (_cargado == clave) { _error = ex.Message; } }
+        finally
+        {
+            if (_cargado == clave) { _cargando = false; }
+        }
     }
 
     /// <summary>C4: reevaluacion = protocolo del vigente si sigue disponible; si no, por edad.</summary>

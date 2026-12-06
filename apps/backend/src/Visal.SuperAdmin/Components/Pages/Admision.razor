@@ -57,17 +57,32 @@
 
 <div class="ase-grid">
     <div class="ase-card ase-list">
-        <div class="ase-card-h">Pacientes (@_lista.Count)</div>
+        @* Ola 8F (IMP-97, S3): filtro NN en la pagina sobre la lista ya cargada; "Todos" = la lista de siempre. *@
+        @{ var visibles = ListaVisible.ToList(); }
+        <div class="ase-card-h">Pacientes (@visibles.Count)</div>
         <input class="form-control form-control-sm mb-2" placeholder="Buscar por nombre o documento..." value="@_filtro" @oninput="OnFiltro" />
-        @foreach (var p in _lista)
+        <div class="adm-filtro-nn mb-2">
+            <label for="adm-filtro-nn">Mostrar</label>
+            <select id="adm-filtro-nn" class="form-select form-select-sm" data-testid="adm-filtro-nn" @bind="_filtroNn">
+                <option value="todos">Todos</option>
+                <option value="solo">Solo NN</option>
+                <option value="sin">Sin NN</option>
+            </select>
+        </div>
+        @foreach (var p in visibles)
         {
             <button class="ase-li @(p.Id == _id ? "sel" : "")" @onclick="() => Select(p.Id)">
-                <div class="ase-li-name">@p.NombreCompleto</div>
+                <div class="ase-li-name">@p.NombreCompleto
+                    @if (p.EsNn)
+                    {
+                        <span class="adm-nn-badge @(p.Activo ? "" : "off")" data-testid="adm-nn-badge">@(p.Activo ? "NN" : "NN inactivo")</span>
+                    }
+                </div>
                 <div class="ase-li-sub">@p.NumeroDocumento &middot; @(p.Ciudad ?? "-") &middot; @(p.Aseguradora ?? "Sin aseguradora")</div>
                 <div class="ase-li-sub">@(p.Sede ?? "Sin sede") &middot; @(p.Estado ?? "Sin estado")</div>
             </button>
         }
-        @if (_lista.Count == 0) { <div class="ase-empty">Sin pacientes.</div> }
+        @if (visibles.Count == 0) { <div class="ase-empty">Sin pacientes.</div> }
     </div>
 
     <div class="ase-detail">
@@ -79,6 +94,17 @@
         {
             @* Banner de estado: verde cuando esta Cerrado (readonly). El wrapper
                ase-locked deshabilita todos los inputs internos con CSS. *@
+            @if (_esNn && !EsCerrado)
+            {
+                @* Ola 8F (IMP-97, S4/S5): el NN provisional lo identifica Urgencias (reconciliacion), no Admision. *@
+                <div class="adm-nn-banner" data-testid="adm-nn-banner">
+                    <div class="ase-locked-ico">&#9888;</div>
+                    <div>
+                        <div class="adm-nn-banner-t">Paciente NN provisional de Urgencias (@_doc). Se identifica con la reconciliacion en Urgencias, no desde Admision.</div>
+                        <div class="adm-nn-banner-s">Solo lectura: Admision no guarda ni cierra la admision de un paciente NN.</div>
+                    </div>
+                </div>
+            }
             @if (EsCerrado)
             {
                 <div class="ase-locked-banner">
@@ -89,7 +115,7 @@
                     </div>
                 </div>
             }
-            <div class="ase-card @(EsCerrado ? "ase-locked" : "")">
+            <div class="ase-card @(EsCerrado ? "ase-locked" : _esNn ? "ase-locked ase-nn" : "")">
                 @* Cada campo FIJO se define una vez como RenderFragment nombrado; la ficha los
                    coloca por tab/orden/ancho segun la configuracion del tenant (ver ChunksDelTab). *@
                 @{
@@ -113,6 +139,11 @@
                                     {
                                         <option value="@c.Codigo">@c.Codigo@(string.IsNullOrWhiteSpace(c.Nombre) || c.Nombre == c.Codigo ? "" : $" - {c.Nombre}")</option>
                                     }
+                                }
+                                @* Ola 8F (S4): "NN" solo cuando el valor actual es NN; el catalogo no cambia. *@
+                                @if (PacienteNn.Es(_tipoDoc) && !tiposDoc.Any(c => PacienteNn.Es(c.Codigo)))
+                                {
+                                    <option value="@_tipoDoc">NN</option>
                                 }
                             </select>
                         </div>;
@@ -820,13 +851,20 @@
                     }
                     else
                     {
-                        <button class="btn btn-primary btn-sm" @onclick="Save" disabled="@_busy">@(_busy ? "Guardando..." : "Guardar paciente")</button>
+                        @* Ola 8F (S5): un NN provisional no se guarda ni se cierra desde Admision (guarda tambien en el servicio). *@
+                        @if (!_esNn)
+                        {
+                            <button class="btn btn-primary btn-sm" @onclick="Save" disabled="@_busy">@(_busy ? "Guardando..." : "Guardar paciente")</button>
+                        }
                         @if (_id is not null)
                         {
-                            <button class="btn btn-success btn-sm" @onclick="Cerrar" disabled="@_busy"
-                                    title="Valida los campos obligatorios y cierra el paciente. Solo pacientes Cerrados pueden asignarse en /asignacion.">
-                                &#10004; Cerrar paciente
-                            </button>
+                            @if (!_esNn)
+                            {
+                                <button class="btn btn-success btn-sm" @onclick="Cerrar" disabled="@_busy"
+                                        title="Valida los campos obligatorios y cierra el paciente. Solo pacientes Cerrados pueden asignarse en /asignacion.">
+                                    &#10004; Cerrar paciente
+                                </button>
+                            }
                             @if (_esAdminTenant)
                             {
                                 <button class="btn btn-outline-primary btn-sm" @onclick="RecalcularBarthel" disabled="@_busy"
@@ -980,6 +1018,15 @@
     .ase-locked input:not([type=checkbox]):not([type=radio]), .ase-locked select, .ase-locked textarea { background:#f1f5f9 !important; pointer-events:none; color:#475569; }
     .ase-locked button.btn-primary, .ase-locked button.btn-success, .ase-locked button.btn-outline-primary, .ase-locked button.btn-outline-danger { pointer-events:none; opacity:0.5; }
     .ase-locked .pac-tabs button { pointer-events:auto; }
+    /* Ola 8F (IMP-97): paciente NN provisional */
+    .adm-filtro-nn { display:flex; align-items:center; gap:8px; }
+    .adm-filtro-nn label { font-size:11.5px; color:#475569; margin:0; white-space:nowrap; }
+    .adm-nn-badge { display:inline-block; margin-left:6px; padding:1px 7px; border-radius:999px; font-size:10.5px; font-weight:700; background:#fef3c7; color:#92400e; border:1px solid #fcd34d; vertical-align:middle; }
+    .adm-nn-badge.off { background:#e2e8f0; color:#64748b; border-color:#cbd5e1; }
+    .adm-nn-banner { display:flex; align-items:center; gap:12px; background:#fef3c7; border:1px solid #fcd34d; border-radius:8px; padding:10px 14px; margin-bottom:12px; }
+    .adm-nn-banner-t { font-weight:700; color:#92400e; font-size:13px; }
+    .adm-nn-banner-s { font-size:11.5px; color:#b45309; }
+    .ase-locked.ase-nn .ase-actions button { pointer-events:auto; opacity:1; }
     .ase-lock-chip { display:inline-flex; align-items:center; gap:6px; padding:6px 12px; border-radius:999px; font-size:12px; font-weight:600; background:#e2e8f0; color:#475569; }
 
     /* Modal campos faltantes */
@@ -1320,6 +1367,16 @@
     private List<string> _camposFaltantes = new();
 
     private List<PacienteDto> _lista = new();
+    /// <summary>Ola 8F (S3): filtro NN de la lista ("todos" | "solo" | "sin"); no se recuerda entre visitas.</summary>
+    private string _filtroNn = "todos";
+    /// <summary>Ola 8F (S4/S5): la ficha cargada es un paciente NN provisional de Urgencias.</summary>
+    private bool _esNn;
+    private IEnumerable<PacienteDto> ListaVisible => _filtroNn switch
+    {
+        "solo" => _lista.Where(p => p.EsNn),
+        "sin" => _lista.Where(p => !p.EsNn),
+        _ => _lista,
+    };
     private List<AseguradoraDto> _aseguradoras = new();
     // 2026-08-03: catalogo completo (sin filtro por contrato vigente) para los
     // 2 selects administrativos (IPS que comenta / Entidad aseguradora). En
@@ -2470,7 +2527,7 @@
 
     private void New()
     {
-        _id = null;
+        _id = null; _esNn = false;
         _doc = ""; _tipoDoc = "CC";
         _pNombre = _sNombre = _pApellido = _sApellido = null;
         _fnac = null; _edad = null;
@@ -2511,7 +2568,7 @@
         if (d is null) { return; }
         _id = d.Id;
         await CargarHistorialAsync();
-        _doc = d.NumeroDocumento; _tipoDoc = d.TipoDocumento;
+        _doc = d.NumeroDocumento; _tipoDoc = d.TipoDocumento; _esNn = PacienteNn.Es(d.TipoDocumento);
         _pNombre = d.PrimerNombre; _sNombre = d.SegundoNombre; _pApellido = d.PrimerApellido; _sApellido = d.SegundoApellido;
         _fnac = d.FechaNacimiento;
         // Recalculamos siempre: la edad guardada en BD puede haber quedado

@@ -25,9 +25,12 @@ public sealed record PacienteContratoDto(
     string? ContratoCodigo,
     int Orden);
 
+/// <param name="EsNn">Capa 8 Ola 8F (S2, IMP-97): paciente NN provisional de Urgencias (PacienteNn.Es).</param>
+/// <param name="Activo">Ola 8F: false para el NN ya reconciliado o cancelado ("NN inactivo" en la lista).</param>
 public sealed record PacienteDto(
     Guid Id, string NumeroDocumento, string NombreCompleto, string? Ciudad, string? Telefono,
-    string? Aseguradora, string? Sede, string? Estado, DateOnly? FechaIngresoPad);
+    string? Aseguradora, string? Sede, string? Estado, DateOnly? FechaIngresoPad,
+    bool EsNn = false, bool Activo = true);
 
 public sealed record PacienteDetailDto(
     // Identificacion

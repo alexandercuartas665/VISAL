@@ -5,6 +5,7 @@ using Visal.Application.AlertasClinicas;
 using Visal.Application.Common;
 using Visal.Application.Episodios;
 using Visal.Application.Plataforma.Acceso;
+using Visal.Application.Tenancy;
 using Visal.Domain.Entities;
 using Visal.Domain.Episodios;
 using Visal.Domain.Urgencias;
@@ -205,7 +206,7 @@ public sealed partial class UrgenciasEpisodioService(
         var real = await db.Pacientes.FirstOrDefaultAsync(p => p.Id == realId, ct)
             ?? throw new InvalidOperationException("El paciente no existe.");
         if (!real.Activo) throw new InvalidOperationException("El paciente esta inactivo.");
-        if (string.Equals(real.TipoDocumento, "NN", StringComparison.OrdinalIgnoreCase))
+        if (PacienteNn.Es(real.TipoDocumento))
             throw new InvalidOperationException("Selecciona un paciente identificado, no otro NN.");
         if (await db.Episodios.AnyAsync(x => x.PacienteId == realId && x.Tipo == EpisodioTipo.Urgencias && x.SucursalId == e.SucursalId
                 && x.Activo && x.Id != e.Id && x.Estado != EpisodioEstado.Finished && x.Estado != EpisodioEstado.Cancelled
@@ -544,7 +545,7 @@ public sealed partial class UrgenciasEpisodioService(
             var real = await db.Pacientes.AsNoTracking().FirstOrDefaultAsync(p => p.Id == pacienteRealId, ct)
                 ?? throw new InvalidOperationException("El paciente real no existe.");
             if (!real.Activo) throw new InvalidOperationException("El paciente real esta inactivo.");
-            if (string.Equals(real.TipoDocumento, "NN", StringComparison.OrdinalIgnoreCase))
+            if (PacienteNn.Es(real.TipoDocumento))
                 throw new InvalidOperationException("Selecciona un paciente identificado, no otro NN.");
             var solicitud = new JsonObject
             {
@@ -902,7 +903,7 @@ public sealed partial class UrgenciasEpisodioService(
         var p = new Paciente
         {
             TenantId = tenantId,
-            TipoDocumento = "NN",
+            TipoDocumento = PacienteNn.Tipo,
             NumeroDocumento = numero,
             NombreCompleto = desc is null ? $"NN {numero}" : $"NN {desc}",
         };

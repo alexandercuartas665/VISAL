@@ -20,6 +20,13 @@ public interface IEpisodioService
     Task<EpisodioDto> CambiarEstadoAsync(IApplicationDbContext db, CambiarEstadoEpisodioCmd cmd, CancellationToken ct = default);
     Task<EpisodioDto> CerrarAsync(CerrarEpisodioCmd cmd, bool tienePermisoSaltarLimpieza, CancellationToken ct = default);
     Task<EpisodioDto> CerrarAsync(IApplicationDbContext db, CerrarEpisodioCmd cmd, bool tienePermisoSaltarLimpieza, CancellationToken ct = default);
+    /// <summary>
+    /// IMP-98 (Capa 8 cierre de la Ola 8, C1, D21): SEGUNDA excepcion declarada a "no cerrar un padre con hijos abiertos".
+    /// Cierra un episodio de urgencias con egreso Hospitalizacion dejando abierto su UNICO hijo abierto, que debe ser
+    /// <paramref name="episodioHijoId"/>, de tipo Hospitalizacion, del mismo paciente. Exige la transaccion de quien llama
+    /// (el ingreso a cama). Cualquier otro hijo abierto se rechaza como en <see cref="CerrarAsync(IApplicationDbContext, CerrarEpisodioCmd, bool, CancellationToken)"/>.
+    /// </summary>
+    Task<EpisodioDto> CerrarPorIngresoCamaAsync(IApplicationDbContext db, CerrarEpisodioCmd cmd, Guid episodioHijoId, CancellationToken ct = default);
     Task<EpisodioDto> CancelarAsync(CancelarEpisodioCmd cmd, CancellationToken ct = default);
     Task<EpisodioDto> AnularAsync(AnularEpisodioCmd cmd, bool tienePermisoAnular, CancellationToken ct = default);
     Task<EpisodioDto> ReabrirAsync(ReabrirEpisodioCmd cmd, bool tienePermisoReabrir, CancellationToken ct = default);

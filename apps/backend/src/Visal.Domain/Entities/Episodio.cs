@@ -76,4 +76,9 @@ public enum EpisodioPrioridad { Electivo = 0, Urgente = 1, Emergencia = 2 }
 
 public enum EpisodioTipoIngreso { Planeado = 0, Urgencias = 1, Referido = 2, Traslado = 3, RecienNacido = 4, Domiciliario = 5 }
 
-public enum EpisodioTipoEgreso { AltaMedica = 0, AltaVoluntaria = 1, Traslado = 2, Fallecimiento = 3, Abandono = 4, Fuga = 5, Remision = 6, CierreContractual = 7 }
+/// <summary>
+/// Tipo de egreso del episodio (columna entera, sin check). Hospitalizacion (Capa 8 cierre de la Ola 8, C1, D21): solo la
+/// registra el cierre por ingreso a cama de un episodio de urgencias con su hijo de hospitalizacion abierto
+/// (IEpisodioService.CerrarPorIngresoCamaAsync, IMP-98); ningun egreso comun la ofrece.
+/// </summary>
+public enum EpisodioTipoEgreso { AltaMedica = 0, AltaVoluntaria = 1, Traslado = 2, Fallecimiento = 3, Abandono = 4, Fuga = 5, Remision = 6, CierreContractual = 7, Hospitalizacion = 8 }

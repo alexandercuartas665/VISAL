@@ -238,11 +238,13 @@ internal static class UrgenciasUi
         EpisodioTipoEgreso.Abandono => "Abandono (se fue sin alta)",
         EpisodioTipoEgreso.Fuga => "Fuga",
         EpisodioTipoEgreso.CierreContractual => "Cierre contractual",
+        EpisodioTipoEgreso.Hospitalizacion => "Hospitalizacion (ingreso a cama)",
         null => "-",
         _ => t.ToString()!,
     };
 
-    /// <summary>Egresos que ofrece urgencias (Q1 b: sin episodio hijo). Las reglas por estado las decide el servicio (G4).</summary>
+    /// <summary>Egresos que ofrece urgencias (Q1 b: sin episodio hijo). Las reglas por estado las decide el servicio (G4).
+    /// Hospitalizacion no se ofrece: la registra solo el ingreso a cama (cierre de la Ola 8, C1, D21).</summary>
     public static readonly EpisodioTipoEgreso[] TiposEgreso =
     [
         EpisodioTipoEgreso.AltaMedica, EpisodioTipoEgreso.AltaVoluntaria, EpisodioTipoEgreso.Traslado, EpisodioTipoEgreso.Remision,

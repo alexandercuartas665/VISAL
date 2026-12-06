@@ -108,6 +108,10 @@ public static class EpisodioTransicionValidator
             && string.IsNullOrWhiteSpace(destinoEgreso))
             return "Para un traslado o una remision indica la institucion o el destino.";
 
+        // Cierre de la Ola 8 (C1, D21): el egreso a hospitalizacion (ingreso a cama) solo existe para urgencias.
+        if (tipoEgreso == EpisodioTipoEgreso.Hospitalizacion && tipo != EpisodioTipo.Urgencias)
+            return "El egreso a hospitalizacion (ingreso a cama) solo aplica a un episodio de urgencias.";
+
         if (tipo == EpisodioTipo.Urgencias && desde == EpisodioEstado.Triaged
             && tipoEgreso != EpisodioTipoEgreso.Abandono)
             return "Un paciente de urgencias que no ha entrado a atencion solo puede cerrarse por abandono.";

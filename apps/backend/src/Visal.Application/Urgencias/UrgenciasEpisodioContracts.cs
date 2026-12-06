@@ -58,6 +58,13 @@ public interface IUrgenciasEpisodioService
     /// </summary>
     Task<UrgenciasEpisodioDto> CerrarAsync(CerrarUrgenciasCmd cmd, bool tienePermisoCerrar, bool tienePermisoSaltarLimpieza, bool tienePermisoEgresoMenor,
         CancellationToken ct = default);
+    /// <summary>
+    /// D21 / IMP-98 (cierre de la Ola 8, C1): cierre por ingreso a cama, en la transaccion de quien llama (Capa 9 al ingresar
+    /// al paciente). Egreso Hospitalizacion con su hijo de hospitalizacion abierto; mismas reglas del egreso comun (codigos
+    /// activos rechazan, alertas, reevaluaciones, box a Limpieza); sin listeners D13. Sin UI en la Ola 8.
+    /// </summary>
+    Task CerrarPorIngresoAsync(Visal.Application.Common.IApplicationDbContext db, Guid episodioId, Guid episodioHijoId, DateTimeOffset? fin,
+        CancellationToken ct = default);
     /// <summary>Ola 8A (item 12, O1 6B): profesionales que pueden certificar el fallecimiento del episodio: los vinculados a
     /// su sede (Profesionales > Sedes, por nombre de la sede). El cierre valida lo mismo.</summary>
     Task<IReadOnlyList<Visal.Application.Tenancy.ProfesionalDto>> ListarCertificantesAsync(Guid episodioId, CancellationToken ct = default);

@@ -233,17 +233,35 @@ public sealed class EpisodioService(
     public Task<EpisodioDto> CerrarAsync(CerrarEpisodioCmd cmd, bool tienePermisoSaltarLimpieza, CancellationToken ct = default) =>
         EnTransaccion(db => CerrarAsync(db, cmd, tienePermisoSaltarLimpieza, ct), ct);
 
-    public async Task<EpisodioDto> CerrarAsync(IApplicationDbContext db, CerrarEpisodioCmd cmd, bool tienePermisoSaltarLimpieza, CancellationToken ct = default)
+    public const string MsgHospitalizacionSoloIngresoCama =
+        "El egreso a hospitalizacion lo registra el ingreso a cama del paciente; no se cierra con un egreso comun.";
+    public const string MsgIngresoCamaHijoInvalido =
+        "El episodio de hospitalizacion indicado no es un hijo abierto de este episodio de urgencias.";
+
+    public Task<EpisodioDto> CerrarAsync(IApplicationDbContext db, CerrarEpisodioCmd cmd, bool tienePermisoSaltarLimpieza, CancellationToken ct = default) =>
+        CerrarNucleoAsync(db, cmd, tienePermisoSaltarLimpieza, null, ct);
+
+    public Task<EpisodioDto> CerrarPorIngresoCamaAsync(IApplicationDbContext db, CerrarEpisodioCmd cmd, Guid episodioHijoId, CancellationToken ct = default) =>
+        CerrarNucleoAsync(db, cmd, false, episodioHijoId, ct);
+
+    private async Task<EpisodioDto> CerrarNucleoAsync(IApplicationDbContext db, CerrarEpisodioCmd cmd, bool tienePermisoSaltarLimpieza,
+        Guid? hijoIngresoCamaId, CancellationToken ct)
     {
         EpisodiosDb.RequerirTransaccion(db);
         var tenantId = EpisodiosDb.Tenant(tenant);
         var e = await CargarAsync(db, cmd.EpisodioId, ct);
         Validar(e, EpisodioEstado.Finished);
+        // IMP-98: el egreso Hospitalizacion va solo por el ingreso a cama, y el ingreso a cama solo con ese egreso.
+        if (cmd.TipoEgreso == EpisodioTipoEgreso.Hospitalizacion && hijoIngresoCamaId is null)
+            throw new InvalidOperationException(MsgHospitalizacionSoloIngresoCama);
+        if (hijoIngresoCamaId is not null && cmd.TipoEgreso != EpisodioTipoEgreso.Hospitalizacion)
+            throw new InvalidOperationException("El cierre por ingreso a cama usa el egreso Hospitalizacion.");
         var errEgreso = EpisodioTransicionValidator.ValidarEgreso(e.Tipo, e.Estado, cmd.TipoEgreso, cmd.DestinoEgreso);
         if (errEgreso is not null) throw new InvalidOperationException(errEgreso);
         if (cmd.SaltarLimpieza && !tienePermisoSaltarLimpieza)
             throw new InvalidOperationException("Liberar el recurso sin limpieza requiere el permiso de saltar limpieza.");
-        await ValidarSinHijosAbiertosAsync(db, e.Id, ct);
+        if (hijoIngresoCamaId is Guid hijoId) await ValidarExcepcionIngresoCamaAsync(db, e, hijoId, ct);
+        else await ValidarSinHijosAbiertosAsync(db, e.Id, ct);
 
         var fin = (cmd.FechaFin ?? clock.GetUtcNow()).ToUniversalTime(); // Npgsql solo acepta offset 0 en timestamptz
         if (fin < e.FechaInicio)
@@ -255,10 +273,12 @@ public sealed class EpisodioService(
         e.FechaFin = fin;
         e.TipoEgreso = cmd.TipoEgreso;
         e.DestinoEgreso = string.IsNullOrWhiteSpace(cmd.DestinoEgreso) ? null : cmd.DestinoEgreso.Trim();
+        // IMP-98: la excepcion queda en la misma fila (sin PHI: solo el id del hijo). El cierre comun no cambia de forma.
+        object nuevo = hijoIngresoCamaId is Guid hijo
+            ? new { Estado = e.Estado.ToString(), TipoEgreso = cmd.TipoEgreso.ToString(), e.DestinoEgreso, FechaFin = fin, ExcepcionIngresoCama = true, EpisodioHijoId = hijo }
+            : new { Estado = e.Estado.ToString(), TipoEgreso = cmd.TipoEgreso.ToString(), e.DestinoEgreso, FechaFin = fin };
         audit.Auditar(db, tenant, "episodio.cerrar", nameof(Episodio), e.Id,
-            new { Estado = anterior.ToString() },
-            new { Estado = e.Estado.ToString(), TipoEgreso = cmd.TipoEgreso.ToString(), e.DestinoEgreso, FechaFin = fin },
-            tenantId, cmd.Nota);
+            new { Estado = anterior.ToString() }, nuevo, tenantId, cmd.Nota);
         await db.SaveChangesAsync(ct);
         return await EpisodiosDb.EpisodioDtoAsync(db, e, ct);
     }
@@ -530,12 +550,14 @@ public sealed class EpisodioService(
         return items.OrderBy(i => i.En).ToList();
     }
 
-    private static string? EgresoNombre(EpisodioTipoEgreso? egreso) => egreso switch
+    /// <summary>Nombre del tipo de egreso para la linea de tiempo y la pestana Episodios (una sola tabla, T1 del cierre de la Ola 8).</summary>
+    public static string? EgresoNombre(EpisodioTipoEgreso? egreso) => egreso switch
     {
         null => null,
         EpisodioTipoEgreso.AltaMedica => "Alta medica",
         EpisodioTipoEgreso.AltaVoluntaria => "Alta voluntaria",
         EpisodioTipoEgreso.CierreContractual => "Cierre contractual",
+        EpisodioTipoEgreso.Hospitalizacion => "Hospitalizacion (ingreso a cama)",
         _ => egreso.ToString(),
     };
 
@@ -626,6 +648,24 @@ public sealed class EpisodioService(
                 && h.Estado != EpisodioEstado.Finished && h.Estado != EpisodioEstado.Cancelled && h.Estado != EpisodioEstado.EnteredInError, ct))
             throw new InvalidOperationException("El episodio padre ya tiene un episodio hijo abierto.");
         return cierre;
+    }
+
+    /// <summary>
+    /// IMP-98 (D21): el padre es de urgencias y su UNICO hijo abierto es <paramref name="hijoId"/>, de hospitalizacion, del
+    /// mismo paciente (el query filter ya deja solo el tenant). Otro hijo abierto: mismo rechazo que el cierre comun.
+    /// </summary>
+    private static async Task ValidarExcepcionIngresoCamaAsync(IApplicationDbContext db, Episodio padre, Guid hijoId, CancellationToken ct)
+    {
+        if (padre.Tipo != EpisodioTipo.Urgencias)
+            throw new InvalidOperationException("El cierre por ingreso a cama solo aplica a un episodio de urgencias.");
+        var abiertos = await db.Episodios.AsNoTracking().Where(h => h.EpisodioPadreId == padre.Id && h.Activo
+                && h.Estado != EpisodioEstado.Finished && h.Estado != EpisodioEstado.Cancelled && h.Estado != EpisodioEstado.EnteredInError)
+            .Select(h => new { h.Id, h.Tipo, h.PacienteId, h.TenantId }).ToListAsync(ct);
+        var hijo = abiertos.FirstOrDefault(h => h.Id == hijoId);
+        if (hijo is null || hijo.Tipo != EpisodioTipo.Hospitalizacion || hijo.PacienteId != padre.PacienteId || hijo.TenantId != padre.TenantId)
+            throw new InvalidOperationException(MsgIngresoCamaHijoInvalido);
+        if (abiertos.Count > 1)
+            throw new InvalidOperationException("El episodio tiene episodios hijos abiertos; cierralos primero.");
     }
 
     private static async Task ValidarSinHijosAbiertosAsync(IApplicationDbContext db, Guid episodioId, CancellationToken ct)

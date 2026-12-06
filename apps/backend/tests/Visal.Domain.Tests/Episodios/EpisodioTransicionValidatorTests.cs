@@ -118,6 +118,11 @@ public class EpisodioTransicionValidatorTests
     [InlineData(EpisodioTipo.Hospitalizacion, EpisodioEstado.OnLeave, EpisodioTipoEgreso.Fuga, null, true)]
     [InlineData(EpisodioTipo.Hospitalizacion, EpisodioEstado.OnLeave, EpisodioTipoEgreso.AltaMedica, null, false)]
     [InlineData(EpisodioTipo.Domiciliario, EpisodioEstado.InProgress, EpisodioTipoEgreso.CierreContractual, null, true)]
+    // Cierre de la Ola 8 (C1, D21): Hospitalizacion solo para urgencias en atencion.
+    [InlineData(EpisodioTipo.Urgencias, EpisodioEstado.InProgress, EpisodioTipoEgreso.Hospitalizacion, null, true)]
+    [InlineData(EpisodioTipo.Urgencias, EpisodioEstado.Triaged, EpisodioTipoEgreso.Hospitalizacion, null, false)]
+    [InlineData(EpisodioTipo.Hospitalizacion, EpisodioEstado.InProgress, EpisodioTipoEgreso.Hospitalizacion, null, false)]
+    [InlineData(EpisodioTipo.Observacion, EpisodioEstado.InProgress, EpisodioTipoEgreso.Hospitalizacion, null, false)]
     public void Reglas_de_egreso(EpisodioTipo tipo, EpisodioEstado desde, EpisodioTipoEgreso? egreso, string? destino, bool valido)
     {
         var msg = EpisodioTransicionValidator.ValidarEgreso(tipo, desde, egreso, destino);

@@ -50,7 +50,7 @@ else
                         <td class="mono"><small>@Fecha(e.FechaInicio)</small></td>
                         <td class="mono"><small>@(e.FechaFin is { } f ? Fecha(f) : "-")</small></td>
                         <td>@(_sedes.TryGetValue(e.SucursalId, out var s) ? s : "-")</td>
-                        <td>@(e.TipoEgreso is { } eg ? EgresoNombre(eg) : "-")</td>
+                        <td>@(EpisodioService.EgresoNombre(e.TipoEgreso) ?? "-")</td>
                         <td class="text-end"><button class="btn btn-link btn-sm" @onclick="() => _timelineId = e.Id">Linea de tiempo</button></td>
                     </tr>
                 }
@@ -128,12 +128,4 @@ else
     private static string Fecha(DateTimeOffset d) => d.ToOffset(Bogota).ToString("dd/MM/yyyy");
 
     private static string Capitalizar(string s) => s.Length == 0 ? s : char.ToUpperInvariant(s[0]) + s[1..];
-
-    private static string EgresoNombre(EpisodioTipoEgreso e) => e switch
-    {
-        EpisodioTipoEgreso.AltaMedica => "Alta medica",
-        EpisodioTipoEgreso.AltaVoluntaria => "Alta voluntaria",
-        EpisodioTipoEgreso.CierreContractual => "Cierre contractual",
-        _ => e.ToString(),
-    };
 }

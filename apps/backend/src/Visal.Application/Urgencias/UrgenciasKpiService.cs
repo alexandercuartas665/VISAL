@@ -641,6 +641,7 @@ public sealed class UrgenciasKpiService(
         EpisodioTipoEgreso.Abandono => "Abandono",
         EpisodioTipoEgreso.Fuga => "Fuga",
         EpisodioTipoEgreso.CierreContractual => "Cierre contractual",
+        EpisodioTipoEgreso.Hospitalizacion => "Hospitalizacion",
         _ => "",
     };
 

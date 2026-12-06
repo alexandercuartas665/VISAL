@@ -799,7 +799,8 @@ public sealed partial class UrgenciasEpisodioService(
     {
         if (episodioIds.Count == 0) return new Dictionary<Guid, UrgenciasNivelDto>();
         var filas = await db.Triajes.AsNoTracking().Where(t => episodioIds.Contains(t.EpisodioId))
-            .Select(t => new { t.EpisodioId, t.Secuencia, t.NivelFinal, t.OcurridoEn, t.TiempoObjetivoMin, t.EsOverride, t.ProtocoloVersionId })
+            .Select(t => new { t.EpisodioId, t.Secuencia, t.NivelFinal, t.OcurridoEn, t.TiempoObjetivoMin, t.EsOverride, t.ProtocoloVersionId,
+                t.Tipo, t.RespuestasJson })
             .ToListAsync(ct);
         if (filas.Count == 0) return new Dictionary<Guid, UrgenciasNivelDto>();
         var vigentes = filas.GroupBy(t => t.EpisodioId).Select(g => g.OrderByDescending(t => t.Secuencia).First()).ToList();
@@ -809,7 +810,8 @@ public sealed partial class UrgenciasEpisodioService(
         return vigentes.ToDictionary(t => t.EpisodioId, t =>
         {
             var n = ProtocoloDefinicion.NivelDe(defs.GetValueOrDefault(t.ProtocoloVersionId), t.NivelFinal);
-            return new UrgenciasNivelDto(t.NivelFinal, n?.Nombre, n?.Color, t.OcurridoEn, t.TiempoObjetivoMin, t.EsOverride);
+            return new UrgenciasNivelDto(t.NivelFinal, n?.Nombre, n?.Color, t.OcurridoEn, t.TiempoObjetivoMin, t.EsOverride,
+                TriajeAbreviado.Leer(t.Tipo, t.RespuestasJson));
         });
     }
 

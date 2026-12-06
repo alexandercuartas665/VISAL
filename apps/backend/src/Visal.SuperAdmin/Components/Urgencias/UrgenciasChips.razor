@@ -7,12 +7,17 @@
     Ola 8B-2 (D39 parcial, N8): "Desastre" si la llegada quedo vinculada a un codigo Desastre de la unidad.
 *@
 @if (Card.EsNn || Card.MenorSinAcompanante || Card.PacientePrivadoLibertad || Card.NotificacionObligatoria || Card.ReevaluacionVencida
-    || (MostrarNivel && Card.NivelFinal is not null) || Card.CodigosActivos.Count > 0 || Card.HcAbierta || Card.EventoDesastre)
+    || (MostrarNivel && Card.NivelFinal is not null) || Card.CodigosActivos.Count > 0 || Card.HcAbierta || Card.EventoDesastre || Card.Abreviado is not null)
 {
     <div style="display:flex; gap:4px; flex-wrap:wrap; margin-top:3px">
         @if (Card.EventoDesastre) { <span class="urg-chip urg-chip-alerta" data-testid="urg-chip-desastre">Desastre</span> }
         @foreach (var k in Card.CodigosActivos) { <span class="urg-chip urg-chip-codigo" data-testid="urg-chip-codigo">@UrgenciasUi.NombreCodigo(k, NombresCodigo)</span> }
-        @if (MostrarNivel && Card.NivelFinal is not null)
+        @if (Card.Abreviado is not null)
+        {
+            @* 8G (V3): el color del abreviado manda tambien dentro del grupo del nivel *@
+            <span class="urg-chip" style="@UrgenciasUi.EstiloChip(Card.NivelColor, Card.Abreviado)" data-testid="urg-chip-abreviado">@UrgenciasUi.TextoChip(Card.NivelFinal, Card.NivelNombre, Card.Abreviado)</span>
+        }
+        else if (MostrarNivel && Card.NivelFinal is not null)
         {
             <span class="urg-chip" style="@UrgenciasUi.EstiloNivel(Card.NivelColor)" data-testid="urg-chip-nivel">@UrgenciasUi.Nivel(Card.NivelFinal, Card.NivelNombre)</span>
         }

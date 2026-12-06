@@ -47,4 +47,5 @@ public class Triaje : TenantEntity
     public string? CodigosSugeridosJson { get; set; }
 }
 
-public enum TriajeTipo { Inicial = 0, Reevaluacion = 1, Override = 2 }
+/// <summary>Abreviado (cierre de la Ola 8, 8G): triaje por colores durante el Desastre; ver TriajeAbreviado.</summary>
+public enum TriajeTipo { Inicial = 0, Reevaluacion = 1, Override = 2, Abreviado = 3 }

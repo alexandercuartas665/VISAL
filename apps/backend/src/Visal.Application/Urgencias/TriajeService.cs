@@ -32,6 +32,13 @@ public sealed class TriajeService(
     public const string MsgOverrideSegundoUsuario =
         "La politica de la sede exige que otra persona autorice el cambio de nivel: ingresa el codigo que esa persona genero en Autorizaciones (operacion cambio de nivel de triaje).";
     public const string MotivoReprogramada = "Reprogramada por override";
+    /// <summary>8G (cierre de la Ola 8): mensajes del triaje abreviado.</summary>
+    public const string MsgAbreviadoSinDesastre = "El triaje abreviado solo se usa con el codigo Desastre activo en la unidad.";
+    public const string MsgAbreviadoSoloInicial = "El triaje abreviado solo reemplaza al triaje inicial.";
+    public const string MsgAbreviadoProtocolo =
+        "El triaje abreviado necesita un protocolo con los niveles 1, 3 y 4 en orden ascendente; usa el triaje completo.";
+    public const string MsgAbreviadoOverride = "Un triaje abreviado se corrige con el triaje completo, no con cambio de nivel.";
+    public const string MsgAbreviadoPorRegistrar = "El triaje abreviado se registra con su opcion propia.";
     private static readonly TimeSpan ToleranciaReloj = TimeSpan.FromMinutes(1);
     /// <summary>Hora de Colombia fija (UTC-5, sin horario de verano), igual que la UI.</summary>
     private static readonly TimeSpan HoraColombia = TimeSpan.FromHours(-5);
@@ -45,6 +52,7 @@ public sealed class TriajeService(
         ArgumentNullException.ThrowIfNull(cmd);
         if (!tienePermisoTriaje) throw new InvalidOperationException("Registrar el triaje requiere el permiso urgencias.triaje.");
         if (cmd.Tipo == TriajeTipo.Override) throw new InvalidOperationException("El cambio de nivel se registra con la opcion de override.");
+        if (cmd.Tipo == TriajeTipo.Abreviado) throw new InvalidOperationException(MsgAbreviadoPorRegistrar);
         var respuestas = string.IsNullOrWhiteSpace(cmd.RespuestasJson) ? "{}" : cmd.RespuestasJson;
 
         using var db = dbFactory.Create();
@@ -52,7 +60,7 @@ public sealed class TriajeService(
         var tenantId = EpisodiosDb.Tenant(tenant);
         var e = await EpisodioAsync(db, cmd.EpisodioId, ct);
         var previos = await db.Triajes.Where(t => t.EpisodioId == e.Id).OrderByDescending(t => t.Secuencia)
-            .Select(t => new { t.Id, t.Secuencia, t.OcurridoEn }).ToListAsync(ct);
+            .Select(t => new { t.Id, t.Secuencia, t.OcurridoEn, t.Tipo }).ToListAsync(ct);
         var vigente = previos.FirstOrDefault();
         var sede = await SedeAsync(db, e, ct);
         var politica = await politicas.GetAsync(sede, ct);
@@ -66,7 +74,9 @@ public sealed class TriajeService(
         else
         {
             if (vigente is null) throw new InvalidOperationException("El paciente aun no tiene triaje inicial.");
-            var permitido = e.Estado == EpisodioEstado.Triaged || (e.Estado == EpisodioEstado.InProgress && politica.SeguirReevaluandoEnAtencion);
+            // 8G: el triaje completo de un vigente abreviado se admite en atencion aunque la politica no siga reevaluando.
+            var permitido = e.Estado == EpisodioEstado.Triaged || (e.Estado == EpisodioEstado.InProgress
+                && (politica.SeguirReevaluandoEnAtencion || vigente.Tipo == TriajeTipo.Abreviado));
             if (!permitido) throw new InvalidOperationException(EstadoNoTriable(e.Estado));
         }
 
@@ -123,7 +133,8 @@ public sealed class TriajeService(
         // F9: en atencion solo se programa la siguiente reevaluacion si la politica sigue reevaluando.
         if (e.Estado != EpisodioEstado.InProgress || politica.SeguirReevaluandoEnAtencion)
             Programar(db, tenantId, e.Id, t.Id, ocurrido, eval.ReevaluacionCadaMin);
-        await UrgenciasAlertas.CerrarAsync(alertas, db, e.Id, "Reevaluacion registrada", ct, UrgenciasAlertaTipos.ReevaluacionVencida);
+        await UrgenciasAlertas.CerrarAsync(alertas, db, e.Id, "Reevaluacion registrada", ct, UrgenciasAlertaTipos.ReevaluacionVencida,
+            UrgenciasAlertaTipos.TriajeCompletoPendiente);
 
         if (cmd.Tipo == TriajeTipo.Inicial)
         {
@@ -166,6 +177,7 @@ public sealed class TriajeService(
         if (e.Estado is not (EpisodioEstado.Triaged or EpisodioEstado.InProgress)) throw new InvalidOperationException(EstadoNoTriable(e.Estado));
         var vigente = await db.Triajes.AsNoTracking().Where(t => t.EpisodioId == e.Id).OrderByDescending(t => t.Secuencia).FirstOrDefaultAsync(ct)
             ?? throw new InvalidOperationException("El paciente aun no tiene triaje.");
+        if (vigente.Tipo == TriajeTipo.Abreviado) throw new InvalidOperationException(MsgAbreviadoOverride);   // Q-8G-3 (a)
         var definicion = await db.ProtocolosTriajeVersion.AsNoTracking().Where(p => p.Id == vigente.ProtocoloVersionId)
             .Select(p => p.DefinicionJson).FirstAsync(ct);
         var nivel = ProtocoloDefinicion.NivelDe(definicion, cmd.NivelFinal)
@@ -225,6 +237,85 @@ public sealed class TriajeService(
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
         return (await GetAsync(t.Id, ct))!;
+    }
+
+    // ---------- abreviado (8G) ----------
+
+    public async Task<TriajeDto> RegistrarAbreviadoAsync(RegistrarAbreviadoCmd cmd, bool tienePermisoTriaje, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(cmd);
+        if (!tienePermisoTriaje) throw new InvalidOperationException("Registrar el triaje requiere el permiso urgencias.triaje.");
+        if (!Enum.IsDefined(cmd.Color)) throw new InvalidOperationException("Elige el color del triaje abreviado.");
+        var nota = string.IsNullOrWhiteSpace(cmd.Nota) ? null : cmd.Nota.Trim();
+        if (nota is { Length: > TriajeAbreviado.NotaMax })
+            throw new InvalidOperationException($"La nota del triaje abreviado admite maximo {TriajeAbreviado.NotaMax} caracteres.");
+
+        using var db = dbFactory.Create();
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var tenantId = EpisodiosDb.Tenant(tenant);
+        var e = await EpisodioAsync(db, cmd.EpisodioId, ct);
+        // V2: el Desastre activo se busca por la unidad del episodio (query filter del tenant).
+        var desastre = e.UnidadActualId is Guid unidad ? await UrgenciasEpisodioService.DesastreActivoAsync(db, unidad, ct) : null;
+        if (desastre is not Guid codigoDesastre) throw new InvalidOperationException(MsgAbreviadoSinDesastre);
+        if (await db.Triajes.AnyAsync(t => t.EpisodioId == e.Id, ct)) throw new InvalidOperationException(MsgAbreviadoSoloInicial);
+        if (e.Estado is not (EpisodioEstado.Arrived or EpisodioEstado.InProgress)) throw new InvalidOperationException(EstadoNoTriable(e.Estado));
+        var sede = await SedeAsync(db, e, ct);
+        var politica = await politicas.GetAsync(sede, ct);
+        var version = await VersionValidaAsync(db, cmd.ProtocoloVersionId, sede, politica, ct);
+        // Q-8G-1 (a): el mapeo rojo 1 / amarillo 3 / verde 4 / negro 5 supone orden ascendente y esos niveles en el protocolo.
+        if (!politica.OrdenNivelesAscendente || TriajeAbreviado.NivelesRequeridos.Any(n => ProtocoloDefinicion.NivelDe(version.DefinicionJson, n) is null))
+            throw new InvalidOperationException(MsgAbreviadoProtocolo);
+
+        var ahora = clock.GetUtcNow();
+        var ocurrido = (cmd.OcurridoEn ?? ahora).ToUniversalTime();
+        var ingreso = await db.UrgenciasIngresos.AsNoTracking().FirstOrDefaultAsync(i => i.EpisodioId == e.Id, ct);
+        ValidarHora(ocurrido, ahora, ingreso?.LlegadaEn, "del triaje");
+        await ValidarProfesionalAsync(db, cmd.ProfesionalId, ct);
+
+        var nivel = TriajeAbreviado.Nivel(cmd.Color);
+        var negro = cmd.Color == ColorAbreviado.Negro;
+        var definido = ProtocoloDefinicion.NivelDe(version.DefinicionJson, nivel);
+        var t = new Triaje
+        {
+            TenantId = tenantId,
+            EpisodioId = e.Id,
+            ProtocoloVersionId = version.Id,
+            Secuencia = 1,
+            Tipo = TriajeTipo.Abreviado,
+            RespuestasJson = TriajeAbreviado.Respuestas(cmd.Color, codigoDesastre, nota),
+            NivelCalculado = nivel,
+            ReglasDisparadasJson = "[]",
+            NivelFinal = nivel,
+            ProfesionalId = cmd.ProfesionalId,
+            OcurridoEn = ocurrido,
+            // Q-C-6: el tiempo objetivo del nivel mapeado; negro sin objetivo (0, y V1: nadie lo compara por ser negro).
+            TiempoObjetivoMin = negro ? 0 : definido?.TiempoObjetivoMin ?? 0,
+        };
+        db.Triajes.Add(t);
+        // Q-8G-2 (a): cadencia del nivel mapeado (rojo 0 = no se programa); negro no programa.
+        if (!negro && (e.Estado != EpisodioEstado.InProgress || politica.SeguirReevaluandoEnAtencion))
+            Programar(db, tenantId, e.Id, t.Id, ocurrido, definido?.ReevaluacionCadaMin ?? 0);
+        if (e.Estado == EpisodioEstado.Arrived)
+            await episodios.CambiarEstadoAsync(db, new CambiarEstadoEpisodioCmd(e.Id, EpisodioEstado.Triaged,
+                $"Triaje abreviado {TriajeAbreviado.Etiqueta(cmd.Color)} (hora del triaje {ocurrido.ToOffset(HoraColombia):HH:mm})"), ct);
+        await episodios.AgregarParticipanteAsync(db, new AgregarParticipanteCmd(e.Id, cmd.ProfesionalId, ParticipanteRol.Triador, ocurrido), ct);
+        // V6: la auditoria no lleva la nota ni datos del paciente.
+        audit.Auditar(db, tenant, "urgencias.triaje.abreviado", nameof(Triaje), t.Id, null,
+            new { t.EpisodioId, Color = TriajeAbreviado.Codigo(cmd.Color), t.NivelFinal, CodigoDesastreId = codigoDesastre, t.OcurridoEn,
+                Protocolo = version.Codigo, version.Version }, tenantId);
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return (await GetAsync(t.Id, ct))!;
+    }
+
+    public async Task<bool> AbreviadoDisponibleAsync(Guid episodioId, CancellationToken ct = default)
+    {
+        using var db = dbFactory.Create();
+        var e = await db.Episodios.AsNoTracking().Where(x => x.Id == episodioId && x.Tipo == EpisodioTipo.Urgencias && x.Activo)
+            .Select(x => new { x.Estado, x.UnidadActualId }).FirstOrDefaultAsync(ct);
+        if (e?.UnidadActualId is not Guid unidad || e.Estado is not (EpisodioEstado.Arrived or EpisodioEstado.InProgress)) return false;
+        if (await db.Triajes.AnyAsync(t => t.EpisodioId == episodioId, ct)) return false;
+        return await UrgenciasEpisodioService.DesastreActivoAsync(db, unidad, ct) is not null;
     }
 
     // ---------- lecturas ----------

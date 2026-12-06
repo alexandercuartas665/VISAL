@@ -1,4 +1,5 @@
 using Visal.Domain.Entities;
+using Visal.Domain.Urgencias;
 
 namespace Visal.SuperAdmin.Components.Urgencias;
 
@@ -103,6 +104,14 @@ internal static class UrgenciasUi
         return $"background:{c};border-color:{c};color:#fff";
     }
 
+    /// <summary>8G (V3): con triaje abreviado vigente manda el color fijo del abreviado; si no, el color del nivel.</summary>
+    public static string EstiloChip(string? nivelColor, ColorAbreviado? abreviado) =>
+        EstiloNivel(abreviado is ColorAbreviado c ? TriajeAbreviado.Hex(c) : nivelColor);
+
+    /// <summary>8G (V3): "AMARILLO - abreviado" con triaje abreviado vigente; si no, el nivel ("N3 Urgencia").</summary>
+    public static string TextoChip(int? nivel, string? nombre, ColorAbreviado? abreviado) =>
+        abreviado is ColorAbreviado c ? $"{TriajeAbreviado.Etiqueta(c)} - abreviado" : Nivel(nivel, nombre);
+
     public static string Nivel(int? nivel, string? nombre) => nivel is int n ? $"N{n}{(string.IsNullOrWhiteSpace(nombre) ? "" : " " + nombre)}" : "-";
 
     public static string Poblacion(PoblacionTriaje p) => p switch
@@ -120,6 +129,7 @@ internal static class UrgenciasUi
         TriajeTipo.Inicial => "Inicial",
         TriajeTipo.Reevaluacion => "Reevaluacion",
         TriajeTipo.Override => "Cambio de nivel",
+        TriajeTipo.Abreviado => "Abreviado (Desastre)",
         _ => t.ToString(),
     };
 

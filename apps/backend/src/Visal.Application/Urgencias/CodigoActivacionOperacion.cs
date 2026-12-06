@@ -215,11 +215,12 @@ public sealed partial class CodigoActivacionService
             c.CanceladoPorUsuarioId = usuarioId;
             c.MotivoCancelacion = Cortar(m);
             await alertas.CerrarPorReferenciaAsync(db, c.Modulo, ReferenciasDe(c), "Codigo cancelado", ct);
+            var triajePendiente = await AlertarTriajeCompletoPendienteAsync(db, c, ct);   // 8G, Q-8G-5 (a)
             Guid? liberado = null;
             if (c.EpisodioId is Guid episodioId)
                 liberado = await LiberarReservaSiCorrespondeAsync(db, episodioId, c.Id, "Codigo cancelado", tenantId, ct);
             audit.Auditar(db, tenant, "urgencias.codigo_cancelar", nameof(CodigoActivacion), c.Id, new { Activo = true },
-                new { Activo = false, c.CanceladoEn, BoxLiberado = liberado }, tenantId, c.MotivoCancelacion);
+                new { Activo = false, c.CanceladoEn, BoxLiberado = liberado, TriajeCompletoPendiente = triajePendiente }, tenantId, c.MotivoCancelacion);
             await db.SaveChangesAsync(ct);
             await tx.CommitAsync(ct);
         }
@@ -248,8 +249,10 @@ public sealed partial class CodigoActivacionService
             c.CerradoEn = clock.GetUtcNow();
             c.Resultado = Cortar(m is null ? r : r is null ? m : $"{r} - {m}");
             await alertas.CerrarPorReferenciaAsync(db, c.Modulo, ReferenciasDe(c), "Codigo cerrado", ct);
+            var triajePendiente = await AlertarTriajeCompletoPendienteAsync(db, c, ct);   // 8G, Q-C-6
             audit.Auditar(db, tenant, "urgencias.codigo_cerrar", nameof(CodigoActivacion), c.Id, new { Activo = true },
-                new { Activo = false, c.CerradoEn, Resultado = r, HitosObligatoriosSinMarcar = sinMarcar, CerradoPor = usuarioId }, tenantId, m);
+                new { Activo = false, c.CerradoEn, Resultado = r, HitosObligatoriosSinMarcar = sinMarcar, CerradoPor = usuarioId,
+                    TriajeCompletoPendiente = triajePendiente }, tenantId, m);
             await db.SaveChangesAsync(ct);
             await tx.CommitAsync(ct);
         }
@@ -341,6 +344,41 @@ public sealed partial class CodigoActivacionService
             ?? throw new InvalidOperationException($"El tipo de codigo \"{clave}\" no existe en el catalogo.");
         if (!t.Activo) throw new InvalidOperationException($"El tipo de codigo {t.Nombre} esta inactivo.");
         return t;
+    }
+
+    /// <summary>
+    /// 8G (Q-C-6, Q-8G-5 a, V5): al cerrar o cancelar un Desastre, en la misma transaccion, una alerta "triaje completo
+    /// pendiente" por cada episodio no terminal de la unidad (y de su observacion) cuyo triaje vigente es abreviado. No
+    /// convierte nada. Texto con numero de episodio y color, sin datos del paciente. Devuelve cuantas creo.
+    /// </summary>
+    private async Task<int> AlertarTriajeCompletoPendienteAsync(IApplicationDbContext db, CodigoActivacion c, CancellationToken ct)
+    {
+        if (c.Tipo != UrgenciasEpisodioService.CodigoDesastre) return 0;
+        var unidadId = c.UnidadLocationId;
+        var unidad = await db.Locations.AsNoTracking().FirstOrDefaultAsync(l => l.Id == unidadId, ct);
+        if (unidad is null) return 0;
+        var ids = new List<Guid> { unidadId };
+        ids.AddRange((await UrgenciasTableroService.UnidadesObservacionAsync(db, await UrgenciasEpisodioService.SedeDeAsync(db, unidad, ct), ct))
+            .Select(u => u.Id));
+        var eps = (await db.Episodios.AsNoTracking()
+                .Where(e => e.Tipo == EpisodioTipo.Urgencias && e.Activo && e.UnidadActualId != null && ids.Contains(e.UnidadActualId.Value))
+                .ToListAsync(ct))
+            .Where(e => !EpisodioTransicionValidator.EsTerminal(e.Estado)).ToList();
+        if (eps.Count == 0) return 0;
+        var epIds = eps.Select(e => e.Id).ToList();
+        var vigentes = (await db.Triajes.AsNoTracking().Where(t => epIds.Contains(t.EpisodioId))
+                .Select(t => new { t.EpisodioId, t.Secuencia, t.Tipo, t.RespuestasJson, t.NivelFinal }).ToListAsync(ct))
+            .GroupBy(t => t.EpisodioId).ToDictionary(g => g.Key, g => g.OrderByDescending(t => t.Secuencia).First());
+        var creadas = 0;
+        foreach (var e in eps.OrderBy(x => x.Numero, StringComparer.Ordinal))
+        {
+            if (!vigentes.TryGetValue(e.Id, out var t) || TriajeAbreviado.Leer(t.Tipo, t.RespuestasJson) is not ColorAbreviado color) continue;
+            var a = await alertas.CrearSiNoExisteAsync(db, UrgenciasAlertas.Cmd(UrgenciasAlertaTipos.TriajeCompletoPendiente, AlertaSeveridad.Advertencia,
+                $"Triaje completo pendiente - {e.Numero} (abreviado {TriajeAbreviado.Etiqueta(color)})", null, e,
+                payload: new { color = TriajeAbreviado.Codigo(color), nivel = t.NivelFinal, codigoDesastreId = c.Id }), ct);
+            if (a.Creada) creadas++;
+        }
+        return creadas;
     }
 
     private static async Task<CodigoActivacion> CodigoActivoAsync(IApplicationDbContext db, Guid codigoId, CancellationToken ct)

@@ -7,6 +7,7 @@ using Microsoft.Extensions.Caching.Memory;
 using Visal.Application.Common;
 using Visal.Application.Plataforma.Acceso;
 using Visal.Domain.Entities;
+using Visal.Domain.Urgencias;
 
 namespace Visal.Application.Urgencias;
 
@@ -91,7 +92,8 @@ public sealed class UrgenciasKpiService(
         var ids = filas.Select(f => f.Id).ToList();
         var triajes = ids.Count == 0 ? new List<TriajeFila>()
             : await db.Triajes.AsNoTracking().Where(t => ids.Contains(t.EpisodioId))
-                .Select(t => new TriajeFila(t.EpisodioId, t.Secuencia, t.OcurridoEn, t.NivelFinal, t.TiempoObjetivoMin, t.EsOverride, t.ProfesionalId))
+                .Select(t => new TriajeFila(t.EpisodioId, t.Secuencia, t.OcurridoEn, t.NivelFinal, t.TiempoObjetivoMin, t.EsOverride, t.ProfesionalId,
+                    t.Tipo, t.Tipo == TriajeTipo.Abreviado ? t.RespuestasJson : null))
                 .ToListAsync(ct);
         var primerTriaje = triajes.GroupBy(t => t.EpisodioId).ToDictionary(g => g.Key, g => g.OrderBy(t => t.Secuencia).First());
         var primerMedico = ids.Count == 0 ? new Dictionary<Guid, DateTimeOffset>()
@@ -100,7 +102,7 @@ public sealed class UrgenciasKpiService(
                     .Select(p => new { p.EpisodioId, p.Desde }).ToListAsync(ct))
                 .GroupBy(p => p.EpisodioId).ToDictionary(g => g.Key, g => g.Min(p => p.Desde));
 
-        // 15.1 llegada -> triaje (p75).
+        // 15.1 llegada -> triaje (p75). 8G (T3): el abreviado SI cuenta (es el primer triaje: mide la espera para ser clasificado).
         var llegadaTriaje = Ordenar(filas.Where(f => primerTriaje.ContainsKey(f.Id)).Select(f => Min0(primerTriaje[f.Id].OcurridoEn - f.Llegada)));
         var llegadaTriajeDto = Tiempo(llegadaTriaje);
         var (hitos, bundles) = await CodigosAsync(db, unidadIds, ini, fin, ahora, umbrales, ct);
@@ -143,9 +145,12 @@ public sealed class UrgenciasKpiService(
     {
         var porNivel = new Dictionary<int, List<(decimal Min, int Objetivo, DateTimeOffset Oc)>>();
         var sinTriaje = 0;
+        // 8G (T3, V4): el episodio cuyo primer triaje es abreviado se cuenta aparte (total y por color) y no entra por nivel.
+        var abreviados = filas.Select(f => primerTriaje.TryGetValue(f.Id, out var t0) ? t0.Abreviado : null).OfType<ColorAbreviado>().ToList();
         foreach (var f in filas)
         {
             if (!primerMedico.TryGetValue(f.Id, out var medico)) continue;
+            if (primerTriaje.TryGetValue(f.Id, out var pt) && pt.Tipo == TriajeTipo.Abreviado) continue;
             // D46: atendido antes de (o sin) triaje = se cuenta aparte, no entra al denominador.
             if (!primerTriaje.TryGetValue(f.Id, out var t) || t.OcurridoEn > medico) { sinTriaje++; continue; }
             if (!porNivel.TryGetValue(t.NivelFinal, out var l)) porNivel[t.NivelFinal] = l = [];
@@ -164,7 +169,9 @@ public sealed class UrgenciasKpiService(
             return new UrgenciasKpiTriajeNivelDto(k.Key, tiempos.Count, R(p50), R(Percentil(tiempos, 0.75m)), objetivo,
                 R(100m * k.Value.Count(x => x.Min <= x.Objetivo) / k.Value.Count), tiempos.Count < MuestraPequenaN, semaforo);
         }).ToList();
-        return new UrgenciasKpiTriajeMedicoDto(niveles, sinTriaje, umbral);
+        var abrev = new UrgenciasKpiAbreviadosDto(abreviados.Count, TriajeAbreviado.Colores
+            .Select(c => new UrgenciasKpiAbreviadoColorDto(c, TriajeAbreviado.Etiqueta(c), abreviados.Count(x => x == c))).ToList());
+        return new UrgenciasKpiTriajeMedicoDto(niveles, sinTriaje, umbral, abrev);
     }
 
     private static async Task<UrgenciasKpiReevaluacionesDto> ReevaluacionesAsync(IApplicationDbContext db, List<Guid> ids, DateTimeOffset ahora,
@@ -404,6 +411,8 @@ public sealed class UrgenciasKpiService(
         Dictionary<Guid, TriajeFila> primerTriaje, UrgenciasPolicyDto politica, Umbrales umbrales, CancellationToken ct)
     {
         // Overrides por profesional (J7): todos los triajes de los episodios del rango, por nombre, sin ranking.
+        // 8G (Q-8G-4 a): sin los abreviados (miden el protocolo y a quien lo aplica).
+        triajes = triajes.Where(t => t.Tipo != TriajeTipo.Abreviado).ToList();
         var profIds = triajes.Select(t => t.ProfesionalId).Distinct().ToList();
         var nombres = profIds.Count == 0 ? new Dictionary<Guid, string>()
             : await db.Profesionales.AsNoTracking().Where(p => profIds.Contains(p.Id)).ToDictionaryAsync(p => p.Id, p => p.NombreCompleto, ct);
@@ -454,7 +463,8 @@ public sealed class UrgenciasKpiService(
             return new UrgenciasKpiSobretriajeDto(false, [], new KpiValorDto(UrgenciasKpiClaves.SobretriajePct, null, 0, false,
                 KpiSentido.MenorEsMejor, null, KpiSemaforo.SinUmbral), 0, 0);
         // Nivel critico segun la politica (NivelCriticoMax y orden de niveles), no 1-2 cableado.
-        var criticos = filas.Where(f => primerTriaje.TryGetValue(f.Id, out var t)
+        // 8G (Q-8G-4 a): el primer triaje abreviado no entra al sobretriaje.
+        var criticos = filas.Where(f => primerTriaje.TryGetValue(f.Id, out var t) && t.Tipo != TriajeTipo.Abreviado
             && (politica.OrdenNivelesAscendente ? t.NivelFinal <= politica.NivelCriticoMax : t.NivelFinal >= politica.NivelCriticoMax)).ToList();
         var candidatos = criticos.Where(f => f.Estado == EpisodioEstado.Finished && f.FechaFin is { } ff
             && f.TipoEgreso is EpisodioTipoEgreso.AltaMedica or EpisodioTipoEgreso.AltaVoluntaria
@@ -608,7 +618,8 @@ public sealed class UrgenciasKpiService(
             Csv(ep.EsNn ? "NN " + ep.NnTemporalId : d.PacienteNombre),
             Csv(ep.EsNn ? "" : $"{d.TipoDocumento} {d.NumeroDocumento}".Trim()),
             Csv(d.DesviadaA is { } h ? UrgenciasEpisodioService.MotivoDesvio(h) : Estado(ep.Estado)),   // N7: misma fuente que la Lista
-            Csv(d.Nivel is { } n ? $"N{n.NivelFinal} {n.Nombre}".Trim() : ""),
+            Csv(d.Nivel is { } n ? $"N{n.NivelFinal} {n.Nombre}".Trim()
+                + (n.Abreviado is ColorAbreviado ca ? $" (abreviado {TriajeAbreviado.Etiqueta(ca)})" : "") : ""),   // 8G V3
             Csv(Hora(d.Ingreso.LlegadaEn)),
             Csv(Hora(d.Nivel?.OcurridoEn)),
             Csv(d.BoxCodigo),
@@ -665,7 +676,11 @@ public sealed class UrgenciasKpiService(
         string DatosExtraJson);
 
     private sealed record TriajeFila(Guid EpisodioId, int Secuencia, DateTimeOffset OcurridoEn, int NivelFinal, int TiempoObjetivoMin, bool EsOverride,
-        Guid ProfesionalId);
+        Guid ProfesionalId, TriajeTipo Tipo = TriajeTipo.Inicial, string? RespuestasAbreviado = null)
+    {
+        /// <summary>8G: color si es abreviado (V1: la exclusion del negro se decide por el color).</summary>
+        public ColorAbreviado? Abreviado => TriajeAbreviado.Leer(Tipo, RespuestasAbreviado);
+    }
 
     private sealed record ItemChecklist(string Hito, int? ObjetivoMin, bool Obligatorio, string Desde);
 

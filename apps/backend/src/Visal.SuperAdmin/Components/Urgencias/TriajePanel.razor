@@ -19,6 +19,9 @@
     - Registrar triaje (Arrived) o Reevaluar (Triaged / En atencion; el servicio aplica SeguirReevaluandoEnAtencion).
       Hora opcional en hora de Colombia (vacio = ahora; la tolerancia la aplica el servicio). Triador = claim profesional_id.
     - Historial (calculado -> final si hubo cambio de nivel, motivo, quien) y "Cambiar nivel" (urgencias.override, M4).
+    - 8G (cierre de la Ola 8, D39 parcial): con el Desastre activo en la unidad y sin triaje, bloque "Triaje abreviado
+      (Desastre)" con 4 colores (ninguno preseleccionado, V7) encima del formulario completo, que sigue usable. Con un
+      abreviado vigente la reevaluacion se titula "Triaje completo" y "Cambiar nivel" no se ofrece (Q-8G-3).
 *@
 
 <div data-testid="urg-triaje-panel">
@@ -30,18 +33,40 @@
         <div class="urg-sec">
             <div class="urg-sec-t">
                 <span>Nivel vigente
-                    <span class="urg-chip" style="@UrgenciasUi.EstiloNivel(_vigente.NivelColor)" data-testid="urg-triaje-vigente">@UrgenciasUi.Nivel(_vigente.NivelFinal, _vigente.NivelNombre)</span>
+                    <span class="urg-chip" style="@UrgenciasUi.EstiloChip(_vigente.NivelColor, VigenteAbreviado)" data-testid="urg-triaje-vigente">@UrgenciasUi.TextoChip(_vigente.NivelFinal, _vigente.NivelNombre, VigenteAbreviado)</span>
                     @if (_vigente.EsOverride) { <small class="text-muted">(calculado N@(_vigente.NivelCalculado))</small> }
                 </span>
-                @if (Permisos.Override && PuedeCambiarNivel)
+                @if (Permisos.Override && PuedeCambiarNivel && VigenteAbreviado is null)
                 {
                     <button class="btn btn-outline-primary btn-sm" @onclick="() => _overrideAbierto = true" data-testid="urg-triaje-override">Cambiar nivel</button>
                 }
             </div>
             <small class="text-muted">
-                @UrgenciasUi.TipoTriaje(_vigente.Tipo) @UrgenciasUi.FechaHora(_vigente.OcurridoEn) - objetivo @_vigente.TiempoObjetivoMin min
+                @UrgenciasUi.TipoTriaje(_vigente.Tipo) @UrgenciasUi.FechaHora(_vigente.OcurridoEn) - @(VigenteAbreviado == ColorAbreviado.Negro ? "sin tiempo objetivo" : $"objetivo {_vigente.TiempoObjetivoMin} min")
                 @(_vigente.Circuito is null ? "" : " - circuito " + _vigente.Circuito) - @_vigente.ProtocoloCodigo v@(_vigente.ProtocoloVersion)
             </small>
+        </div>
+    }
+
+    @if (Permisos.Triaje && _abreviadoDisponible && _historial.Count == 0 && !_cargando)
+    {
+        <div class="urg-sec urg-abrev" data-testid="urg-abrev">
+            <div class="urg-sec-t"><span>Triaje abreviado (Desastre)</span></div>
+            <div style="display:flex; gap:6px; flex-wrap:wrap">
+                @foreach (var c in TriajeAbreviado.Colores)
+                {
+                    var col = c;
+                    <button type="button" class="btn btn-sm urg-abrev-btn @(_colorAbrev == col ? "urg-abrev-sel" : "")" style="@UrgenciasUi.EstiloNivel(TriajeAbreviado.Hex(col))"
+                            @onclick="() => _colorAbrev = col" data-testid="@($"urg-abrev-{TriajeAbreviado.Codigo(col)}")">@TriajeAbreviado.Etiqueta(col)</button>
+                }
+            </div>
+            <label style="display:block; margin-top:6px">Nota <small class="text-muted">(opcional, maximo @TriajeAbreviado.NotaMax)</small>
+                <input class="form-control form-control-sm" maxlength="@TriajeAbreviado.NotaMax" @bind="_notaAbrev" data-testid="urg-abrev-nota" />
+            </label>
+            <div style="display:flex; justify-content:flex-end; margin-top:8px">
+                <button class="btn btn-primary btn-sm" disabled="@(_ocupado || _colorAbrev is null || ProfesionalId is null || _versionId is null)"
+                        @onclick="RegistrarAbreviadoAsync" data-testid="urg-abrev-registrar">Registrar triaje abreviado</button>
+            </div>
         </div>
     }
 
@@ -52,7 +77,7 @@
     else if (PuedeTriar)
     {
         <div class="urg-sec">
-            <div class="urg-sec-t"><span>@(EsInicial ? "Triaje inicial" : "Reevaluacion")</span></div>
+            <div class="urg-sec-t"><span>@(EsInicial ? "Triaje inicial" : VigenteAbreviado is not null ? "Triaje completo" : "Reevaluacion")</span></div>
             @if (_cargando)
             {
                 <div class="text-muted" data-testid="urg-triaje-cargando">Cargando...</div>
@@ -109,7 +134,7 @@
                 }
                 <div style="display:flex; justify-content:flex-end; margin-top:8px">
                     <button class="btn btn-primary btn-sm" disabled="@(_ocupado || ProfesionalId is null || _versionId is null)" @onclick="RegistrarAsync" data-testid="urg-triaje-registrar">
-                        @(EsInicial ? "Registrar triaje" : "Registrar reevaluacion")
+                        @(EsInicial ? "Registrar triaje" : VigenteAbreviado is not null ? "Registrar triaje completo" : "Registrar reevaluacion")
                     </button>
                 </div>
             }
@@ -138,11 +163,12 @@
                             <td>@UrgenciasUi.TipoTriaje(t.Tipo)</td>
                             <td class="text-nowrap">@UrgenciasUi.FechaHora(t.OcurridoEn)</td>
                             <td class="text-nowrap">
-                                <span class="urg-chip" style="@UrgenciasUi.EstiloNivel(t.NivelColor)">@UrgenciasUi.Nivel(t.NivelFinal, t.NivelNombre)</span>
+                                <span class="urg-chip" style="@UrgenciasUi.EstiloChip(t.NivelColor, TriajeAbreviado.Leer(t.Tipo, t.RespuestasJson))">@UrgenciasUi.TextoChip(t.NivelFinal, t.NivelNombre, TriajeAbreviado.Leer(t.Tipo, t.RespuestasJson))</span>
                                 @if (t.EsOverride) { <small class="text-muted">(calculado N@(t.NivelCalculado))</small> }
                             </td>
                             <td>
                                 @if (t.EsOverride) { <span>@t.OverrideMotivo</span> }
+                                else if (t.Tipo == TriajeTipo.Abreviado) { <small>@NotaAbreviado(t.RespuestasJson)</small> }
                                 else if (t.ReglasDisparadas.Count > 0) { <small>@string.Join("; ", t.ReglasDisparadas.Select(r => r.Etiqueta ?? r.Id))</small> }
                             </td>
                             <td>@(t.ProfesionalNombre ?? "-")</td>
@@ -163,6 +189,9 @@
 
 <style>
     .urg-triaje-form { border: 1px solid #e2e8f0; border-radius: 8px; padding: 6px; margin-top: 8px; max-height: 46vh; overflow: auto; }
+    .urg-abrev { border: 1px dashed #dc2626; border-radius: 8px; padding: 8px; }
+    .urg-abrev-btn { min-width: 96px; font-weight: 600; opacity: .55; }
+    .urg-abrev-btn.urg-abrev-sel { opacity: 1; outline: 3px solid #0f172a; }
     .urg-triaje-vivo { margin-top: 8px; font-size: 13px; padding: 6px 8px; background: #f8fafc; border-radius: 6px; }
 </style>
 
@@ -193,6 +222,12 @@
     private (Guid, EpisodioEstado, DateTimeOffset?, int?)? _cargado;
     /// <summary>Ola 8F (V6, O-8E-a): carga en curso; mientras tanto no se pinta el aviso de "sin protocolo".</summary>
     private bool _cargando;
+    /// <summary>8G: Desastre activo en la unidad y sin triaje (lo decide el servicio); color elegido (ninguno al abrir, V7) y nota.</summary>
+    private bool _abreviadoDisponible;
+    private ColorAbreviado? _colorAbrev;
+    private string? _notaAbrev;
+
+    private ColorAbreviado? VigenteAbreviado => _vigente is null ? null : TriajeAbreviado.Leer(_vigente.Tipo, _vigente.RespuestasJson);
 
     private EpisodioEstado Estado => Episodio.Episodio.Estado;
     private bool EsInicial => Estado == EpisodioEstado.Arrived && _historial.Count == 0;
@@ -226,7 +261,14 @@
                 if (_cargado != clave) { return; }
                 _politica = politica;
             }
-            if (Permisos.Triaje && PuedeTriar)
+            _abreviadoDisponible = false;
+            if (Permisos.Triaje && _historial.Count == 0)
+            {
+                var disponible = await TriajeSvc.AbreviadoDisponibleAsync(Episodio.Episodio.Id);
+                if (_cargado != clave) { return; }
+                _abreviadoDisponible = disponible;
+            }
+            if (Permisos.Triaje && (PuedeTriar || _abreviadoDisponible))
             {
                 var protocolos = await TriajeSvc.ProtocolosDisponiblesAsync(Episodio.Episodio.Id);
                 if (_cargado != clave) { return; }
@@ -306,6 +348,37 @@
         }
         catch (InvalidOperationException ex) { _error = ex.Message; }
         finally { _ocupado = false; }
+    }
+
+    private async Task RegistrarAbreviadoAsync()
+    {
+        if (_versionId is not Guid v || ProfesionalId is not Guid prof || _colorAbrev is not ColorAbreviado color) { return; }
+        _ocupado = true;
+        _error = null;
+        _ok = null;
+        try
+        {
+            DateTimeOffset? cuando = _hora is DateTime h ? new DateTimeOffset(DateTime.SpecifyKind(h, DateTimeKind.Unspecified), Bogota).ToUniversalTime() : null;
+            await TriajeSvc.RegistrarAbreviadoAsync(new RegistrarAbreviadoCmd(Episodio.Episodio.Id, v, color, _notaAbrev, prof, cuando), Permisos.Triaje);
+            _ok = $"Triaje abreviado registrado: {TriajeAbreviado.Etiqueta(color)}.";
+            _colorAbrev = null;
+            _notaAbrev = null;
+            _hora = null;
+            await OnCambio.InvokeAsync();
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+        finally { _ocupado = false; }
+    }
+
+    private static string NotaAbreviado(string respuestasJson)
+    {
+        try
+        {
+            using var d = JsonDocument.Parse(respuestasJson);
+            return d.RootElement.TryGetProperty(TriajeAbreviado.Clave, out var a) && a.ValueKind == JsonValueKind.Object
+                && a.TryGetProperty("nota", out var n) && n.ValueKind == JsonValueKind.String ? n.GetString() ?? "" : "";
+        }
+        catch (JsonException) { return ""; }
     }
 
     private async Task OverrideGuardadoAsync(TriajeDto t)

@@ -89,6 +89,14 @@
                         : "sin umbral configurado").
                     Atendidos antes del triaje o sin triaje (no entran al calculo): @_r.TriajeMedico.AtendidosSinTriaje.
                 </div>
+                @if (_r.TriajeMedico.Abreviados is { Total: > 0 } ab)
+                {
+                    @* 8G (T3, V4): conteo de triajes abreviados del Desastre por color; no entran a los tiempos por nivel *@
+                    <div class="urg-kpi-nota" data-testid="urg-kpi-abreviados">
+                        @UrgenciasKpiAbreviadosDto.Nota Total @ab.Total:
+                        @string.Join(", ", ab.PorColor.Select(c => $"{c.Etiqueta} {c.N}")).
+                    </div>
+                }
                 @if (_r.TriajeMedico.Niveles.Count == 0)
                 {
                     <div class="ase-empty">sin datos</div>

@@ -69,6 +69,13 @@ public static class UrgenciasKpiCsv
             yield return Fila(s1, "Triaje a primera valoracion medica a tiempo", "", $"Nivel {n.Nivel}", n.PctATiempo, "%", n.N, n.MuestraPequena);
         }
         yield return Fila(s1, "Atendidos sin triaje", "", "", r.TriajeMedico.AtendidosSinTriaje, "episodios", null);
+        if (r.TriajeMedico.Abreviados is { } ab)
+        {
+            // 8G (V4): conteo de triajes abreviados del Desastre, total y por color (no entran a los tiempos por nivel).
+            yield return Fila(s1, "Triajes abreviados (Desastre)", "", "Total; no entran a los tiempos por nivel", ab.Total, "episodios", null);
+            foreach (var col in ab.PorColor)
+                yield return Fila(s1, "Triajes abreviados (Desastre)", "", col.Etiqueta, col.N, "episodios", null);
+        }
         yield return Valor(s1, "Reevaluaciones a tiempo", $"{r.Reevaluaciones.ATiempo} de {r.Reevaluaciones.Total}", r.Reevaluaciones.PctATiempo, "%");
         yield return Valor(s1, "Abandono sin atencion", $"abandonos {r.Abandono.Abandonos}; cancelados tras llegar {r.Abandono.CanceladosTrasLlegada}",
             r.Abandono.Pct, "%");

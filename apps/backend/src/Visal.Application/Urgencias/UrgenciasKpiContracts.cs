@@ -1,4 +1,5 @@
 using Visal.Domain.Entities;
+using Visal.Domain.Urgencias;
 
 namespace Visal.Application.Urgencias;
 
@@ -58,7 +59,19 @@ public sealed record UrgenciasKpiTriajeNivelDto(int Nivel, int N, decimal? P50, 
 /// 15.1 triaje -> primera valoracion medica por nivel del primer triaje. A tiempo = dentro del TiempoObjetivoMin guardado
 /// en ese triaje. Color por nivel: mediana (p50) contra el objetivo + los % de exceso de la clave triajeMedicoAlertaPct.
 /// </summary>
-public sealed record UrgenciasKpiTriajeMedicoDto(IReadOnlyList<UrgenciasKpiTriajeNivelDto> Niveles, int AtendidosSinTriaje, KpiUmbralDto? UmbralExcesoPct);
+public sealed record UrgenciasKpiTriajeMedicoDto(IReadOnlyList<UrgenciasKpiTriajeNivelDto> Niveles, int AtendidosSinTriaje, KpiUmbralDto? UmbralExcesoPct,
+    UrgenciasKpiAbreviadosDto? Abreviados = null);
+
+/// <summary>
+/// 8G (T3, V4): episodios del rango cuyo primer triaje es abreviado (Desastre), total y por color. No entran a los tiempos
+/// por nivel, al cumplimiento, al sobretriaje, a los overrides ni a la concordancia; si a la llegada a triaje.
+/// </summary>
+public sealed record UrgenciasKpiAbreviadosDto(int Total, IReadOnlyList<UrgenciasKpiAbreviadoColorDto> PorColor)
+{
+    public const string Nota = "Triajes abreviados del Desastre: no entran a los tiempos por nivel.";
+}
+
+public sealed record UrgenciasKpiAbreviadoColorDto(ColorAbreviado Color, string Etiqueta, int N);
 
 public sealed record UrgenciasKpiReevaluacionesDto(KpiValorDto PctATiempo, int ATiempo, int Total);
 

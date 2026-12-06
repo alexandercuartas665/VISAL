@@ -156,6 +156,7 @@ public sealed class UrgenciasVencimientosService(
         var creadas = 0;
         foreach (var (e, t) in await EnEsperaConTriajeAsync(db, unidad, ct))
         {
+            if (t.SinObjetivo) continue;   // 8G V1: el abreviado negro no tiene tiempo objetivo
             var minutos = (ahora - t.OcurridoEn).TotalMinutes;
             if (minutos <= t.TiempoObjetivoMin) continue;
             var a = await alertas.CrearSiNoExisteAsync(db, UrgenciasAlertas.Cmd(UrgenciasAlertaTipos.TiempoObjetivoExcedido, AlertaSeveridad.Advertencia,
@@ -382,7 +383,8 @@ public sealed class UrgenciasVencimientosService(
         db.Episodios.Where(e => e.Tipo == EpisodioTipo.Urgencias && e.Activo && e.UnidadActualId == unidad
             && e.Estado != EpisodioEstado.Finished && e.Estado != EpisodioEstado.Cancelled && e.Estado != EpisodioEstado.EnteredInError);
 
-    private sealed record TriajeVigente(Guid EpisodioId, int NivelFinal, DateTimeOffset OcurridoEn, int TiempoObjetivoMin);
+    /// <summary>8G (V1): SinObjetivo = abreviado NEGRO (decidido por el color, nunca por TiempoObjetivoMin = 0).</summary>
+    private sealed record TriajeVigente(Guid EpisodioId, int NivelFinal, DateTimeOffset OcurridoEn, int TiempoObjetivoMin, bool SinObjetivo = false);
 
     /// <summary>Triaged sin box de la unidad con su triaje vigente (dos consultas).</summary>
     private static async Task<IReadOnlyList<(Episodio E, TriajeVigente T)>> EnEsperaConTriajeAsync(IApplicationDbContext db, Guid unidad, CancellationToken ct)
@@ -396,11 +398,11 @@ public sealed class UrgenciasVencimientosService(
     private static async Task<Dictionary<Guid, TriajeVigente>> VigentesAsync(IApplicationDbContext db, List<Guid> epIds, CancellationToken ct)
     {
         var filas = await db.Triajes.AsNoTracking().Where(t => epIds.Contains(t.EpisodioId))
-            .Select(t => new { t.EpisodioId, t.Secuencia, t.NivelFinal, t.OcurridoEn, t.TiempoObjetivoMin }).ToListAsync(ct);
+            .Select(t => new { t.EpisodioId, t.Secuencia, t.NivelFinal, t.OcurridoEn, t.TiempoObjetivoMin, t.Tipo, t.RespuestasJson }).ToListAsync(ct);
         return filas.GroupBy(t => t.EpisodioId).ToDictionary(g => g.Key, g =>
         {
             var v = g.OrderByDescending(t => t.Secuencia).First();
-            return new TriajeVigente(v.EpisodioId, v.NivelFinal, v.OcurridoEn, v.TiempoObjetivoMin);
+            return new TriajeVigente(v.EpisodioId, v.NivelFinal, v.OcurridoEn, v.TiempoObjetivoMin, TriajeAbreviado.EsNegro(v.Tipo, v.RespuestasJson));
         });
     }
 

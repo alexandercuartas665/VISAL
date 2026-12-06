@@ -25,6 +25,17 @@ public interface ITriajeService
     /// </summary>
     Task<TriajeDto> OverrideAsync(OverrideTriajeCmd cmd, bool tienePermisoOverride, CancellationToken ct = default);
 
+    /// <summary>
+    /// Cierre de la Ola 8, 8G (D39 parcial): triaje abreviado por colores, solo con el codigo Desastre activo en la unidad
+    /// del episodio y como primer triaje (mismos estados que el inicial). Nivel = el del color (Q-C-5 a); tiempo objetivo y
+    /// cadencia = los del nivel mapeado en el protocolo, salvo negro (sin objetivo ni reevaluacion, Q-C-6 / Q-8G-2).
+    /// Permiso urgencias.triaje. El triaje completo posterior es una reevaluacion normal.
+    /// </summary>
+    Task<TriajeDto> RegistrarAbreviadoAsync(RegistrarAbreviadoCmd cmd, bool tienePermisoTriaje, CancellationToken ct = default);
+
+    /// <summary>8G: true si el episodio no tiene triaje y su unidad tiene un Desastre activo (el panel ofrece el abreviado).</summary>
+    Task<bool> AbreviadoDisponibleAsync(Guid episodioId, CancellationToken ct = default);
+
     Task<IReadOnlyList<TriajeDto>> ListarPorEpisodioAsync(Guid episodioId, CancellationToken ct = default);
     /// <summary>Ultimo por Secuencia.</summary>
     Task<TriajeDto?> GetVigenteAsync(Guid episodioId, CancellationToken ct = default);
@@ -52,6 +63,10 @@ public interface ITriajeService
 
 public sealed record RegistrarTriajeCmd(Guid EpisodioId, Guid ProtocoloVersionId, string RespuestasJson, Guid ProfesionalId, DateTimeOffset? OcurridoEn, TriajeTipo Tipo);
 
+/// <summary>8G: triaje abreviado del Desastre (color obligatorio, nota opcional de maximo 500).</summary>
+public sealed record RegistrarAbreviadoCmd(Guid EpisodioId, Guid ProtocoloVersionId, ColorAbreviado Color, string? Nota, Guid ProfesionalId,
+    DateTimeOffset? OcurridoEn);
+
 /// <summary>
 /// Ola 8B-2 (N5): con OverrideRequiereSegundoUsuario el autorizante sale del codigo (su generador) y AutorizadoPorUsuarioId se
 /// ignora; sin la regla se guarda tal cual (antes siempre null). CodigoAutorizacion: codigo de Autorizaciones (opcional al final).
@@ -74,5 +89,9 @@ public sealed record SignoVitalDto(Guid Id, Guid EpisodioId, Guid? TriajeId, Sig
 
 public sealed record TriajeNivelDto(int Nivel, string? Nombre, string? Color, int TiempoObjetivoMin, int ReevaluacionCadaMin, string? Circuito);
 
-/// <summary>Resumen del nivel vigente para listas y cabeceras (doc 7: NivelColor, NivelNombre).</summary>
-public sealed record UrgenciasNivelDto(int NivelFinal, string? Nombre, string? Color, DateTimeOffset OcurridoEn, int TiempoObjetivoMin, bool EsOverride);
+/// <summary>
+/// Resumen del nivel vigente para listas y cabeceras (doc 7: NivelColor, NivelNombre). 8G (V3): Abreviado = color del triaje
+/// abreviado vigente (null si no lo es); el color manda en la UI, el nivel solo ordena la cola.
+/// </summary>
+public sealed record UrgenciasNivelDto(int NivelFinal, string? Nombre, string? Color, DateTimeOffset OcurridoEn, int TiempoObjetivoMin, bool EsOverride,
+    ColorAbreviado? Abreviado = null);

@@ -12,4 +12,6 @@ public static class UrgenciasAlertaTipos
     public const string PrealertaSinLlegada = "urg.prealerta_sin_llegada";
     public const string MenorSinAcompanante = "urg.menor_sin_acompanante";
     public const string NotificacionObligatoria = "urg.notificacion_obligatoria";
+    /// <summary>8G (cierre de la Ola 8): al cerrar o cancelar el Desastre, abreviado vigente sin triaje completo.</summary>
+    public const string TriajeCompletoPendiente = "urg.triaje_completo_pendiente";
 }

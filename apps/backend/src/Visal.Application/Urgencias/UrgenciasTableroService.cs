@@ -90,7 +90,8 @@ public sealed class UrgenciasTableroService(
             var reev = reevaluaciones.Where(r => r.EpisodioId == e.Id).ToList();
             var vencida = reev.Any(r => r.Estado == ReevaluacionEstado.Vencida || r.VenceEn < ahora);
             DateTimeOffset? proxima = reev.Where(r => r.Estado == ReevaluacionEstado.Pendiente).Select(r => (DateTimeOffset?)r.VenceEn).Min();
-            var excede = n is not null && e.Estado == EpisodioEstado.Triaged && e.UbicacionActualId == null
+            // 8G V1: el abreviado NEGRO no tiene tiempo objetivo (decidido por el color, no por TiempoObjetivoMin = 0).
+            var excede = n is not null && n.Abreviado != ColorAbreviado.Negro && e.Estado == EpisodioEstado.Triaged && e.UbicacionActualId == null
                 && (ahora - n.OcurridoEn).TotalMinutes > n.TiempoObjetivoMin;
             return new UrgenciasTableroCardDto(e.Id, e.Numero, e.Estado, e.PacienteId, p?.NombreCompleto ?? "", e.EsNn, e.NnTemporalId,
                 UrgenciasEpisodioService.Edad(p?.FechaNacimiento, ahora), p?.Sexo, i?.LlegadaEn, i?.MecanismoLlegada,
@@ -100,7 +101,7 @@ public sealed class UrgenciasTableroService(
                 atencion.GetValueOrDefault(e.Id)?.MedicoTratanteNombre, atencion.GetValueOrDefault(e.Id)?.HistoriaAbiertaId is not null, 0,
                 atencion.GetValueOrDefault(e.Id)?.CodigosActivos ?? Array.Empty<string>(),
                 i?.MenorSinAcompanante ?? false, i?.PacientePrivadoLibertad ?? false, (i?.SospechaViolencia ?? false) || (i?.ConductaSuicida ?? false),
-                UrgenciasDatosExtra.DesastreCodigoId(UrgenciasDatosExtra.Leer(e.DatosExtraJson)) is not null);
+                UrgenciasDatosExtra.DesastreCodigoId(UrgenciasDatosExtra.Leer(e.DatosExtraJson)) is not null, n?.Abreviado);
         }
 
         var prealertas = episodios.Where(e => e.Estado == EpisodioEstado.Planned)

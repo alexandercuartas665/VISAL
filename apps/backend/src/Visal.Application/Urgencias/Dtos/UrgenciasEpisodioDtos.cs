@@ -1,6 +1,7 @@
 using Visal.Application.AlertasClinicas;
 using Visal.Application.Episodios;
 using Visal.Domain.Entities;
+using Visal.Domain.Urgencias;
 
 namespace Visal.Application.Urgencias;
 
@@ -61,7 +62,9 @@ public sealed record UrgenciasTableroCardDto(Guid EpisodioId, string Numero, Epi
     string? MedicoTratanteNombre, bool HcAbierta, int OrdenesCount, IReadOnlyList<string> CodigosActivos,
     bool MenorSinAcompanante, bool PacientePrivadoLibertad, bool NotificacionObligatoria,
     // Ola 8B-2 (N8, opcional al final): la llegada quedo vinculada a un codigo Desastre (insignia).
-    bool EventoDesastre = false);
+    bool EventoDesastre = false,
+    // 8G (V3, opcional al final): color del triaje abreviado vigente; manda en la tarjeta (el nivel solo ordena la cola).
+    ColorAbreviado? Abreviado = null);
 
 public sealed record UrgenciasTableroNivelDto(int Nivel, string Nombre, string Color, int TiempoObjetivoMin, IReadOnlyList<UrgenciasTableroCardDto> Episodios);
 

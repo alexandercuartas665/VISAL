@@ -44,7 +44,7 @@
             <div>
                 <h3><span class="urg-num" data-testid="urg-ep-numero">@_d.Episodio.Numero</span> - @_d.PacienteNombre
                     @if (_d.Episodio.EsNn) { <span class="urg-chip urg-chip-nn">NN</span> }
-                    @if (_d.Nivel is { } nv) { <span class="urg-chip" style="@UrgenciasUi.EstiloNivel(nv.Color)" data-testid="urg-ep-nivel">@UrgenciasUi.Nivel(nv.NivelFinal, nv.Nombre)</span> }
+                    @if (_d.Nivel is { } nv) { <span class="urg-chip" style="@UrgenciasUi.EstiloChip(nv.Color, nv.Abreviado)" data-testid="urg-ep-nivel">@UrgenciasUi.TextoChip(nv.NivelFinal, nv.Nombre, nv.Abreviado)</span> }
                     @foreach (var k in _d.CodigosActivos ?? []) { <span class="urg-chip urg-chip-codigo" data-testid="urg-ep-chip-codigo">@UrgenciasUi.NombreCodigo(k, NombresCodigo)</span> }
                     @if (_d.EnObservacion && !Terminal) { <span class="urg-chip" data-testid="urg-ep-chip-obs">Observacion</span> }
                     @if (_d.ReconsultaDe is not null) { <span class="urg-chip urg-chip-alerta" data-testid="urg-ep-chip-reconsulta">Reconsulta 72 h</span> }

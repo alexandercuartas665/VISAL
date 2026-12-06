@@ -379,8 +379,8 @@ public sealed class UrgenciasKpiServiceTests
         var s = (await ResumenAsync(m)).Saturacion;
         Assert.Equal(870, s.MinutosEvaluados);
         Assert.Equal(570, s.MinutosSinEvaluacion);
-        Assert.Equal(720, s.Niveles.Single(n => n.Nivel == SaturacionNivel.Verde).Minutos);
-        Assert.Equal(0, s.Niveles.Single(n => n.Nivel == SaturacionNivel.Amarilla).Minutos);
+        Assert.Equal(720m, s.Niveles.Single(n => n.Nivel == SaturacionNivel.Verde).Minutos);
+        Assert.Equal(0m, s.Niveles.Single(n => n.Nivel == SaturacionNivel.Amarilla).Minutos);
         Assert.Equal(82.8m, s.VerdePct.Valor);    // 720 / 870
         Assert.Equal(13.8m, s.RojaPct.Valor);     // 120 / 870
         Assert.Equal(30m, s.NegraMin.Valor);

@@ -58,6 +58,9 @@ public interface IUrgenciasEpisodioService
     /// </summary>
     Task<UrgenciasEpisodioDto> CerrarAsync(CerrarUrgenciasCmd cmd, bool tienePermisoCerrar, bool tienePermisoSaltarLimpieza, bool tienePermisoEgresoMenor,
         CancellationToken ct = default);
+    /// <summary>Ola 8A (item 12, O1 6B): profesionales que pueden certificar el fallecimiento del episodio: los vinculados a
+    /// su sede (Profesionales > Sedes, por nombre de la sede). El cierre valida lo mismo.</summary>
+    Task<IReadOnlyList<Visal.Application.Tenancy.ProfesionalDto>> ListarCertificantesAsync(Guid episodioId, CancellationToken ct = default);
     /// <summary>Q8: aviso a la autoridad (D37 menor, D25 violencia); tambien con el episodio cerrado. Permiso urgencias.ver_casos_sensibles.</summary>
     Task<UrgenciasEpisodioDto> RegistrarAvisoAutoridadAsync(RegistrarAvisoAutoridadCmd cmd, bool tienePermiso, CancellationToken ct = default);
     /// <summary>Q7 (D26): urgencias.atender + urgencias.ver_casos_sensibles; HC opcional del mismo paciente.</summary>

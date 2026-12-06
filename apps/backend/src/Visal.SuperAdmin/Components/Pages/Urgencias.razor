@@ -136,11 +136,11 @@ else
             <UrgenciasCodigosPanel UnidadId="_unidadId.Value" Permisos="_perm" Version="_version" OnCambio="RecargarAsync" />
             @if (_perm.Kpis)
             {
-                <UrgenciasIndicadoresPanel UnidadId="_unidadId.Value" NombresCodigo="_nombresCodigo" SoloCodigos="true" />
+                <UrgenciasIndicadoresPanel UnidadId="_unidadId.Value" NombresCodigo="_nombresCodigo" SoloCodigos="true" Permisos="_perm!" />
             }
             break;
         case "indicadores" when _perm.Kpis:
-            <UrgenciasIndicadoresPanel UnidadId="_unidadId.Value" NombresCodigo="_nombresCodigo" />
+            <UrgenciasIndicadoresPanel UnidadId="_unidadId.Value" NombresCodigo="_nombresCodigo" Permisos="_perm!" />
             break;
         case "saturacion":
             <UrgenciasSaturacionPanel UnidadId="_unidadId.Value" Permisos="_perm" Vigente="_tablero?.SaturacionVigente" Calculo="_tablero?.SaturacionCalculo"

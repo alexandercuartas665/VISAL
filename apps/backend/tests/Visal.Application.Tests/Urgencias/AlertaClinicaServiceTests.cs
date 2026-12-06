@@ -112,6 +112,33 @@ public sealed class AlertaClinicaServiceTests
         Assert.Equal(AlertaEstado.Abierta, Assert.Single(await a.Alertas.ListarAbiertasAsync(null, null, null)).Estado);
     }
 
+    /// <summary>
+    /// IMP-94 (Capa 8 Ola 8A, O2 de la 6A): dos cierres compuestos en la misma unidad de trabajo, sin guardar en medio, no
+    /// vuelven a cerrar lo ya cerrado en memoria: se conserva el primer motivo y hay una sola auditoria por alerta.
+    /// </summary>
+    [Fact]
+    public async Task IMP94_cierres_compuestos_sin_guardar_no_pisan_el_primer_motivo()
+    {
+        var (k, ep) = await EpisodioAsync();
+        var r = Guid.NewGuid();
+        var x = (await k.Alertas.CrearSiNoExisteAsync(Cmd(ep, "urg.x", referencia: r, modulo: AlertaModulo.Urgencias)))!;
+        var y = (await k.Alertas.CrearSiNoExisteAsync(Cmd(ep, "urg.y", modulo: AlertaModulo.Urgencias)))!;
+
+        using (var db = k.Nuevo())
+        {
+            Assert.Equal(1, await k.Alertas.CerrarPorReferenciaAsync(db, AlertaModulo.Urgencias, [r], "Primero"));
+            Assert.Equal(1, await k.Alertas.CerrarPorEpisodioAsync(db, ep, AlertaModulo.Urgencias, null, "Segundo"));
+            Assert.Equal(0, await k.Alertas.CerrarPorReferenciaAsync(db, AlertaModulo.Urgencias, [r], "Tercero"));
+            await db.SaveChangesAsync();
+        }
+
+        var por = k.AlertasDb(ep).ToDictionary(a => a.Id);
+        Assert.Equal((AlertaEstado.Cerrada, "Primero"), (por[x.Id].Estado, por[x.Id].CerradaMotivo));
+        Assert.Equal((AlertaEstado.Cerrada, "Segundo"), (por[y.Id].Estado, por[y.Id].CerradaMotivo));
+        Assert.Equal(1, k.Auditorias("urgencias.alerta.cerrar", x.Id));
+        Assert.Equal(1, k.Auditorias("urgencias.alerta.cerrar", y.Id));
+    }
+
     // ---------- alertas por evento de urgencias (Q9, C9) ----------
 
     [Fact]

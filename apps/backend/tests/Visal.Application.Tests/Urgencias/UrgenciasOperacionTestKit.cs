@@ -108,11 +108,13 @@ internal sealed class UrgenciasOperacionTestKit
         return p;
     }
 
-    public Profesional Profesional(string nombre = "ADMISOR UNO")
+    /// <summary>Ola 8A (item 12): por defecto vinculado a la sede de Cali (Profesionales > Sedes), como el certificante exige.</summary>
+    public Profesional Profesional(string nombre = "ADMISOR UNO", string? agencia = "SANTIAGO DE CALI")
     {
         using var db = Nuevo();
         var p = new Profesional { TenantId = Tenant.TenantId!.Value, NumeroDocumento = Guid.NewGuid().ToString("N")[..10], NombreCompleto = nombre };
         db.Profesionales.Add(p);
+        if (agencia is not null) db.ProfesionalAgencias.Add(new ProfesionalAgencia { TenantId = p.TenantId, ProfesionalId = p.Id, Agencia = agencia });
         db.SaveChanges();
         return p;
     }

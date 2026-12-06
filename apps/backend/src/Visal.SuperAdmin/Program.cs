@@ -1982,3 +1982,6 @@ finally
 
 // Payload del POST publico de firma (queda al fondo del file porque Program.cs es top-level).
 record SubmitFirmaPayload(string DataUrl);
+
+// Capa 8 Ola 8A (U16): visible para WebApplicationFactory<Program> en tests/Visal.SuperAdmin.Tests.
+public partial class Program;

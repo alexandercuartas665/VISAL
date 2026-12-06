@@ -194,6 +194,10 @@ public sealed class AlertaClinicaService(
         if (modulo is AlertaModulo m) q = q.Where(a => a.Modulo == m);
         if (tipos is { Count: > 0 }) q = q.Where(a => tipos.Contains(a.Tipo));
         var vivas = await q.ToListAsync(ct);
+        // IMP-94 (Capa 8 Ola 8A, O2 de la 6A): la consulta va a la base, pero devuelve la instancia ya rastreada; una alerta
+        // cerrada antes en esta misma transaccion y aun no guardada sigue "abierta" en la base y no se vuelve a cerrar (no se
+        // pisa su motivo ni su hora, ni se audita dos veces).
+        vivas.RemoveAll(a => a.Estado == AlertaEstado.Cerrada);
         // Tambien las agregadas en esta misma transaccion y aun no guardadas.
         foreach (var l in db.AlertasClinicas.Local.Where(a => a.EpisodioId == episodioId && a.Estado != AlertaEstado.Cerrada
                      && (modulo is null || a.Modulo == modulo) && (tipos is not { Count: > 0 } || tipos.Contains(a.Tipo))))
@@ -211,6 +215,7 @@ public sealed class AlertaClinicaService(
         var ids = referenciaIds.Distinct().ToList();
         var vivas = await db.AlertasClinicas.Where(a => a.Modulo == modulo && a.Estado != AlertaEstado.Cerrada
             && a.ReferenciaId != null && ids.Contains(a.ReferenciaId.Value)).ToListAsync(ct);
+        vivas.RemoveAll(a => a.Estado == AlertaEstado.Cerrada);   // IMP-94: ya cerrada en memoria en esta transaccion
         foreach (var l in db.AlertasClinicas.Local.Where(a => a.Modulo == modulo && a.Estado != AlertaEstado.Cerrada
                      && a.ReferenciaId is Guid r && ids.Contains(r)))
             if (!vivas.Contains(l)) vivas.Add(l);

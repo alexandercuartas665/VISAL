@@ -627,6 +627,80 @@ public sealed class Ola6AServicioTests
         Assert.Null((await m.K.Urgencias.GetAsync(nn))!.ReconsultaDe);
     }
 
+    // ---------- Ola 8A: O4 de la 6A (NN reconciliado) y O6 de la 6A (unidades del worker) ----------
+
+    [Fact]
+    public async Task O8A_nn_reconciliado_cruza_reconsulta_contra_su_hora_de_llegada()
+    {
+        var m = await MontarAsync();
+        var previo = await EnAtencionAsync(m, await LlegarAsync(m, "5000"));
+        await CerrarAsync(m, Cmd(previo, EpisodioTipoEgreso.AltaMedica));
+        var real = PacienteDe(m.K, previo);
+
+        // Llega NN 10 h despues: sin paciente no cruza; al confirmar la reconciliacion (otro dia) cruza con la llegada.
+        m.K.Clock.Now = Kit.Ahora.AddHours(10);
+        var nn = (await m.K.LlegadaAsync(m.Suc.Id, m.Unidad, null, esNn: true)).Episodio.Id;
+        Assert.Null((await m.K.Urgencias.GetAsync(nn))!.ReconsultaDe);
+        m.K.Clock.Now = Kit.Ahora.AddHours(90);
+        m.K.Tenant.UserId = Kit.UsuarioA;
+        await m.K.Urgencias.SolicitarReconciliacionAsync(nn, real, "Familiar trae documento", true);
+        m.K.Tenant.UserId = Kit.UsuarioB;
+        var c = await m.K.Urgencias.ConfirmarReconciliacionAsync(nn, true);
+        Assert.Equal(previo, c.ReconsultaDe!.EpisodioId);
+        Assert.Single(m.K.AlertasDb(nn), a => a.Tipo == UrgenciasEgresoAlertaTipos.Reconsulta);
+        Assert.Equal(1, m.K.Auditorias("urgencias.reconsulta_detectada", nn));
+
+        // NN que llego a las 80 h del cierre: reconciliado, no cruza.
+        m.K.Clock.Now = Kit.Ahora.AddHours(80);
+        var tarde = (await m.K.LlegadaAsync(m.Suc.Id, m.Unidad, null, esNn: true)).Episodio.Id;
+        m.K.Clock.Now = Kit.Ahora.AddHours(91);
+        m.K.Tenant.UserId = Kit.UsuarioA;
+        var otro = m.K.Paciente("5001").Id;
+        await m.K.Urgencias.SolicitarReconciliacionAsync(tarde, otro, "Familiar trae documento", true);
+        m.K.Tenant.UserId = Kit.UsuarioB;
+        Assert.Null((await m.K.Urgencias.ConfirmarReconciliacionAsync(tarde, true)).ReconsultaDe);
+        Assert.DoesNotContain(m.K.AlertasDb(tarde), a => a.Tipo == UrgenciasEgresoAlertaTipos.Reconsulta);
+    }
+
+    [Fact]
+    public async Task O8A_worker_lista_observacion_solo_en_sedes_con_urgencias()
+    {
+        var m = await MontarAsync();
+        var (obs, _) = await m.K.UnidadAsync(m.Suc, "OBS", LocationServicio.Observacion, boxes: 1);
+        var sinUrgencias = m.K.Sucursal("SUR");
+        var (obsSola, _) = await m.K.UnidadAsync(sinUrgencias, "OBX", LocationServicio.Observacion, boxes: 1);
+
+        var unidades = await m.K.Vencimientos.ListarUnidadesAsync();
+        Assert.Contains(m.Unidad, unidades);
+        Assert.Contains(obs, unidades);
+        Assert.DoesNotContain(obsSola, unidades);
+    }
+
+    [Fact]
+    public async Task O8A_certificante_solo_de_la_sede_del_episodio()
+    {
+        var m = await MontarAsync();
+        var pasto = m.K.Profesional("MEDICO PASTO", "PASTO");
+        var sinSede = m.K.Profesional("MEDICO SIN SEDE", null);
+        var caliMinusculas = m.K.Profesional("MEDICO CALI DOS", "  santiago de cali ");
+        var ep = await EnAtencionAsync(m, await LlegarAsync(m));
+
+        var lista = (await m.K.Urgencias.ListarCertificantesAsync(ep)).Select(p => p.Id).ToList();
+        Assert.Contains(m.Medico, lista);
+        Assert.Contains(caliMinusculas.Id, lista);
+        Assert.DoesNotContain(pasto.Id, lista);
+        Assert.DoesNotContain(sinSede.Id, lista);
+
+        var baseCmd = Cmd(ep, EpisodioTipoEgreso.Fallecimiento) with { CausaMuerteCodigo = "BA41", CausaMuerteNombre = "Infarto agudo de miocardio" };
+        foreach (var otro in new[] { pasto.Id, sinSede.Id })
+            Assert.Equal(UrgenciasEpisodioService.MsgCertificanteOtraSede, (await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                CerrarAsync(m, baseCmd with { MedicoCertificanteProfesionalId = otro }))).Message);
+        Assert.Equal(EpisodioEstado.InProgress, m.K.Episodio(ep).Estado);
+
+        var dto = await CerrarAsync(m, baseCmd with { MedicoCertificanteProfesionalId = caliMinusculas.Id });
+        Assert.Equal("MEDICO CALI DOS", dto.Egreso!.Fallecimiento!.CertificanteNombre);
+    }
+
     // ---------- G10: observacion sin episodio hijo ----------
 
     [Fact]

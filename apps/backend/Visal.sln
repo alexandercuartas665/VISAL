@@ -33,6 +33,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Visal.Web", "src\Visal.Web\
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Visal.Web.Client", "src\Visal.Web\Visal.Web.Client\Visal.Web.Client.csproj", "{7E75A644-E0E6-47BC-9FF0-21E66059B442}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Visal.SuperAdmin.Tests", "tests\Visal.SuperAdmin.Tests\Visal.SuperAdmin.Tests.csproj", "{A06CD2D3-AB4A-404D-BB08-C3C1821742C9}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -187,6 +189,18 @@ Global
 		{7E75A644-E0E6-47BC-9FF0-21E66059B442}.Release|x64.Build.0 = Release|Any CPU
 		{7E75A644-E0E6-47BC-9FF0-21E66059B442}.Release|x86.ActiveCfg = Release|Any CPU
 		{7E75A644-E0E6-47BC-9FF0-21E66059B442}.Release|x86.Build.0 = Release|Any CPU
+		{A06CD2D3-AB4A-404D-BB08-C3C1821742C9}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{A06CD2D3-AB4A-404D-BB08-C3C1821742C9}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{A06CD2D3-AB4A-404D-BB08-C3C1821742C9}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{A06CD2D3-AB4A-404D-BB08-C3C1821742C9}.Debug|x64.Build.0 = Debug|Any CPU
+		{A06CD2D3-AB4A-404D-BB08-C3C1821742C9}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{A06CD2D3-AB4A-404D-BB08-C3C1821742C9}.Debug|x86.Build.0 = Debug|Any CPU
+		{A06CD2D3-AB4A-404D-BB08-C3C1821742C9}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{A06CD2D3-AB4A-404D-BB08-C3C1821742C9}.Release|Any CPU.Build.0 = Release|Any CPU
+		{A06CD2D3-AB4A-404D-BB08-C3C1821742C9}.Release|x64.ActiveCfg = Release|Any CPU
+		{A06CD2D3-AB4A-404D-BB08-C3C1821742C9}.Release|x64.Build.0 = Release|Any CPU
+		{A06CD2D3-AB4A-404D-BB08-C3C1821742C9}.Release|x86.ActiveCfg = Release|Any CPU
+		{A06CD2D3-AB4A-404D-BB08-C3C1821742C9}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -205,5 +219,6 @@ Global
 		{5771F40E-8DA4-C0C8-48AF-A44DF9361AD3} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 		{E5396D8C-6391-4CE8-97FB-755A4335E7B7} = {5771F40E-8DA4-C0C8-48AF-A44DF9361AD3}
 		{7E75A644-E0E6-47BC-9FF0-21E66059B442} = {5771F40E-8DA4-C0C8-48AF-A44DF9361AD3}
+		{A06CD2D3-AB4A-404D-BB08-C3C1821742C9} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 	EndGlobalSection
 EndGlobal

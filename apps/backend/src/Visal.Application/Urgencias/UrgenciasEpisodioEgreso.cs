@@ -28,6 +28,8 @@ public sealed partial class UrgenciasEpisodioService
     public const string MotivoCerrado = "Episodio cerrado";
     public const string MotivoNnSinIdentificar = "Episodio cerrado sin identificar";
     public const int CertificadoDaneMax = 40;
+    public const string MsgCertificanteOtraSede =
+        "El medico certificante no esta vinculado a la sede del episodio. Elige uno de la lista o vinculalo en Profesionales > Sedes.";
     private const int CausaCodigoMax = 20;
     private const int CausaNombreMax = 300;
     private const int NotaEgresoMax = 2000;
@@ -119,6 +121,9 @@ public sealed partial class UrgenciasEpisodioService
                     throw new InvalidOperationException("La causa basica no es valida.");
                 if (cmd.MedicoCertificanteProfesionalId is not Guid cert || !await db.Profesionales.AnyAsync(p => p.Id == cert, ct))
                     throw new InvalidOperationException("Para el fallecimiento indica el medico certificante.");
+                // Ola 8A (item 12, O1 6B): el certificante debe estar vinculado a la sede del episodio.
+                if (!await CertificantesDeSede(db, e.SucursalId).AnyAsync(p => p.Id == cert, ct))
+                    throw new InvalidOperationException(MsgCertificanteOtraSede);
             }
             else if (cmd.CausaSospechosa)
                 throw new InvalidOperationException("La causa violenta o sospechosa solo aplica al fallecimiento.");
@@ -395,10 +400,11 @@ public sealed partial class UrgenciasEpisodioService
     /// En la transaccion de la llegada: si el paciente identificado tiene un episodio de urgencias Finished en las 72 h
     /// previas (cualquier sede del tenant; los cancelados no cuentan), guarda reconsultaDe y crea la alerta Info al
     /// usuario que cerro el anterior (si sigue activo; si no, alerta de la unidad). Idempotente por ReferenciaId.
+    /// Ola 8A (O4 de la 6A): un NN ya reconciliado tiene paciente real y tambien cruza (lo llama la confirmacion).
     /// </summary>
     private async Task DetectarReconsultaAsync(IApplicationDbContext db, Episodio e, DateTimeOffset llegadaEn, CancellationToken ct)
     {
-        if (e.EsNn) return;
+        if (e.EsNn && e.NnReconciliadoEn is null) return;
         var desde = llegadaEn.AddHours(-72);
         var previo = await db.Episodios.AsNoTracking()
             .Where(x => x.Tipo == EpisodioTipo.Urgencias && x.PacienteId == e.PacienteId && x.Id != e.Id && x.Activo
@@ -468,6 +474,26 @@ public sealed partial class UrgenciasEpisodioService
                       select new UrgenciasDocumentoFirmadoDto(d.Id, d.Consecutivo, f == null ? "Consentimiento" : f.Nombre, d.FechaCierre, h.EpisodioId == e.Id))
             .Take(50).ToListAsync(ct);
     }
+
+    public async Task<IReadOnlyList<Visal.Application.Tenancy.ProfesionalDto>> ListarCertificantesAsync(Guid episodioId, CancellationToken ct = default)
+    {
+        using var db = dbFactory.Create();
+        var e = await EpisodioUrgenciasAsync(db, episodioId, ct);
+        var lista = await CertificantesDeSede(db, e.SucursalId).AsNoTracking()
+            .Select(p => new Visal.Application.Tenancy.ProfesionalDto(p.Id, p.NumeroDocumento, p.NombreCompleto,
+                p.TipoProfesional == null ? null : p.TipoProfesional.Nombre, p.Ciudad, p.RegistroMedico))
+            .ToListAsync(ct);
+        return lista.OrderBy(p => p.NombreCompleto, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    /// <summary>
+    /// Ola 8A (item 12, O1 6B, criterio propio): profesionales vinculados a la sede (ProfesionalAgencia.Agencia = nombre
+    /// de la sede, sin distinguir mayusculas ni espacios; es el vinculo que ya usa Profesionales > Sedes). El perfil medico
+    /// no se filtra: TipoProfesional es texto libre por tenant y no hay un marcador de "medico" sin esquema (deuda).
+    /// </summary>
+    private static IQueryable<Profesional> CertificantesDeSede(IApplicationDbContext db, Guid sucursalId) =>
+        db.Profesionales.Where(p => db.ProfesionalAgencias.Any(a => a.ProfesionalId == p.Id
+            && db.Sucursales.Any(s => s.Id == sucursalId && a.Agencia.Trim().ToUpper() == s.Nombre.Trim().ToUpper())));
 
     public async Task<IReadOnlyList<UrgenciasBoxObservacionDto>> ListarBoxesObservacionAsync(Guid episodioId, CancellationToken ct = default)
     {

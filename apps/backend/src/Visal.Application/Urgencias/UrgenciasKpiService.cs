@@ -247,7 +247,7 @@ public sealed class UrgenciasKpiService(
         var n = Ent(evaluados);
         decimal? Pct(SaturacionNivel nivel) => evaluados == 0 ? null : 100m * minutos[nivel] / evaluados;
         return new UrgenciasKpiSaturacionDto(
-            minutos.Select(kv => new UrgenciasKpiSaturacionNivelDto(kv.Key, Ent(kv.Value), R(Pct(kv.Key)))).ToList(),
+            minutos.Select(kv => new UrgenciasKpiSaturacionNivelDto(kv.Key, Math.Round(kv.Value, 1, MidpointRounding.AwayFromZero), R(Pct(kv.Key)))).ToList(),
             n, Ent(Math.Max(0m, totalRango - evaluados)),
             Valor(UrgenciasKpiClaves.SaturacionVerdePct, Pct(SaturacionNivel.Verde), n, KpiSentido.MayorEsMejor, umbrales),
             Valor(UrgenciasKpiClaves.SaturacionRojaPct, Pct(SaturacionNivel.Roja), n, KpiSentido.MenorEsMejor, umbrales),

@@ -48,10 +48,21 @@ public sealed class UrgenciasVencimientosService(
     public async Task<IReadOnlyList<Guid>> ListarUnidadesAsync(CancellationToken ct = default)
     {
         using var db = dbFactory.Create();
-        return await db.Locations.AsNoTracking()
+        // Ola 8A (O6 de la 6A): las unidades de Observacion solo cuentan en sedes con una unidad de urgencias activa
+        // (sede resuelta por la jerarquia de ubicaciones, como en el tablero).
+        var unidades = await db.Locations.AsNoTracking()
             .Where(l => l.Activo && l.Nivel == LocationNivel.Unidad
                 && (l.Servicio == LocationServicio.Urgencias || l.Servicio == LocationServicio.Observacion))
-            .OrderBy(l => l.Id).Select(l => l.Id).ToListAsync(ct);
+            .OrderBy(l => l.Id).ToListAsync(ct);
+        var sedesConUrgencias = new HashSet<Guid>();
+        foreach (var u in unidades.Where(u => u.Servicio == LocationServicio.Urgencias))
+            if (await UrgenciasEpisodioService.SedeDeAsync(db, u, ct) is Guid s) sedesConUrgencias.Add(s);
+        var r = new List<Guid>();
+        foreach (var u in unidades)
+            if (u.Servicio == LocationServicio.Urgencias
+                || (await UrgenciasEpisodioService.SedeDeAsync(db, u, ct) is Guid s && sedesConUrgencias.Contains(s)))
+                r.Add(u.Id);
+        return r;
     }
 
     public async Task<VencimientosResultado> ProcesarUnidadAsync(Guid unidadLocationId, CancellationToken ct = default)
@@ -312,7 +323,7 @@ public sealed class UrgenciasVencimientosService(
         if (codigos.Count > 0)
         {
             await alertas.CerrarPorReferenciaAsync(db, AlertaModulo.Urgencias, codigos.Select(c => c.Id).ToList(), motivo, ct);
-            await db.SaveChangesAsync(ct);   // la consulta de vivas va a la base: sin guardar las volveria a cerrar
+            await db.SaveChangesAsync(ct);   // D-6A-10: paliativo que se queda; desde IMP-94 el servicio de alertas ya no re-cierra lo cerrado en memoria
         }
         var vivas = await db.AlertasClinicas
             .Where(a => a.Modulo == AlertaModulo.Urgencias && a.Estado != AlertaEstado.Cerrada && a.EpisodioId != null

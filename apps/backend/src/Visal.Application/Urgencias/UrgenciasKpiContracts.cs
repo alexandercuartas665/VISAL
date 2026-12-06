@@ -64,7 +64,8 @@ public sealed record UrgenciasKpiOcupacionDiaDto(DateOnly Dia, decimal P95Pct, i
 public sealed record UrgenciasKpiOcupacionDto(KpiValorDto P95MaximoPct, DateOnly? DiaMaximo, int BoxesActivosHoy,
     IReadOnlyList<UrgenciasKpiOcupacionDiaDto> Dias);
 
-public sealed record UrgenciasKpiSaturacionNivelDto(SaturacionNivel Nivel, int Minutos, decimal? Pct);
+/// <summary>Ola 8A (O4 de la 7B): minutos con 1 decimal (un color con menos de medio minuto ya no se ve como 0 min).</summary>
+public sealed record UrgenciasKpiSaturacionNivelDto(SaturacionNivel Nivel, decimal Minutos, decimal? Pct);
 
 /// <summary>Tiempo con evento por color sobre el tiempo evaluado; el tiempo sin evento sale aparte (no cuenta como Verde).</summary>
 public sealed record UrgenciasKpiSaturacionDto(IReadOnlyList<UrgenciasKpiSaturacionNivelDto> Niveles, int MinutosEvaluados,

@@ -108,7 +108,7 @@
                         <tbody>
                             @foreach (var s in _r.Saturacion.Niveles)
                             {
-                                <tr><td>@UrgenciasUi.Saturacion(s.Nivel)</td><td>@s.Minutos</td><td>@UrgenciasKpiUi.Num(s.Pct, " %")</td></tr>
+                                <tr><td>@UrgenciasUi.Saturacion(s.Nivel)</td><td>@UrgenciasKpiUi.Num(s.Minutos)</td><td>@UrgenciasKpiUi.Num(s.Pct, " %")</td></tr>
                             }
                             <tr class="urg-kpi-sin"><td>Sin evaluacion</td><td>@_r.Saturacion.MinutosSinEvaluacion</td><td>no cuenta como Verde</td></tr>
                         </tbody>
@@ -269,6 +269,8 @@
     [Parameter, EditorRequired] public Guid UnidadId { get; set; }
     [Parameter] public IReadOnlyDictionary<string, string>? NombresCodigo { get; set; }
     [Parameter] public bool SoloCodigos { get; set; }
+    /// <summary>Ola 8A (O1 de la 7B): el permiso real llega al servicio (segunda barrera), no un true literal.</summary>
+    [Parameter, EditorRequired] public UrgenciasPermisos Permisos { get; set; } = default!;
 
     private const string TooltipPoblacion =
         "Cuenta los episodios cuya ubicacion actual es esta unidad o una unidad de observacion de la sede y que llegaron en el rango. " +
@@ -296,8 +298,7 @@
         _error = null;
         try
         {
-            // tienePermisoKpis = true: la pagina solo monta este componente con urgencias.kpis (K3).
-            _r = await Kpis.GetResumenAsync(UnidadId, _desde, _hasta, true, refrescar);
+            _r = await Kpis.GetResumenAsync(UnidadId, _desde, _hasta, Permisos.Kpis, refrescar);
         }
         catch (InvalidOperationException ex) { _error = ex.Message; _r = null; }
         finally { _ocupado = false; }

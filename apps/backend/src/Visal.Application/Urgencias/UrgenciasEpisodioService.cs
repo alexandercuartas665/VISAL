@@ -529,6 +529,11 @@ public sealed partial class UrgenciasEpisodioService(
             var tenantId = EpisodiosDb.Tenant(tenant);
             await episodios.ActualizarDatosExtraAsync(db, new ActualizarDatosExtraCmd(episodioId, $"{{\"{ClaveReconciliacion}\":null}}"), ct);
             await UrgenciasAlertas.CerrarAsync(alertas, db, episodioId, "Identidad reconciliada", ct, UrgenciasAlertaTipos.NnProlongado);
+            // Ola 8A (O4 de la 6A): con el paciente real, la reconsulta de 72 h se cruza contra la hora de llegada. Una prealerta
+            // sin llegada la cruza al llegar.
+            var reconciliado = await EpisodioUrgenciasAsync(db, episodioId, ct);
+            if (await db.UrgenciasIngresos.Where(i => i.EpisodioId == episodioId).Select(i => i.LlegadaEn).FirstOrDefaultAsync(ct) is DateTimeOffset llegadaEn)
+                await DetectarReconsultaAsync(db, reconciliado, llegadaEn, ct);
             audit.Auditar(db, tenant, "urgencias.nn.confirmar_reconciliacion", nameof(Episodio), episodioId,
                 new { PacienteId = provisionalId, SolicitadoPor = solicitud.SolicitadoPor },
                 new { PacienteId = solicitud.PacienteRealId, ConfirmadoPor = actor }, tenantId, solicitud.Motivo);

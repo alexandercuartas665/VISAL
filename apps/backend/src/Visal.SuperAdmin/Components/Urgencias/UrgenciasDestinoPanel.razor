@@ -2,7 +2,6 @@
 @using Visal.Application.Urgencias
 @using Visal.Domain.Entities
 @inject IUrgenciasEpisodioService Urg
-@inject IProfesionalConfigService ProfesionalesSvc
 
 @*
     Capa 8 Ola 6B (doc 4 seccion 3 CerrarAsync, wireframe M3.8 Destino; alcance aprobado con G1-G18, veredicto 6A).
@@ -141,6 +140,7 @@ else if (cerrado)
                             <option value="">Elige...</option>
                             @foreach (var p in _profesionales) { <option value="@p.Id">@p.NombreCompleto @(string.IsNullOrWhiteSpace(p.TipoProfesional) ? "" : "(" + p.TipoProfesional + ")")</option> }
                         </select>
+                        @if (_profesionales.Count == 0) { <small class="text-muted" data-testid="urg-destino-sin-certificantes">No hay profesionales vinculados a la sede del episodio (Profesionales &gt; Sedes).</small> }
                     </label>
                     <label>Numero del certificado de defuncion<input class="form-control form-control-sm" @bind="_dane" maxlength="40" data-testid="urg-destino-dane" /></label>
                     <label class="urg-check" style="grid-column: 1 / -1"><input type="checkbox" @bind="_sospechosa" data-testid="urg-destino-sospechosa" /> Causa violenta o sospechosa (no liberar el cuerpo sin autorizacion judicial)</label>
@@ -306,7 +306,8 @@ else if (cerrado)
         {
             if (Permisos.Cerrar)
             {
-                _profesionales = (await ProfesionalesSvc.ListProfesionalesAsync(null)).OrderBy(p => p.NombreCompleto, StringComparer.OrdinalIgnoreCase).ToList();
+                // Ola 8A (item 12, O1 6B): solo los profesionales vinculados a la sede del episodio; el cierre valida lo mismo.
+                _profesionales = (await Urg.ListarCertificantesAsync(Episodio.Episodio.Id)).ToList();
                 _documentos = (await Urg.ListarDocumentosFirmadosAsync(Episodio.Episodio.Id)).ToList();
             }
             if (Permisos.Ubicar && Episodio.Episodio.Estado == EpisodioEstado.InProgress && !Episodio.EnObservacion)
@@ -326,7 +327,10 @@ else if (cerrado)
     private void CambioTipo()
     {
         _confirmando = false;
-        if (Tipo == EpisodioTipoEgreso.Fallecimiento && string.IsNullOrEmpty(_certificante) && ProfesionalId is Guid yo) { _certificante = yo.ToString(); }
+        if (Tipo == EpisodioTipoEgreso.Fallecimiento && string.IsNullOrEmpty(_certificante) && ProfesionalId is Guid yo && _profesionales.Any(p => p.Id == yo))
+        {
+            _certificante = yo.ToString();
+        }
     }
 
     private static string EtiquetaDoc(UrgenciasDocumentoFirmadoDto d) =>

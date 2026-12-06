@@ -133,6 +133,9 @@ public sealed partial class CodigoActivacionService
             sede = await UrgenciasEpisodioService.SedeDeAsync(db, unidad, ct)
                 ?? throw new InvalidOperationException("La unidad no tiene sede.");
             // Codigo de unidad: el indice unico no aplica (EpisodioId null); la regla la impone el servicio.
+            // Ola 8A (O2 de la 5A): SELECT ... FOR UPDATE sobre la fila de la unidad antes del precheck: dos activaciones
+            // concurrentes de la misma unidad se serializan y la segunda ve la primera ya confirmada (sin esquema).
+            await EpisodiosDb.BloquearLocationAsync(db, unidad.Id, tenantId, ct);
             if (await db.CodigosActivacion.AnyAsync(c => c.EpisodioId == null && c.UnidadLocationId == unidad.Id && c.Tipo == tipo.Codigo
                     && c.CanceladoEn == null && c.CerradoEn == null, ct))
                 throw new InvalidOperationException($"Ya hay un codigo {tipo.Nombre} activo en la unidad: cierralo o cancelalo antes de activar otro.");

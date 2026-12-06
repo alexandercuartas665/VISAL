@@ -113,7 +113,7 @@
             q.Add("desde=" + _desde.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
             q.Add("hasta=" + _hasta.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
             q.Add("soloAbiertos=" + (_soloAbiertos ? "true" : "false"));
-            return "urgencias/export.csv?" + string.Join("&", q);
+            return UrgenciasExportHttp.Ruta + "?" + string.Join("&", q);   // Ola 8A (O3 de la 7B): ruta absoluta, una sola fuente
         }
     }
 

@@ -1,4 +1,6 @@
+@using Microsoft.AspNetCore.Components.Authorization
 @using Visal.Application.Episodios
+@using Visal.Application.Plataforma.Acceso
 @using Visal.Application.Tenancy
 @using Visal.Application.Urgencias
 @using Visal.Domain.Entities
@@ -7,6 +9,7 @@
 @inject ITriajeService TriajeSvc
 @inject ILocationService Locations
 @inject ITenantContext Tenant
+@inject IUrgenciasAccesoClinicoService AccesoClinico
 
 @*
     Capa 8 Ola 3B (wireframes M3 Resumen y M3.4 Ubicacion): ficha del episodio de urgencias.
@@ -24,6 +27,9 @@
     Ola 6B: tab Destino (UrgenciasDestinoPanel: egreso M3.8, observacion, aviso a la autoridad, evaluacion); seccion de
     reconsulta en Resumen; chips "Observacion" y "Reconsulta 72 h"; un episodio egresado abre en Destino (solo lectura).
     En observacion, "Mover" ofrece los boxes de la unidad de urgencias de la pantalla (volver, G10).
+    Ola 8A (item 11, Q4): al abrir se evalua el guard de la Capa 20 y, si es Permitido, se registra la lectura
+    (urgencias.episodio, AtencionDirecta). Si no, los tabs clinicos (Atencion/HC, Triaje, Signos, Destino) muestran el
+    mensaje de la Capa 20 y el boton de acceso de emergencia solo con historias.acceso_emergencia. Resumen sin cambio.
 *@
 
 <div class="urg-backdrop"></div>
@@ -75,6 +81,23 @@
         @if (_d is null)
         {
             <div>@(_cargando ? "Cargando..." : "El episodio no existe o no es de urgencias.")</div>
+        }
+        else if (TabClinico && _acceso is not { Permitido: true })
+        {
+            <div class="urg-sec" data-testid="urg-ep-acceso-bloqueado">
+                <div class="ase-alert">@(_acceso?.Mensaje ?? (_acceso is null ? "No se pudo verificar el acceso clinico a este paciente." : ClinicalAccessGuard.MensajeRequiere))</div>
+                @if (_acceso is { Resultado: AccesoClinicoResultado.RequiereAccesoEmergencia })
+                {
+                    @if (_puedeEmergencia)
+                    {
+                        <button class="btn btn-outline-danger btn-sm" @onclick="() => _modalEmergencia = true" data-testid="urg-ep-acceso-emergencia">Acceso de emergencia</button>
+                    }
+                    else
+                    {
+                        <small class="text-muted">No tiene el permiso "Solicitar acceso de emergencia". Pidalo al administrador de la entidad.</small>
+                    }
+                }
+            </div>
         }
         else if (_tab == "atencion")
         {
@@ -332,6 +355,13 @@
     </div>
 }
 
+@if (_d is not null && _acceso is not null)
+{
+    <AccesoEmergenciaModal Visible="_modalEmergencia" EpisodioId="_d.Episodio.Id" SinRelacion="@(!_acceso.TieneRelacionAsistencial)"
+                           Paciente="@(new PacienteBuscadorDto(_acceso.PacienteId, _d.TipoDocumento ?? "", _d.NumeroDocumento ?? "", _d.PacienteNombre, null, true))"
+                           OnSolicitado="EmergenciaSolicitadaAsync" OnCerrar="() => _modalEmergencia = false" />
+}
+
 @if (_motivoAccion is not null && _d is not null)
 {
     <UrgenciasMotivoModal Titulo="@(_motivoAccion == AccionCancelar ? "Cancelar episodio" : "Cancelar solicitud de reconciliacion")"
@@ -352,6 +382,7 @@
     [Parameter] public IReadOnlyDictionary<string, string>? NombresCodigo { get; set; }
     /// <summary>Ola 6B (G10): unidad de urgencias de la pantalla; desde observacion "Mover" ofrece sus boxes libres.</summary>
     [Parameter] public Guid? UnidadUrgenciasId { get; set; }
+    [CascadingParameter] private Task<AuthenticationState>? AuthState { get; set; }
 
     private const string AccionCancelar = "cancelar";
     private const string AccionCancelarSolicitud = "cancelar-solicitud";
@@ -374,7 +405,12 @@
     private string? _motivoAccion;
     private PacienteAsignacionDto? _hcPaciente;
     private string? _hcFormato;
+    // Ola 8A (item 11): decision del guard de la Capa 20 al abrir; null = no se pudo evaluar (tabs clinicos bloqueados).
+    private UrgenciasAccesoClinicoDto? _acceso;
+    private bool _puedeEmergencia;
+    private bool _modalEmergencia;
 
+    private bool TabClinico => _tab is "atencion" or "triaje" or "signos" or "destino";
     private bool PuedeCasosSensibles => Permisos.Admitir && Permisos.VerCasosSensibles;
     private bool Notificacion => _d is not null && (_d.Ingreso.SospechaViolencia || _d.Ingreso.ConductaSuicida);
     private bool Terminal => _d?.Episodio.Estado is EpisodioEstado.Finished or EpisodioEstado.Cancelled or EpisodioEstado.EnteredInError;
@@ -386,6 +422,7 @@
         if (_d?.Episodio.Id == EpisodioId) { return; }
         _tab = TabInicial ?? "resumen";
         await CargarAsync();
+        await EvaluarAccesoAsync();
         if (TabInicial is null && _d?.Episodio.Estado == EpisodioEstado.Finished) { _tab = "destino"; }
     }
 
@@ -404,6 +441,22 @@
         }
         catch (InvalidOperationException ex) { _error = ex.Message; }
         finally { _cargando = false; }
+    }
+
+    /// <summary>Ola 8A (item 11): una vez por apertura (no en cada recarga); se repite tras un acceso de emergencia.</summary>
+    private async Task EvaluarAccesoAsync()
+    {
+        _acceso = null;
+        _modalEmergencia = false;
+        if (_d is null) { return; }
+        if (AuthState is not null) { _puedeEmergencia = PlataformaPermisos.Desde((await AuthState).User).AccesoEmergenciaSolicitar; }
+        try { _acceso = await AccesoClinico.AbrirEpisodioAsync(_d.Episodio.Id); }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+    }
+
+    private async Task EmergenciaSolicitadaAsync(AccesoEmergenciaDto _)
+    {
+        await EvaluarAccesoAsync();
     }
 
     private async Task CerrarHcAsync()

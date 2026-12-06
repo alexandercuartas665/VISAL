@@ -118,7 +118,24 @@ public sealed class UrgenciasKpiService(
             await ObservacionAsync(db, ids, unidadesObs, ahora, umbrales, ct),
             hitos,
             bundles,
-            await CalidadAsync(db, filas, triajes, primerTriaje, politica, umbrales, ct));
+            await CalidadAsync(db, filas, triajes, primerTriaje, politica, umbrales, ct),
+            await DesvioAsync(db, unidadIds, ini, fin, ct));
+    }
+
+    /// <summary>
+    /// Ola 8B-2 (N7): prealertas de la unidad (o de su observacion) por PrealertaEn en el periodo y cuantas llevan la clave
+    /// desvio (jsonb, sin LIKE). Conteo, sin umbral.
+    /// </summary>
+    private static async Task<UrgenciasKpiDesvioDto> DesvioAsync(IApplicationDbContext db, List<Guid> unidadIds, DateTimeOffset ini, DateTimeOffset fin,
+        CancellationToken ct)
+    {
+        var desviadas = await (from e in db.Episodios.AsNoTracking()
+                               join i in db.UrgenciasIngresos.AsNoTracking() on e.Id equals i.EpisodioId
+                               where e.Tipo == EpisodioTipo.Urgencias && e.Activo && e.Estado != EpisodioEstado.EnteredInError
+                                   && e.UnidadActualId != null && unidadIds.Contains(e.UnidadActualId.Value)
+                                   && i.PrealertaEn != null && i.PrealertaEn >= ini && i.PrealertaEn < fin
+                               select JsonbDb.Texto(e.DatosExtraJson, UrgenciasDatosExtra.Desvio) != null).ToListAsync(ct);
+        return new UrgenciasKpiDesvioDto(desviadas.Count, desviadas.Count(d => d));
     }
 
     private static UrgenciasKpiTriajeMedicoDto TriajeMedico(List<EpFila> filas, Dictionary<Guid, TriajeFila> primerTriaje,
@@ -451,7 +468,7 @@ public sealed class UrgenciasKpiService(
             sucursalId = f.SucursalId, unidadLocationId = f.UnidadLocationId, estados = f.Estados?.Select(e => e.ToString()).ToArray(),
             nivelMin = f.NivelMin, nivelMax = f.NivelMax, desde = desde.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture),
             hasta = filtro.Hasta?.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture), texto = !string.IsNullOrWhiteSpace(f.Texto),
-            soloAbiertos = f.SoloAbiertos, casosSensibles = tieneSensibles,
+            soloAbiertos = f.SoloAbiertos, casosSensibles = tieneSensibles, soloDesastre = f.SoloDesastre,
         });
         var filas = 0;
         try
@@ -541,7 +558,7 @@ public sealed class UrgenciasKpiService(
             Csv(ep.Numero),
             Csv(ep.EsNn ? "NN " + ep.NnTemporalId : d.PacienteNombre),
             Csv(ep.EsNn ? "" : $"{d.TipoDocumento} {d.NumeroDocumento}".Trim()),
-            Csv(Estado(ep.Estado)),
+            Csv(d.DesviadaA is { } h ? UrgenciasEpisodioService.MotivoDesvio(h) : Estado(ep.Estado)),   // N7: misma fuente que la Lista
             Csv(d.Nivel is { } n ? $"N{n.NivelFinal} {n.Nombre}".Trim() : ""),
             Csv(Hora(d.Ingreso.LlegadaEn)),
             Csv(Hora(d.Nivel?.OcurridoEn)),

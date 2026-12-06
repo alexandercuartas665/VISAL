@@ -9,7 +9,9 @@ namespace Visal.Application.Urgencias;
 /// = dias de Colombia como la Lista (desde 00:00 a hasta 23:59:59).
 /// </summary>
 public sealed record UrgenciasExportConsulta(Guid? SucursalId, Guid? UnidadId, string? Estado, int? NivelMin, int? NivelMax,
-    DateOnly? Desde, DateOnly? Hasta, bool SoloAbiertos);
+    DateOnly? Desde, DateOnly? Hasta, bool SoloAbiertos,
+    // Ola 8B-2 (N8, opcional al final): solo llegadas vinculadas a un codigo Desastre.
+    bool SoloDesastre = false);
 
 public enum UrgenciasExportResultado { Ok = 0, Prohibido = 403, Invalido = 400 }
 
@@ -34,7 +36,7 @@ public static class UrgenciasExportHttp
         var filtro = new UrgenciasFiltro(q.SucursalId, q.UnidadId, estados, q.NivelMin, q.NivelMax,
             q.Desde is DateOnly d ? new DateTimeOffset(d.ToDateTime(TimeOnly.MinValue), Bogota) : null,
             q.Hasta is DateOnly h ? new DateTimeOffset(h.ToDateTime(TimeOnly.MaxValue), Bogota) : null,
-            Texto: null, SoloAbiertos: q.SoloAbiertos);
+            Texto: null, SoloAbiertos: q.SoloAbiertos, SoloDesastre: q.SoloDesastre);
         if (UrgenciasKpiService.ValidarExport(filtro, true, ahora) is { } error) return new(UrgenciasExportResultado.Invalido, error, null, false);
         return new(UrgenciasExportResultado.Ok, null, filtro, permisos.VerCasosSensibles);
     }

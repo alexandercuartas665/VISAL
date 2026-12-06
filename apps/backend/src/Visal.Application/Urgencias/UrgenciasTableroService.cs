@@ -99,7 +99,8 @@ public sealed class UrgenciasTableroService(
                 e.UbicacionActualId is Guid b ? codigos.GetValueOrDefault(b) : null,
                 atencion.GetValueOrDefault(e.Id)?.MedicoTratanteNombre, atencion.GetValueOrDefault(e.Id)?.HistoriaAbiertaId is not null, 0,
                 atencion.GetValueOrDefault(e.Id)?.CodigosActivos ?? Array.Empty<string>(),
-                i?.MenorSinAcompanante ?? false, i?.PacientePrivadoLibertad ?? false, (i?.SospechaViolencia ?? false) || (i?.ConductaSuicida ?? false));
+                i?.MenorSinAcompanante ?? false, i?.PacientePrivadoLibertad ?? false, (i?.SospechaViolencia ?? false) || (i?.ConductaSuicida ?? false),
+                UrgenciasDatosExtra.DesastreCodigoId(UrgenciasDatosExtra.Leer(e.DatosExtraJson)) is not null);
         }
 
         var prealertas = episodios.Where(e => e.Estado == EpisodioEstado.Planned)

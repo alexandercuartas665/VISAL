@@ -1782,12 +1782,13 @@ app.MapGet(Visal.Application.Urgencias.UrgenciasExportHttp.Ruta, async (
     DateOnly? desde,
     DateOnly? hasta,
     bool? soloAbiertos,
+    bool? soloDesastre,
     Visal.Application.Urgencias.IUrgenciasKpiService kpis,
     TimeProvider clock,
     CancellationToken ct) =>
 {
     var consulta = new Visal.Application.Urgencias.UrgenciasExportConsulta(sucursalId, unidadId, estado, nivelMin, nivelMax, desde, hasta,
-        soloAbiertos == true);
+        soloAbiertos == true, soloDesastre == true);
     var ahora = clock.GetUtcNow();
     var plan = Visal.Application.Urgencias.UrgenciasExportHttp.Preparar(
         Visal.Application.Urgencias.UrgenciasPermisos.Desde(http.User), consulta, ahora);

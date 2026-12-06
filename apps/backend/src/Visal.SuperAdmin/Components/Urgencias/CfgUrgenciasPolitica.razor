@@ -16,6 +16,9 @@
     Guardar = SaveAsync (UrgenciasPolicyValidator; un cambio sobre una politica Aprobada la devuelve a Borrador).
     Aprobar politica: permiso EXPLICITO urgencias.protocolo_aprobar Y aprobador del ambito urgencias.policy para la
     sede; nunca por cfg-urgencias. Estado y aprobacion nunca salen del formulario.
+    Ola 8B-2 (U5, N9, Q4): la casilla de produccion sale del formulario; queda el boton "Habilitar produccion" / "Quitar de
+    produccion" con el permiso EXPLICITO urgencias.habilitar_produccion. Con la politica en produccion el formulario queda en
+    solo lectura (el servicio rechaza el cambio). U10: hospitales de desvio, uno por linea.
 *@
 
 <div class="ase-card">
@@ -43,6 +46,10 @@
     {
         <div class="urc-banner-rojo"><b>No habilitado para produccion.</b> Urgencias funciona en modo prueba en esta sede: la politica debe estar aprobada y la sede debe tener un protocolo activo aprobado antes de habilitarla.</div>
     }
+    else if (!Heredada)
+    {
+        <div class="urc-aviso urc-aviso-ok" data-testid="urc-produccion-on">Habilitada para produccion. Para cambiar la politica primero quitala de produccion; despues se aprueba y se habilita de nuevo.</div>
+    }
     @if (Heredada)
     {
         <div class="urc-aviso">
@@ -59,7 +66,6 @@
         <div class="ase-card">
             <div class="ase-card-h">General</div>
             <div class="urc-body">
-                <label class="ase-chk"><input type="checkbox" @bind="_f.HabilitadoProduccion" /> <span>Habilitado para produccion (requiere la politica aprobada y un protocolo de triaje activo y aprobado en la sede)</span></label>
                 <label class="ase-chk"><input type="checkbox" @bind="_f.PermitirProtocoloNoAprobado" /> <span>Permitir activar protocolos no aprobados (solo en prueba; incompatible con produccion)</span></label>
                 <div class="urc-grid">
                     <label>Intervalo del worker (seg)<input type="number" min="1" class="form-control form-control-sm" @bind="_f.WorkerIntervaloSeg" /></label>
@@ -115,6 +121,10 @@
                 <label class="ase-chk"><input type="checkbox" @bind="_f.SaturacionAutomatica" /> <span>Sugerir el nivel de saturacion automaticamente</span></label>
                 <label class="ase-chk"><input type="checkbox" @bind="_f.NotificarCodigosWhatsApp" /> <span>Notificar los codigos activados por WhatsApp</span></label>
                 <small class="text-muted">Los checklists de cada codigo se editan en la pestana Codigos.</small>
+                <label style="display:block; margin-top:8px">Hospitales de desvio con saturacion Negra (uno por linea, maximo @UrgenciasPolicyValidator.HospitalesDesvioMax; solo el nombre, sin telefonos)
+                    <textarea class="form-control form-control-sm" rows="3" @bind="_f.HospitalesTxt" data-testid="urc-hospitales-desvio"
+                              placeholder="@("Hospital Universitario del Valle\nClinica de la red 2")"></textarea>
+                </label>
             </div>
         </div>
 
@@ -148,6 +158,18 @@
         {
             <button class="btn btn-success btn-sm" @onclick="() => _modalAprobar = true" disabled="@(_busy || !_puedeAprobar)"
                     title="@(_puedeAprobar ? "Aprobar esta politica" : MotivoNoAprueba())">Aprobar politica</button>
+        }
+        @if (PuedeCambiarProduccion)
+        {
+            @if (_dto.HabilitadoProduccion)
+            {
+                <button class="btn btn-outline-danger btn-sm" @onclick="() => ProduccionAsync(false)" disabled="@_busy" data-testid="urc-quitar-produccion">Quitar de produccion</button>
+            }
+            else
+            {
+                <button class="btn btn-outline-success btn-sm" @onclick="() => ProduccionAsync(true)" disabled="@_busy" data-testid="urc-habilitar-produccion"
+                        title="Requiere la politica aprobada, sin protocolos no aprobados y un protocolo de triaje activo y aprobado en la sede">Habilitar produccion</button>
+            }
         }
         @if (Editable) { <button class="btn btn-primary btn-sm" @onclick="Guardar" disabled="@_busy">Guardar</button> }
     </div>
@@ -187,7 +209,11 @@
     /// <summary>Sede sin fila propia (se ve la del tenant o los defaults), salvo que se este creando la propia.</summary>
     private bool Heredada => SedeSel is not null && _dto?.Origen != UrgenciasPolicyOrigen.Sede && !_filaPropiaNueva;
 
-    private bool Editable => Permisos.CfgUrgencias && !Heredada;
+    private bool Editable => Permisos.CfgUrgencias && !Heredada && _dto?.HabilitadoProduccion != true;
+
+    /// <summary>8B-2 (N9): fila propia guardada y permiso explicito urgencias.habilitar_produccion.</summary>
+    private bool PuedeCambiarProduccion => Permisos.HabilitarProduccion && _dto is not null && !Heredada && !_filaPropiaNueva && _dto.Id != Guid.Empty
+        && _dto.Origen != UrgenciasPolicyOrigen.Defaults;
 
     /// <summary>Solo se aprueba una fila guardada y propia del ambito mostrado, en Borrador.</summary>
     private bool PuedeAprobarFila => _dto is not null && !Heredada && !_filaPropiaNueva && _dto.Id != Guid.Empty
@@ -257,6 +283,20 @@
         finally { _busy = false; }
     }
 
+    private async Task ProduccionAsync(bool habilitar)
+    {
+        if (_dto is null) { return; }
+        _error = _ok = null;
+        _busy = true;
+        try
+        {
+            await Mostrar(await Svc.HabilitarProduccionAsync(_dto.Id, habilitar, Permisos.HabilitarProduccion));
+            _ok = habilitar ? "Politica habilitada para produccion." : "Politica quitada de produccion: ya se puede cambiar.";
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+        finally { _busy = false; }
+    }
+
     private async Task AprobarAsync(string acta)
     {
         if (_dto is null) { return; }
@@ -265,10 +305,9 @@
         _ok = "Politica aprobada.";
     }
 
-    /// <summary>Copia editable del DTO (los records no se enlazan con @bind). Estado y aprobacion no estan aqui.</summary>
+    /// <summary>Copia editable del DTO (los records no se enlazan con @bind). Estado, aprobacion y produccion no estan aqui.</summary>
     private sealed class Form
     {
-        public bool HabilitadoProduccion { get; set; }
         public bool PermitirProtocoloNoAprobado { get; set; }
         public int NivelCriticoMax { get; set; }
         public int CriticoSinUbicacionMin { get; set; }
@@ -287,10 +326,11 @@
         public int WorkerIntervaloSeg { get; set; }
         public bool NotificarCodigosWhatsApp { get; set; }
         public int TableroRefrescoSeg { get; set; }
+        public string? HospitalesTxt { get; set; }
 
         public static Form Desde(UrgenciasPolicyDto d) => new()
         {
-            HabilitadoProduccion = d.HabilitadoProduccion, PermitirProtocoloNoAprobado = d.PermitirProtocoloNoAprobado,
+            PermitirProtocoloNoAprobado = d.PermitirProtocoloNoAprobado, HospitalesTxt = string.Join("\n", d.HospitalesDesvio),
             NivelCriticoMax = d.NivelCriticoMax, CriticoSinUbicacionMin = d.CriticoSinUbicacionMin, OrdenNivelesAscendente = d.OrdenNivelesAscendente,
             OverrideRequiereSegundoUsuario = d.OverrideRequiereSegundoUsuario, OverrideMinChars = d.OverrideMinChars,
             EscalarAlertaSinAcuseMin = d.EscalarAlertaSinAcuseMin, EscalarRol = d.EscalarAlertaARolId?.ToString() ?? "",
@@ -302,7 +342,8 @@
 
         public UrgenciasPolicyDto Aplicar(UrgenciasPolicyDto d) => d with
         {
-            HabilitadoProduccion = HabilitadoProduccion, PermitirProtocoloNoAprobado = PermitirProtocoloNoAprobado, NivelCriticoMax = NivelCriticoMax,
+            PermitirProtocoloNoAprobado = PermitirProtocoloNoAprobado, NivelCriticoMax = NivelCriticoMax,
+            HospitalesDesvioJson = Hospitales(HospitalesTxt),
             CriticoSinUbicacionMin = CriticoSinUbicacionMin, OrdenNivelesAscendente = OrdenNivelesAscendente,
             OverrideRequiereSegundoUsuario = OverrideRequiereSegundoUsuario, OverrideMinChars = OverrideMinChars,
             EscalarAlertaSinAcuseMin = EscalarAlertaSinAcuseMin, EscalarAlertaARolId = Guid.TryParse(EscalarRol, out var r) ? r : null,
@@ -311,6 +352,13 @@
             SaturacionAutomatica = SaturacionAutomatica, WorkerIntervaloSeg = WorkerIntervaloSeg, NotificarCodigosWhatsApp = NotificarCodigosWhatsApp,
             TableroRefrescoSeg = TableroRefrescoSeg,
         };
+
+        /// <summary>Una por linea, sin vacias; ninguna = null (el servicio valida maximo, repetidos y telefonos).</summary>
+        private static string? Hospitales(string? txt)
+        {
+            var lista = (txt ?? "").Split('\n').Select(h => h.Trim()).Where(h => h.Length > 0).ToList();
+            return lista.Count == 0 ? null : JsonSerializer.Serialize(lista);
+        }
     }
 
     /// <summary>Fila del editor de KpiUmbralesJson {"clave":{"objetivo":n,"alerta":n,...}}; conserva propiedades extra de cada clave.</summary>

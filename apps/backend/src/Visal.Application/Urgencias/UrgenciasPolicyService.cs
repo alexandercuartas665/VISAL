@@ -93,6 +93,8 @@ public sealed class UrgenciasPolicyService(
         Copiar(dto, fila);
         var despues = Configuracion(fila);
         if (!nueva && Equals(antes, despues)) { return UrgenciasPolicyDto.Desde(fila, dto.SucursalNombre, Origen(fila)); }
+        // Ola 8B-2 (Q4): con la politica en produccion no se cambia nada; primero se quita de produccion (auditado).
+        if (!nueva && fila.HabilitadoProduccion) { throw new InvalidOperationException(MsgHabilitadaEnProduccion); }
 
         if (!nueva && fila.Estado != ProtocoloEstado.Borrador)
         {
@@ -105,10 +107,6 @@ public sealed class UrgenciasPolicyService(
             fila.EvidenciaAprobacionUrl = null;
         }
         var errores = UrgenciasPolicyValidator.Validar(fila).ToList();
-        if (fila.HabilitadoProduccion && !await HayProtocoloActivoAprobadoAsync(db, fila.SucursalId, ct))
-        {
-            errores.Add(ErrorProduccionSinProtocolo);
-        }
         if (errores.Count > 0) { throw new InvalidOperationException(string.Join(" ", errores)); }
 
         audit.Write(db, actor, "urgencias.policy.guardar", nameof(UrgenciasPolicy), fila.Id, antes,
@@ -143,6 +141,38 @@ public sealed class UrgenciasPolicyService(
         return UrgenciasPolicyDto.Desde(fila.Fila, fila.SucursalNombre, Origen(fila.Fila));
     }
 
+    public async Task<UrgenciasPolicyDto> HabilitarProduccionAsync(Guid policyId, bool habilitar, bool tienePermiso, CancellationToken ct = default)
+    {
+        if (!tienePermiso) { throw new InvalidOperationException("Habilitar o quitar la politica de produccion requiere el permiso urgencias.habilitar_produccion."); }
+        if (tenant.TenantId is not Guid tid) { throw new InvalidOperationException("Sin empresa activa para cambiar la politica de urgencias."); }
+        if (tenant.UserId is not Guid actor) { throw new InvalidOperationException("Sin usuario activo para cambiar la politica de urgencias."); }
+        using var db = dbFactory.Create();
+        var fila = await db.UrgenciasPolicies.FirstOrDefaultAsync(p => p.Id == policyId, ct)
+            ?? throw new InvalidOperationException("La politica de urgencias no existe.");
+        var nombre = fila.SucursalId is Guid s ? await db.Sucursales.AsNoTracking().Where(x => x.Id == s).Select(x => x.Nombre).FirstOrDefaultAsync(ct) : null;
+        if (fila.HabilitadoProduccion == habilitar) { return UrgenciasPolicyDto.Desde(fila, nombre, Origen(fila)); }   // idempotente
+        if (habilitar)
+        {
+            if (fila.Estado < ProtocoloEstado.Aprobado) { throw new InvalidOperationException("Para habilitar produccion la politica debe estar aprobada."); }
+            if (fila.PermitirProtocoloNoAprobado)
+            {
+                throw new InvalidOperationException("No se puede habilitar produccion y a la vez permitir protocolos no aprobados.");
+            }
+            if (!await HayProtocoloActivoAprobadoAsync(db, fila.SucursalId, ct)) { throw new InvalidOperationException(ErrorProduccionSinProtocolo); }
+        }
+        fila.HabilitadoProduccion = habilitar;
+        var errores = UrgenciasPolicyValidator.Validar(fila);
+        if (errores.Count > 0) { throw new InvalidOperationException(string.Join(" ", errores)); }
+        audit.Write(db, actor, habilitar ? "urgencias.policy.habilitar_produccion" : "urgencias.policy.deshabilitar_produccion",
+            nameof(UrgenciasPolicy), fila.Id, new { HabilitadoProduccion = !habilitar },
+            new { HabilitadoProduccion = habilitar, Estado = fila.Estado.ToString(), fila.SucursalId }, tenantId: tid);
+        await db.SaveChangesAsync(ct);
+        Invalidar(tid);
+        return UrgenciasPolicyDto.Desde(fila, nombre, Origen(fila));
+    }
+
+    public const string MsgHabilitadaEnProduccion = "La politica esta habilitada en produccion: quitala de produccion antes de cambiarla.";
+
     public const string ErrorProduccionSinProtocolo =
         "No se puede habilitar produccion: la sede no tiene un protocolo de triaje Activo y aprobado (propio de la sede o del tenant).";
 
@@ -158,10 +188,12 @@ public sealed class UrgenciasPolicyService(
 
     private static UrgenciasPolicyOrigen Origen(UrgenciasPolicy p) => p.SucursalId is null ? UrgenciasPolicyOrigen.Tenant : UrgenciasPolicyOrigen.Sede;
 
-    /// <summary>Lo que edita la pantalla (sin gobierno): Estado y aprobacion nunca salen del dto.</summary>
+    /// <summary>
+    /// Lo que edita la pantalla (sin gobierno): Estado, aprobacion y, desde la 8B-2 (U5), HabilitadoProduccion nunca salen
+    /// del dto (HabilitarProduccionAsync).
+    /// </summary>
     private static void Copiar(UrgenciasPolicyDto d, UrgenciasPolicy p)
     {
-        p.HabilitadoProduccion = d.HabilitadoProduccion;
         p.PermitirProtocoloNoAprobado = d.PermitirProtocoloNoAprobado;
         p.NivelCriticoMax = d.NivelCriticoMax;
         p.CriticoSinUbicacionMin = d.CriticoSinUbicacionMin;
@@ -182,19 +214,34 @@ public sealed class UrgenciasPolicyService(
         p.NotificarCodigosWhatsApp = d.NotificarCodigosWhatsApp;
         p.CodigosChecklistJson = string.IsNullOrWhiteSpace(d.CodigosChecklistJson) ? null : d.CodigosChecklistJson.Trim();
         p.TableroRefrescoSeg = d.TableroRefrescoSeg;
+        p.HospitalesDesvioJson = NormalizarHospitales(d.HospitalesDesvioJson);
+    }
+
+    /// <summary>Lista recortada; vacia = null. Un JSON que no es lista se deja tal cual para que el validador lo rechace.</summary>
+    private static string? NormalizarHospitales(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try
+        {
+            var lista = System.Text.Json.JsonSerializer.Deserialize<List<string?>>(json);
+            if (lista is null || lista.Count == 0) return null;
+            return System.Text.Json.JsonSerializer.Serialize(lista.Select(h => h?.Trim()).ToList());
+        }
+        catch (System.Text.Json.JsonException) { return json.Trim(); }
     }
 
     private static object Configuracion(UrgenciasPolicy p) => new ConfiguracionPolicy(
         p.HabilitadoProduccion, p.PermitirProtocoloNoAprobado, p.NivelCriticoMax, p.CriticoSinUbicacionMin, p.OrdenNivelesAscendente,
         p.KpiUmbralesJson, p.OverrideRequiereSegundoUsuario, p.OverrideMinChars, p.EscalarAlertaSinAcuseMin, p.EscalarAlertaARolId,
         p.NnProlongadoHoras, p.PrealertaSinLlegadaMin, p.SeguirReevaluandoEnAtencion, p.SaturacionAmarillaPct, p.SaturacionRojaPct,
-        p.SaturacionNegraPct, p.SaturacionAutomatica, p.WorkerIntervaloSeg, p.NotificarCodigosWhatsApp, p.CodigosChecklistJson, p.TableroRefrescoSeg);
+        p.SaturacionNegraPct, p.SaturacionAutomatica, p.WorkerIntervaloSeg, p.NotificarCodigosWhatsApp, p.CodigosChecklistJson, p.TableroRefrescoSeg,
+        p.HospitalesDesvioJson);
 
     private sealed record ConfiguracionPolicy(bool HabilitadoProduccion, bool PermitirProtocoloNoAprobado, int NivelCriticoMax,
         int CriticoSinUbicacionMin, bool OrdenNivelesAscendente, string KpiUmbralesJson, bool OverrideRequiereSegundoUsuario, int OverrideMinChars,
         int EscalarAlertaSinAcuseMin, Guid? EscalarAlertaARolId, int NnProlongadoHoras, int PrealertaSinLlegadaMin, bool SeguirReevaluandoEnAtencion,
         decimal SaturacionAmarillaPct, decimal SaturacionRojaPct, decimal SaturacionNegraPct, bool SaturacionAutomatica, int WorkerIntervaloSeg,
-        bool NotificarCodigosWhatsApp, string? CodigosChecklistJson, int TableroRefrescoSeg);
+        bool NotificarCodigosWhatsApp, string? CodigosChecklistJson, int TableroRefrescoSeg, string? HospitalesDesvioJson);
 
     private void Guardar(Guid tid, string key, UrgenciasPolicyDto dto)
     {

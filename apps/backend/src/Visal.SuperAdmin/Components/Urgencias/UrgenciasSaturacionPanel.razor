@@ -9,7 +9,8 @@
     - Sin fila vigente = "Verde (sin declaracion)" (F10, O6).
     - Declarar (urgencias.saturacion): motivo obligatorio y acciones libres, una por linea (F8: sin datos de paciente;
       Q10: no hay checklist configurado). D40 la subida salta niveles; D28 la bajada es de a un escalon (lo impone el servicio).
-    - Negra: el servicio la rechaza con su mensaje tal cual (F6, MsgNegra); la pantalla no lo reformula.
+    - Ola 8B-2 (D35, N6): la Negra pide el codigo de Direccion Medica (Autorizaciones, operacion saturacion negra) generado
+      por otra persona; Q3: bajar desde Negra exige urgencias.autorizar_saturacion_negra. Los mensajes son los del servicio.
 *@
 
 <div data-testid="urg-saturacion">
@@ -48,6 +49,15 @@
                         @foreach (var n in UrgenciasUi.NivelesSaturacion) { <option value="@n">@UrgenciasUi.Saturacion(n)</option> }
                     </select>
                 </label>
+                @if (_nivelTxt == nameof(SaturacionNivel.Negra))
+                {
+                    <label style="grid-column: 1 / -1"><span class="urg-req">Codigo de autorizacion de Direccion Medica</span>
+                        <input class="form-control form-control-sm" @bind="_codigo" @bind:event="oninput" maxlength="20" autocomplete="off"
+                               style="text-transform:uppercase; max-width:200px" data-testid="urg-sat-codigo" />
+                        <small class="text-muted">Direccion Medica lo genera en Autorizaciones (operacion "saturacion negra"); vale 30 minutos y un solo uso.
+                            Con Negra el servicio queda cerrado a ambulancias nuevas: las prealertas se desvian a la red.</small>
+                    </label>
+                }
                 <label style="grid-column: 1 / -1"><span class="urg-req">Motivo</span>
                     <input class="form-control form-control-sm" @bind="_motivo" maxlength="2000" data-testid="urg-sat-motivo" />
                 </label>
@@ -56,7 +66,7 @@
                               placeholder="Ej: se abre la sala de expansion&#10;se llama al medico de disponibilidad"></textarea>
                 </label>
             </div>
-            <small class="text-muted">La subida puede saltar niveles; la bajada es de a un nivel.</small>
+            <small class="text-muted">La subida puede saltar niveles; la bajada es de a un nivel. Levantar la Negra lo hace Direccion Medica.</small>
             <div style="display:flex; justify-content:flex-end; margin-top:8px">
                 <button class="btn btn-primary btn-sm" disabled="@(_ocupado || string.IsNullOrEmpty(_nivelTxt))" @onclick="DeclararAsync" data-testid="urg-sat-btn">Declarar</button>
             </div>
@@ -101,7 +111,7 @@
     [Parameter] public EventCallback OnCambio { get; set; }
 
     private bool _ocupado;
-    private string? _error, _ok, _motivo, _acciones;
+    private string? _error, _ok, _motivo, _acciones, _codigo;
     private string _nivelTxt = "";
     private IReadOnlyList<EventoSaturacionDto> _historial = [];
     private (Guid, Guid?) _cargadoDe;
@@ -126,11 +136,13 @@
         {
             var acciones = (_acciones ?? "").Split('\n').Select(a => a.Trim()).Where(a => a.Length > 0).ToList();
             var usuario = Tenant.UserId ?? throw new InvalidOperationException("No hay un usuario autenticado.");
-            await SaturacionSvc.DeclararAsync(UnidadId, nivel, _motivo, acciones, usuario, Permisos.Saturacion);
+            await SaturacionSvc.DeclararAsync(UnidadId, nivel, _motivo, acciones, usuario, Permisos.Saturacion,
+                nivel == SaturacionNivel.Negra ? _codigo?.Trim() : null, Permisos.AutorizarSaturacionNegra);
             _ok = "Nivel declarado: " + UrgenciasUi.Saturacion(nivel) + ".";
             _nivelTxt = "";
             _motivo = null;
             _acciones = null;
+            _codigo = null;
             await OnCambio.InvokeAsync();
         }
         catch (InvalidOperationException ex) { _error = ex.Message; }

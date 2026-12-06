@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Visal.Application.AlertasClinicas;
 using Visal.Application.Common;
 using Visal.Application.Episodios;
+using Visal.Application.Tenancy;
 using Visal.Domain.Entities;
 using Visal.Domain.Urgencias;
 
@@ -14,16 +15,22 @@ namespace Visal.Application.Urgencias;
 /// Capa 8 Ola 5A (doc 4 seccion 3 y 5.6; D28, D35, D40; F6, F8, F10). Saturacion de una unidad de urgencias.
 /// Calculo: ocupacion = boxes ocupados / boxes activos (sin Bloqueada ni Mantenimiento en el denominador); en espera =
 /// Triaged sin box; nivel sugerido por los umbrales de la politica de la sede. Sin fila vigente = Verde implicito.
-/// La subida puede saltar niveles (D40); la bajada es de a un escalon (D28), manual y automatica. La Negra no se puede
-/// declarar mientras no exista el codigo de Direccion Medica (D35 con IMP-34): rechazo fail-closed (F6); el worker
-/// nunca la declara, solo alerta la sugerencia.
+/// La subida puede saltar niveles (D40); la bajada es de a un escalon (D28), manual y automatica. Ola 8B-2 (D35, N6): la
+/// Negra exige el codigo de Direccion Medica (IMP-34, operacion urgencias.saturacion_negra) generado por otra persona y
+/// consumido en la misma transaccion con ref = id del evento nuevo; quien lo genero queda en la fila del codigo y en la
+/// auditoria. Q3 (lectura de D28): bajar de Negra a Roja exige urgencias.autorizar_saturacion_negra en el actor. El worker
+/// nunca declara ni levanta la Negra, solo alerta la sugerencia.
 /// </summary>
 public interface ISaturacionService
 {
     Task<SaturacionCalculoDto> CalcularAsync(Guid unidadLocationId, CancellationToken ct = default);
-    /// <summary>Declaracion manual (urgencias.saturacion). Motivo obligatorio; acciones libres sin datos de paciente (F8).</summary>
+    /// <summary>
+    /// Declaracion manual (urgencias.saturacion). Motivo obligatorio; acciones libres sin datos de paciente (F8). Ola 8B-2:
+    /// Negra con codigoAutorizacion (N6); bajar desde Negra con tienePermisoAutorizarNegra (Q3). usuarioId = quien declara
+    /// (consume el codigo; no puede ser quien lo genero).
+    /// </summary>
     Task<EventoSaturacionDto> DeclararAsync(Guid unidadLocationId, SaturacionNivel nivel, string? motivo, IReadOnlyList<string>? acciones, Guid usuarioId,
-        bool tienePermiso, CancellationToken ct = default);
+        bool tienePermiso, string? codigoAutorizacion = null, bool tienePermisoAutorizarNegra = false, CancellationToken ct = default);
     /// <summary>null = sin declaracion (Verde implicito).</summary>
     Task<EventoSaturacionDto?> GetVigenteAsync(Guid unidadLocationId, CancellationToken ct = default);
     /// <summary>Niveles del dia (hora de Colombia) de la unidad, recientes primero, incluido el vigente aunque empezara antes.</summary>
@@ -47,10 +54,15 @@ public sealed class SaturacionService(
     IAuditWriter audit,
     TimeProvider clock,
     IUrgenciasPolicyService politicas,
-    IAlertaClinicaService alertas) : ISaturacionService
+    IAlertaClinicaService alertas,
+    IAutorizacionTokenService? autorizaciones = null) : ISaturacionService
 {
+    /// <summary>Ola 8B-2 (N6): Negra sin codigo.</summary>
     public const string MsgNegra =
-        "Declarar saturacion Negra requiere el codigo de autorizacion de Direccion Medica; esa funcion aun no esta disponible en esta instalacion.";
+        "Declarar saturacion Negra requiere el codigo de autorizacion de Direccion Medica: pide a Direccion Medica que lo genere en Autorizaciones (operacion saturacion negra) e ingresalo.";
+    /// <summary>Ola 8B-2 (Q3): bajar de Negra sin el permiso de Direccion Medica.</summary>
+    public const string MsgLevantarNegra =
+        "Levantar la saturacion Negra requiere el permiso urgencias.autorizar_saturacion_negra (Direccion Medica).";
     public const int MotivoMin = 5;
     public const int AccionesMax = 20;
     public const int AccionMaxLength = 300;
@@ -64,10 +76,12 @@ public sealed class SaturacionService(
     }
 
     public async Task<EventoSaturacionDto> DeclararAsync(Guid unidadLocationId, SaturacionNivel nivel, string? motivo, IReadOnlyList<string>? acciones,
-        Guid usuarioId, bool tienePermiso, CancellationToken ct = default)
+        Guid usuarioId, bool tienePermiso, string? codigoAutorizacion = null, bool tienePermisoAutorizarNegra = false, CancellationToken ct = default)
     {
         if (!tienePermiso) throw new InvalidOperationException("Declarar la saturacion requiere el permiso urgencias.saturacion.");
-        if (nivel == SaturacionNivel.Negra) throw new InvalidOperationException(MsgNegra);   // F6 (D35 sin IMP-34)
+        // N6: sin codigo (o sin el servicio de Autorizaciones) la Negra se rechaza, fail-closed.
+        if (nivel == SaturacionNivel.Negra && (string.IsNullOrWhiteSpace(codigoAutorizacion) || autorizaciones is null))
+            throw new InvalidOperationException(MsgNegra);
         if (!Enum.IsDefined(nivel)) throw new InvalidOperationException("Nivel de saturacion invalido.");
         var m = Txt(motivo);
         if (m is null || m.Length < MotivoMin) throw new InvalidOperationException($"Indica el motivo de la declaracion (minimo {MotivoMin} caracteres).");
@@ -84,8 +98,11 @@ public sealed class SaturacionService(
             // D28: toda bajada es de a un escalon.
             if (nivel < actual && actual - nivel > 1)
                 throw new InvalidOperationException($"La saturacion baja de a un escalon: de {Nombre(actual)} pasa a {Nombre(actual - 1)}.");
+            // Q3 (D28 "Direccion Medica"): solo quien tiene el permiso de autorizar la Negra la levanta.
+            if (actual == SaturacionNivel.Negra && nivel < actual && !tienePermisoAutorizarNegra) throw new InvalidOperationException(MsgLevantarNegra);
             var calculo = await CalcularAsync(db, unidad.Id, politica, ct, clock.GetUtcNow());
-            id = await DeclararCoreAsync(db, unidad, vigente, nivel, m, accionesJson, automatico: false, usuarioId, calculo, ct);
+            id = await DeclararCoreAsync(db, unidad, vigente, nivel, m, accionesJson, automatico: false, usuarioId, calculo, ct,
+                nivel == SaturacionNivel.Negra ? codigoAutorizacion : null);
             await tx.CommitAsync(ct);
         }
         return (await GetAsync(id, ct))!;
@@ -147,7 +164,7 @@ public sealed class SaturacionService(
 
     /// <summary>Cierra la vigente (si hay) y abre la nueva en la transaccion del llamador; alerta de unidad y auditoria.</summary>
     private async Task<Guid> DeclararCoreAsync(IApplicationDbContext db, Location unidad, EventoSaturacion? vigente, SaturacionNivel nivel, string? motivo,
-        string? accionesJson, bool automatico, Guid? usuarioId, SaturacionCalculoDto calculo, CancellationToken ct)
+        string? accionesJson, bool automatico, Guid? usuarioId, SaturacionCalculoDto calculo, CancellationToken ct, string? codigoNegra = null)
     {
         var tenantId = EpisodiosDb.Tenant(tenant);
         var ahora = clock.GetUtcNow();
@@ -176,6 +193,16 @@ public sealed class SaturacionService(
             AccionesJson = accionesJson,
         };
         db.EventosSaturacion.Add(evento);
+        Guid? autorizadoPor = null;
+        if (codigoNegra is not null)
+        {
+            // N6: el codigo de Direccion Medica se consume en esta transaccion con ref = id del evento nuevo.
+            var consumidor = usuarioId ?? throw new InvalidOperationException("No hay un usuario autenticado.");
+            var uso = await autorizaciones!.ConsumirParaOperacionAsync(db, codigoNegra, AutorizacionOperaciones.UrgenciasSaturacionNegra, evento.Id,
+                $"Saturacion Negra en {unidad.Nombre}", consumidor, await TriajeService.NombreUsuarioAsync(db, consumidor, ct), ct);
+            if (!uso.Ok) throw new InvalidOperationException(uso.Mensaje);
+            autorizadoPor = uso.GeneradoPorUsuarioId;
+        }
         var severidad = nivel switch
         {
             SaturacionNivel.Roja or SaturacionNivel.Negra => AlertaSeveridad.Critica,
@@ -190,7 +217,8 @@ public sealed class SaturacionService(
             null, null), ct);
         audit.Auditar(db, tenant, "urgencias.saturacion_declarar", nameof(EventoSaturacion), evento.Id, new { Nivel = anterior.ToString(), VigenteId = vigente?.Id },
             new { Nivel = nivel.ToString(), UnidadLocationId = unidad.Id, Automatico = automatico, calculo.OcupacionPct, calculo.PacientesEnEspera,
-                Acciones = accionesJson is null ? 0 : JsonSerializer.Deserialize<List<string>>(accionesJson)!.Count },
+                Acciones = accionesJson is null ? 0 : JsonSerializer.Deserialize<List<string>>(accionesJson)!.Count,
+                AutorizadoPor = autorizadoPor, LevantaNegra = anterior == SaturacionNivel.Negra && nivel < anterior },
             tenantId, evento.Motivo);
         await db.SaveChangesAsync(ct);
         return evento.Id;

@@ -78,6 +78,13 @@ public interface IUrgenciasEpisodioService
     /// <summary>Ola 6B (G10): boxes de las unidades de observacion activas de la sede del episodio (vacio = la sede no tiene). Solo lectura.</summary>
     Task<IReadOnlyList<UrgenciasBoxObservacionDto>> ListarBoxesObservacionAsync(Guid episodioId, CancellationToken ct = default);
     Task<UrgenciasEpisodioDto> PasarAObservacionAsync(Guid episodioId, Guid boxLocationId, string? nota, bool tienePermisoUbicar, CancellationToken ct = default);
+
+    /// <summary>
+    /// Ola 8B-2 (U10, D36, N7): prealerta (Planned) de una unidad con saturacion Negra vigente desviada a un hospital de la
+    /// lista de la politica de su sede. Permiso urgencias.admitir (bool, fail-closed); sin codigo (Q5). Cancela con la 8.1
+    /// (motivo "Desviada a hospital") y guarda la clave desvio en DatosExtraJson; auditoria urgencias.prealerta.desviar.
+    /// </summary>
+    Task<UrgenciasEpisodioDto> DesviarPrealertaAsync(Guid episodioId, string hospital, bool tienePermiso, CancellationToken ct = default);
 }
 
 public sealed record PrealertaCmd(Guid SucursalId, Guid UnidadLocationId, Guid? PacienteId, bool EsNn, string? PrealertaResumen, int? EtaMinutos,
@@ -102,10 +109,13 @@ public sealed record DatosIngresoCmd(Guid EpisodioId, string? MotivoConsulta, Me
 public sealed record UbicarCmd(Guid EpisodioId, Guid BoxLocationId, string? Nota);
 public sealed record MoverBoxCmd(Guid EpisodioId, Guid BoxDestinoId, UbicacionMotivo Motivo, string? Nota);
 
-/// <summary>NivelMin/NivelMax filtran por el NivelFinal del triaje vigente (Ola 4A); sin triaje no pasan el filtro.</summary>
+/// <summary>
+/// NivelMin/NivelMax filtran por el NivelFinal del triaje vigente (Ola 4A); sin triaje no pasan el filtro. Ola 8B-2 (N8):
+/// SoloDesastre = llegadas vinculadas a un codigo Desastre (clave desastre del jsonb, consultada con EF).
+/// </summary>
 public sealed record UrgenciasFiltro(Guid? SucursalId, Guid? UnidadLocationId, EpisodioEstado[]? Estados, int? NivelMin, int? NivelMax,
     DateTimeOffset? Desde, DateTimeOffset? Hasta, string? Texto, bool SoloAbiertos = true,
-    int Pagina = 1, int Tamano = 50);
+    int Pagina = 1, int Tamano = 50, bool SoloDesastre = false);
 
 public interface IUrgenciasTableroService
 {

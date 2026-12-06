@@ -44,11 +44,19 @@ public interface IUrgenciasPolicyService
     Task<IReadOnlyList<UrgenciasPolicyDto>> ListarAsync(CancellationToken ct = default);
     /// <summary>
     /// Crea o actualiza la fila de dto.SucursalId. UrgenciasPolicyValidator. Un cambio a una fila Aprobada la deja en
-    /// Borrador (pide nueva aprobacion; con produccion encendida el validador lo rechaza). Estado y aprobacion NO salen del dto.
+    /// Borrador (pide nueva aprobacion). Estado, aprobacion y HabilitadoProduccion NO salen del dto (8B-2, U5); un cambio a
+    /// una politica habilitada en produccion se rechaza (Q4: primero se quita de produccion).
     /// </summary>
     Task<UrgenciasPolicyDto> SaveAsync(UrgenciasPolicyDto dto, CancellationToken ct = default);
     /// <summary>Borrador -> Aprobado via IAprobacionClinicaService (ambito urgencias.policy).</summary>
     Task<UrgenciasPolicyDto> AprobarAsync(Guid policyId, string? evidenciaUrl, CancellationToken ct = default);
+    /// <summary>
+    /// Ola 8B-2 (U5, N9, H-2C-1): unico camino para encender o apagar HabilitadoProduccion. Permiso EXPLICITO
+    /// urgencias.habilitar_produccion (bool del llamador, fail-closed). Habilitar exige Estado &gt;= Aprobado,
+    /// PermitirProtocoloNoAprobado = false y protocolo Activo aprobado resoluble para la sede; quitar siempre se permite.
+    /// No toca Estado ni aprobacion. Auditoria urgencias.policy.habilitar_produccion / deshabilitar_produccion; invalida la cache.
+    /// </summary>
+    Task<UrgenciasPolicyDto> HabilitarProduccionAsync(Guid policyId, bool habilitar, bool tienePermiso, CancellationToken ct = default);
 }
 
 /// <summary>De donde salio la politica efectiva.</summary>
@@ -62,7 +70,9 @@ public sealed record UrgenciasPolicyDto(
     bool OverrideRequiereSegundoUsuario, int OverrideMinChars, int EscalarAlertaSinAcuseMin, Guid? EscalarAlertaARolId,
     int NnProlongadoHoras, int PrealertaSinLlegadaMin, bool SeguirReevaluandoEnAtencion,
     decimal SaturacionAmarillaPct, decimal SaturacionRojaPct, decimal SaturacionNegraPct, bool SaturacionAutomatica, int WorkerIntervaloSeg,
-    bool NotificarCodigosWhatsApp, string? CodigosChecklistJson, int TableroRefrescoSeg)
+    bool NotificarCodigosWhatsApp, string? CodigosChecklistJson, int TableroRefrescoSeg,
+    // Ola 8B-2 (U10, D-4A-8: opcional al final): ["hospital", ...] de desvio con saturacion Negra.
+    string? HospitalesDesvioJson = null)
 {
     /// <summary>Defaults del doc 3 seccion 9 (los de la entidad), sin fila.</summary>
     public static UrgenciasPolicyDto Defaults(Guid? sucursalId = null) => Desde(new UrgenciasPolicy { Id = Guid.Empty, SucursalId = sucursalId }, null, UrgenciasPolicyOrigen.Defaults);
@@ -72,7 +82,22 @@ public sealed record UrgenciasPolicyDto(
         p.HabilitadoProduccion, p.PermitirProtocoloNoAprobado, p.NivelCriticoMax, p.CriticoSinUbicacionMin, p.OrdenNivelesAscendente,
         p.KpiUmbralesJson, p.OverrideRequiereSegundoUsuario, p.OverrideMinChars, p.EscalarAlertaSinAcuseMin, p.EscalarAlertaARolId,
         p.NnProlongadoHoras, p.PrealertaSinLlegadaMin, p.SeguirReevaluandoEnAtencion, p.SaturacionAmarillaPct, p.SaturacionRojaPct,
-        p.SaturacionNegraPct, p.SaturacionAutomatica, p.WorkerIntervaloSeg, p.NotificarCodigosWhatsApp, p.CodigosChecklistJson, p.TableroRefrescoSeg);
+        p.SaturacionNegraPct, p.SaturacionAutomatica, p.WorkerIntervaloSeg, p.NotificarCodigosWhatsApp, p.CodigosChecklistJson, p.TableroRefrescoSeg,
+        p.HospitalesDesvioJson);
+
+    /// <summary>Ola 8B-2: nombres de la lista de desvio (vacia si no hay o el JSON no es una lista).</summary>
+    public IReadOnlyList<string> HospitalesDesvio => LeerHospitales(HospitalesDesvioJson);
+
+    public static IReadOnlyList<string> LeerHospitales(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return [];
+        try
+        {
+            return (System.Text.Json.JsonSerializer.Deserialize<List<string?>>(json) ?? [])
+                .Where(h => !string.IsNullOrWhiteSpace(h)).Select(h => h!.Trim()).ToList();
+        }
+        catch (System.Text.Json.JsonException) { return []; }
+    }
 }
 
 /// <summary>

@@ -4,11 +4,13 @@
     Capa 8 Ola 3B (P6): chips de la tarjeta. Ola 4B: nivel vigente (color del protocolo), reevaluacion vencida y
     "Notificacion obligatoria" NEUTRO para todos (O3, D33: la causa no sale en el tablero).
     Ola 5B: codigos activos con el nombre del catalogo (D-5A-11) y "HC abierta".
+    Ola 8B-2 (D39 parcial, N8): "Desastre" si la llegada quedo vinculada a un codigo Desastre de la unidad.
 *@
 @if (Card.EsNn || Card.MenorSinAcompanante || Card.PacientePrivadoLibertad || Card.NotificacionObligatoria || Card.ReevaluacionVencida
-    || (MostrarNivel && Card.NivelFinal is not null) || Card.CodigosActivos.Count > 0 || Card.HcAbierta)
+    || (MostrarNivel && Card.NivelFinal is not null) || Card.CodigosActivos.Count > 0 || Card.HcAbierta || Card.EventoDesastre)
 {
     <div style="display:flex; gap:4px; flex-wrap:wrap; margin-top:3px">
+        @if (Card.EventoDesastre) { <span class="urg-chip urg-chip-alerta" data-testid="urg-chip-desastre">Desastre</span> }
         @foreach (var k in Card.CodigosActivos) { <span class="urg-chip urg-chip-codigo" data-testid="urg-chip-codigo">@UrgenciasUi.NombreCodigo(k, NombresCodigo)</span> }
         @if (MostrarNivel && Card.NivelFinal is not null)
         {

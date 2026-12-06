@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Visal.Application.AlertasClinicas;
 using Visal.Application.Common;
 using Visal.Application.Episodios;
+using Visal.Application.Tenancy;
 using Visal.Domain.Entities;
 using Visal.Domain.Enums;
 using Visal.Domain.Episodios;
@@ -24,10 +25,12 @@ public sealed class TriajeService(
     IEpisodioService episodios,
     IProtocoloTriajeService protocolos,
     IUrgenciasPolicyService politicas,
-    IAlertaClinicaService alertas) : ITriajeService
+    IAlertaClinicaService alertas,
+    IAutorizacionTokenService? autorizaciones = null) : ITriajeService
 {
+    /// <summary>Ola 8B-2 (N5): con OverrideRequiereSegundoUsuario y sin codigo.</summary>
     public const string MsgOverrideSegundoUsuario =
-        "La politica de la sede exige doble validacion del cambio de nivel: se hace con el codigo del modulo Autorizaciones, que aun no esta disponible. Pide al administrador revisar la politica.";
+        "La politica de la sede exige que otra persona autorice el cambio de nivel: ingresa el codigo que esa persona genero en Autorizaciones (operacion cambio de nivel de triaje).";
     public const string MotivoReprogramada = "Reprogramada por override";
     private static readonly TimeSpan ToleranciaReloj = TimeSpan.FromMinutes(1);
     /// <summary>Hora de Colombia fija (UTC-5, sin horario de verano), igual que la UI.</summary>
@@ -152,7 +155,10 @@ public sealed class TriajeService(
         var e = await EpisodioAsync(db, cmd.EpisodioId, ct);
         var sede = await SedeAsync(db, e, ct);
         var politica = await politicas.GetAsync(sede, ct);
-        if (politica.OverrideRequiereSegundoUsuario) throw new InvalidOperationException(MsgOverrideSegundoUsuario);   // C6
+        // N5: con la regla de segundo usuario el codigo es obligatorio; sin el servicio de Autorizaciones, fail-closed.
+        var conCodigo = politica.OverrideRequiereSegundoUsuario;
+        if (conCodigo && (string.IsNullOrWhiteSpace(cmd.CodigoAutorizacion) || autorizaciones is null))
+            throw new InvalidOperationException(MsgOverrideSegundoUsuario);
         var motivo = (cmd.Motivo ?? "").Trim();
         if (motivo.Length < politica.OverrideMinChars)
             throw new InvalidOperationException($"Justifica el cambio de nivel (minimo {politica.OverrideMinChars} caracteres).");
@@ -182,7 +188,7 @@ public sealed class TriajeService(
             NivelFinal = cmd.NivelFinal,
             EsOverride = true,
             OverrideMotivo = motivo,
-            OverrideAutorizadoPorUsuarioId = cmd.AutorizadoPorUsuarioId,
+            OverrideAutorizadoPorUsuarioId = conCodigo ? null : cmd.AutorizadoPorUsuarioId,
             ProfesionalId = cmd.ProfesionalId,
             OcurridoEn = ahora,
             TiempoObjetivoMin = nivel.TiempoObjetivoMin,
@@ -190,6 +196,16 @@ public sealed class TriajeService(
             CodigosSugeridosJson = vigente.CodigosSugeridosJson,
         };
         db.Triajes.Add(t);
+        if (conCodigo)
+        {
+            // N5: el codigo se consume en ESTA transaccion (ref = id del triaje nuevo); quien lo genero es el autorizante.
+            var consumidor = tenant.UserId ?? throw new InvalidOperationException("No hay un usuario autenticado.");
+            var uso = await autorizaciones!.ConsumirParaOperacionAsync(db, cmd.CodigoAutorizacion!, AutorizacionOperaciones.UrgenciasOverrideTriaje,
+                t.Id, $"Cambio de nivel de triaje del episodio {e.Numero}: N{vigente.NivelFinal} a N{cmd.NivelFinal}", consumidor,
+                await NombreUsuarioAsync(db, consumidor, ct), ct);
+            if (!uso.Ok) throw new InvalidOperationException(uso.Mensaje);
+            t.OverrideAutorizadoPorUsuarioId = uso.GeneradoPorUsuarioId;
+        }
 
         // C7: el override no es una reevaluacion clinica: la pendiente se cancela y se reprograma con el NivelFinal.
         var pendientes = await db.ReevaluacionesProgramadas.Where(r => r.EpisodioId == e.Id && r.Estado == ReevaluacionEstado.Pendiente).ToListAsync(ct);
@@ -204,7 +220,8 @@ public sealed class TriajeService(
 
         audit.Auditar(db, tenant, "urgencias.triaje.override", nameof(Triaje), t.Id,
             new { vigente.NivelCalculado, vigente.NivelFinal, TriajePrevioId = vigente.Id },
-            new { t.NivelCalculado, t.NivelFinal, Motivo = motivo, t.Secuencia, t.EpisodioId }, tenantId, motivo);
+            new { t.NivelCalculado, t.NivelFinal, Motivo = motivo, t.Secuencia, t.EpisodioId, AutorizadoPor = t.OverrideAutorizadoPorUsuarioId,
+                ConCodigo = conCodigo }, tenantId, motivo);
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
         return (await GetAsync(t.Id, ct))!;
@@ -353,6 +370,10 @@ public sealed class TriajeService(
     }
 
     // ---------- helpers ----------
+
+    /// <summary>Nombre visible del usuario de plataforma (UsadoPorNombre del codigo); null si no se encuentra.</summary>
+    internal static Task<string?> NombreUsuarioAsync(IApplicationDbContext db, Guid platformUserId, CancellationToken ct) =>
+        db.PlatformUsers.AsNoTracking().Where(p => p.Id == platformUserId).Select(p => (string?)p.DisplayName).FirstOrDefaultAsync(ct);
 
     private static void Programar(IApplicationDbContext db, Guid tenantId, Guid episodioId, Guid triajeId, DateTimeOffset desde, int cadaMin)
     {

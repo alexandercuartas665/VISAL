@@ -129,7 +129,7 @@ else
             <UrgenciasLista SucursalId="_sedeId!.Value" UnidadId="_unidadId.Value" OnAbrir="AbrirEpisodio" />
             break;
         case "prealertas":
-            <UrgenciasPrealertas Tablero="_tablero" Ahora="_ahora" Permisos="_perm" OnAbrir="AbrirEpisodio"
+            <UrgenciasPrealertas Tablero="_tablero" Ahora="_ahora" Permisos="_perm" OnAbrir="AbrirEpisodio" SucursalId="_sedeId"
                                  OnLlego="id => AbrirLlegada(id)" OnCambio="RecargarAsync" />
             break;
         case "codigos":
@@ -159,7 +159,8 @@ else
 }
 @if (_prealertaAbierta && _sedeId is Guid sp && _unidadId is Guid up)
 {
-    <UrgenciasPrealertaModal SucursalId="sp" UnidadId="up" OnCerrar="() => _prealertaAbierta = false" OnGuardado="PrealertaGuardadaAsync" />
+    <UrgenciasPrealertaModal SucursalId="sp" UnidadId="up" OnCerrar="() => _prealertaAbierta = false" OnGuardado="PrealertaGuardadaAsync"
+                             NegraVigente="@(_tablero?.SaturacionVigente?.Nivel == Visal.Domain.Entities.SaturacionNivel.Negra)" PuedeDesviar="@(_perm?.Admitir == true)" />
 }
 @if (_episodioId is Guid eid && _perm is not null)
 {

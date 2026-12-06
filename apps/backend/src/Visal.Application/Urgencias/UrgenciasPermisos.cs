@@ -19,13 +19,16 @@ namespace Visal.Application.Urgencias;
 /// Ola 6B: cerrar con destino = urgencias.cerrar; egreso del menor sin acompanante = urgencias.egreso_menor_autorizar;
 /// dejar el box disponible sin limpieza = ubicaciones.saltar_limpieza (excepcional). Pasar a observacion = urgencias.ubicar.
 /// Ola 7A (J1): indicadores (incluye la tabla por profesional) = urgencias.kpis; el export de la Lista pide Ver.
+/// Ola 8B-2 (Q3, Q7, N9): levantar una Negra = urgencias.autorizar_saturacion_negra (Direccion Medica); habilitar la politica en
+/// produccion = urgencias.habilitar_produccion. Ambos EXPLICITOS (claim perms), sin implicito por rol, como ProtocoloAprobar.
 /// </summary>
 public sealed record UrgenciasPermisos(bool EsAdmin, bool CfgUrgencias, bool CfgAprobadoresClinicos, bool ProtocoloAprobar,
     bool Ver = false, bool Admitir = false, bool Ubicar = false, bool ReconciliarNn = false, bool AutorizarReconciliarNn = false,
     bool Triaje = false, bool Override = false, bool Alertas = false, bool VerCasosSensibles = false,
     bool Atender = false, bool Codigos = false, bool Saturacion = false,
     bool Cerrar = false, bool EgresoMenor = false, bool SaltarLimpieza = false,
-    bool Kpis = false)
+    bool Kpis = false,
+    bool AutorizarSaturacionNegra = false, bool HabilitarProduccion = false)
 {
     public const string PermCfgUrgencias = "cfg-urgencias";
     public const string PermCfgAprobadoresClinicos = "cfg-aprobadores-clinicos";
@@ -46,6 +49,8 @@ public sealed record UrgenciasPermisos(bool EsAdmin, bool CfgUrgencias, bool Cfg
     public const string PermEgresoMenor = "urgencias.egreso_menor_autorizar";
     public const string PermSaltarLimpieza = "ubicaciones.saltar_limpieza";
     public const string PermKpis = "urgencias.kpis";
+    public const string PermAutorizarSaturacionNegra = "urgencias.autorizar_saturacion_negra";
+    public const string PermHabilitarProduccion = "urgencias.habilitar_produccion";
 
     public static UrgenciasPermisos Desde(ClaimsPrincipal user)
     {
@@ -78,6 +83,8 @@ public sealed record UrgenciasPermisos(bool EsAdmin, bool CfgUrgencias, bool Cfg
             Cerrar: esAdmin || perms.Contains(PermCerrar),
             EgresoMenor: esAdmin || perms.Contains(PermEgresoMenor),
             SaltarLimpieza: esAdmin || perms.Contains(PermSaltarLimpieza),
-            Kpis: esAdmin || perms.Contains(PermKpis));
+            Kpis: esAdmin || perms.Contains(PermKpis),
+            AutorizarSaturacionNegra: perms.Contains(PermAutorizarSaturacionNegra),
+            HabilitarProduccion: perms.Contains(PermHabilitarProduccion));
     }
 }

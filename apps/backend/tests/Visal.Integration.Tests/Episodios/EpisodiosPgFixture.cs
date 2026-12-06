@@ -28,14 +28,16 @@ public sealed class EpisodiosPgFixture : IAsyncLifetime
 
     public async Task DisposeAsync() => await _pg.DisposeAsync();
 
-    public VisalDbContext NewContext(Guid? tenantId)
+    /// <param name="extra">Ola 8B-2: interceptor adicional (p. ej. una falla simulada para probar el rollback).</param>
+    public VisalDbContext NewContext(Guid? tenantId, Microsoft.EntityFrameworkCore.Diagnostics.IInterceptor? extra = null)
     {
         var tenant = new FixedTenant(tenantId);
-        var options = new DbContextOptionsBuilder<VisalDbContext>()
+        var builder = new DbContextOptionsBuilder<VisalDbContext>()
             .UseNpgsql(_pg.GetConnectionString())
             .UseSnakeCaseNamingConvention()
-            .AddInterceptors(new AuditableTenantInterceptor(tenant, TimeProvider.System))
-            .Options;
+            .AddInterceptors(new AuditableTenantInterceptor(tenant, TimeProvider.System));
+        if (extra is not null) builder.AddInterceptors(extra);
+        var options = builder.Options;
         return new VisalDbContext(options, tenant);
     }
 

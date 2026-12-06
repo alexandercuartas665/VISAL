@@ -1,11 +1,13 @@
 @using Visal.Application.Urgencias
 @using Visal.Domain.Entities
 @inject IUrgenciasEpisodioService Urg
+@inject IUrgenciasPolicyService Politicas
 
 @*
     Capa 8 Ola 3B (wireframe 3): prealertas de la unidad (Planned) por hora de prealerta. "Faltan" = PrealertaEn +
     EtaMinutos - ahora; negativo = retrasada. Llego abre M1 con la prealerta; Cancelar pide motivo (B3). Ambos con
     urgencias.admitir. La alerta "prealerta sin llegada" la crea el worker de la Ola 4.
+    Ola 8B-2 (U10, D36): con saturacion Negra vigente cada prealerta abierta tiene "Desviar" (hospital de la lista de la sede).
 *@
 
 @if (Tablero is null)
@@ -39,6 +41,10 @@ else
                                 @if (Permisos.Admitir)
                                 {
                                     <button class="btn btn-primary btn-sm" @onclick="() => OnLlego.InvokeAsync(c.EpisodioId)" data-testid="urg-llego">Llego</button>
+                                    @if (NegraVigente)
+                                    {
+                                        <button class="btn btn-warning btn-sm" @onclick="() => AbrirDesvioAsync(c)" data-testid="urg-desviar-prealerta">Desviar</button>
+                                    }
                                     <button class="btn btn-outline-danger btn-sm" @onclick="() => _cancelar = c" data-testid="urg-cancelar-prealerta">Cancelar</button>
                                 }
                             </td>
@@ -56,8 +62,32 @@ else
                           Error="_errorCancelar" Ocupado="_ocupado" OnCerrar="() => { _cancelar = null; _errorCancelar = null; }" OnConfirmar="CancelarAsync" />
 }
 
+@if (_desviar is { } dp)
+{
+    <div class="urg-backdrop urg-backdrop-sm"></div>
+    <div class="urg-modal urg-modal-sm" role="dialog" data-testid="urg-desvio-modal">
+        <div class="urg-mh"><h3>Desviar prealerta</h3><button class="urg-x" @onclick="CerrarDesvio">&times;</button></div>
+        <div class="urg-mb">
+            <div class="urg-aviso">Servicio cerrado a ambulancias nuevas (saturacion Negra): @dp.Numero - @dp.PacienteNombre</div>
+            <label class="urg-campo"><span class="urg-req">Hospital de desvio</span>
+                <select class="form-select form-select-sm" @bind="_hospital" data-testid="urg-desvio-hospital">
+                    <option value="">Elige el hospital...</option>
+                    @foreach (var h in _hospitales) { <option value="@h">@h</option> }
+                </select>
+                @if (_hospitales.Count == 0) { <small class="text-muted">La politica de la sede no tiene hospitales de desvio (configuracion de urgencias).</small> }
+            </label>
+        </div>
+        <div class="urg-mf">
+            @if (_errorDesvio is not null) { <span class="urg-err" data-testid="urg-desvio-error">@_errorDesvio</span> }
+            <button class="btn btn-light btn-sm" @onclick="CerrarDesvio">Cerrar</button>
+            <button class="btn btn-warning btn-sm" disabled="@(_ocupado || string.IsNullOrEmpty(_hospital))" @onclick="DesviarAsync" data-testid="urg-desvio-confirmar">Desviar</button>
+        </div>
+    </div>
+}
+
 @code {
     [Parameter] public UrgenciasTableroDto? Tablero { get; set; }
+    [Parameter] public Guid? SucursalId { get; set; }
     [Parameter] public DateTimeOffset Ahora { get; set; }
     [Parameter, EditorRequired] public UrgenciasPermisos Permisos { get; set; } = default!;
     [Parameter] public EventCallback<Guid> OnAbrir { get; set; }
@@ -67,6 +97,38 @@ else
     private string? _errorCancelar;
     private bool _ocupado;
     private UrgenciasTableroCardDto? _cancelar;
+    private UrgenciasTableroCardDto? _desviar;
+    private string _hospital = "";
+    private string? _errorDesvio;
+    private IReadOnlyList<string> _hospitales = [];
+
+    private bool NegraVigente => Tablero?.SaturacionVigente?.Nivel == SaturacionNivel.Negra;
+
+    private async Task AbrirDesvioAsync(UrgenciasTableroCardDto c)
+    {
+        _desviar = c;
+        _hospital = "";
+        _errorDesvio = null;
+        try { _hospitales = SucursalId is Guid s ? (await Politicas.GetAsync(s)).HospitalesDesvio : []; }
+        catch (InvalidOperationException ex) { _errorDesvio = ex.Message; }
+    }
+
+    private void CerrarDesvio() { _desviar = null; _errorDesvio = null; }
+
+    private async Task DesviarAsync()
+    {
+        if (_desviar is null) { return; }
+        _ocupado = true;
+        _errorDesvio = null;
+        try
+        {
+            await Urg.DesviarPrealertaAsync(_desviar.EpisodioId, _hospital, Permisos.Admitir);
+            _desviar = null;
+            await OnCambio.InvokeAsync();
+        }
+        catch (InvalidOperationException ex) { _errorDesvio = ex.Message; }
+        finally { _ocupado = false; }
+    }
 
     private int? Faltan(UrgenciasTableroCardDto c) =>
         c.PrealertaEn is { } p && c.EtaMinutos is int eta ? (int)Math.Floor((p.AddMinutes(eta) - Ahora).TotalMinutes) : null;

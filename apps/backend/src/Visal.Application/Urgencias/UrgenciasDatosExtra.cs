@@ -13,6 +13,8 @@ namespace Visal.Application.Urgencias;
 /// - "avisosAutoridad":        [ { motivo, canal, radicado, hora, nota, porUsuarioId, registradoEn } ]   (append; D37/D25)
 /// - "evaluacionPsiquiatrica": { en, porUsuarioId, historiaClinicaId, nota }   (D26)
 /// - "reconsultaDe":           { episodioId, numero, cerradoEn, sucursalId, mismaCausa, mismaCausaNota, mismaCausaPor, mismaCausaEn }   (D41)
+/// - "desvio":                 { hospital, en, porUsuarioId }   (Ola 8B-2, U10/D36: prealerta desviada con saturacion Negra)
+/// - "desastre":               { codigoActivacionId, vinculadoEn }   (Ola 8B-2, D39 parcial: llegada con codigo Desastre activo)
 /// La migracion futura a columnas (USUARIO) parte de esta lista. Los ids de usuario son PlatformUserId (ITenantContext.UserId).
 /// </summary>
 internal static class UrgenciasDatosExtra
@@ -23,6 +25,8 @@ internal static class UrgenciasDatosExtra
     public const string AvisosAutoridad = "avisosAutoridad";
     public const string EvaluacionPsiquiatrica = "evaluacionPsiquiatrica";
     public const string ReconsultaDe = "reconsultaDe";
+    public const string Desvio = "desvio";
+    public const string Desastre = "desastre";
 
     public const string PendAvisoMenor = "avisoAutoridadMenor";
     public const string PendReporteViolencia = "reporteViolencia";
@@ -74,6 +78,12 @@ internal static class UrgenciasDatosExtra
         o[ReconsultaDe] is JsonObject r && G(r["episodioId"]) is Guid id && D(r["cerradoEn"]) is DateTimeOffset en
             ? new UrgenciasReconsultaDto(id, S(r["numero"]) ?? "", en, G(r["sucursalId"]) ?? Guid.Empty, BN(r["mismaCausa"]))
             : null;
+
+    /// <summary>Ola 8B-2 (N7): hospital al que se desvio la prealerta; null si no se desvio.</summary>
+    public static string? DesviadaA(JsonObject o) => o[Desvio] is JsonObject d ? S(d["hospital"]) : null;
+
+    /// <summary>Ola 8B-2 (N8): codigo Desastre al que quedo vinculada la llegada; null si no.</summary>
+    public static Guid? DesastreCodigoId(JsonObject o) => o[Desastre] is JsonObject d ? G(d["codigoActivacionId"]) : null;
 
     /// <summary>Usuario (PlatformUserId) que ejecuto el cierre de urgencias (Q10), o null si el episodio no se cerro por la Ola 6.</summary>
     public static Guid? CerradoPor(string? json) => Leer(json)[Egreso] is JsonObject e ? G(e["cerradoPor"]) : null;

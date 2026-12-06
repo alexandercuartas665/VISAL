@@ -7,6 +7,7 @@
     urgencias.kpis; el servicio vuelve a validar el permiso (J1). Aqui no se calcula nada: se pinta el DTO (valor, n,
     umbral de la politica y semaforo). "Actualizar" salta la cache de 60 s. Rango por defecto 7 dias, maximo 93 (el
     mensaje es el del servicio). SoloCodigos = la tabla 15.2 dentro del tab Codigos.
+    Ola 8B-2 (N7): "Prealertas desviadas" es un conteo sin umbral ni semaforo (prealertas del rango por hora de prealerta).
 *@
 
 <div class="ase-card urg-kpi" data-testid="@(SoloCodigos ? "urg-kpi-codigos" : "urg-indicadores")">
@@ -62,6 +63,13 @@
                         @Fila("Estancia llegada a egreso (p75)", _r.Estancia.P75Min, " min", $"p50 {UrgenciasKpiUi.Minutos(_r.Estancia.General.P50)}")
                         @Fila("Estancia en observacion (p75)", _r.Observacion.EstanciaP75Min, " min",
                             _r.Observacion.SedeConObservacion ? $"{_r.Observacion.Pasaron} pasaron por observacion" : "La sede no tiene unidad de observacion.")
+                        @if (_r.Desvio is { } dv)
+                        {
+                            <tr data-testid="urg-kpi-desviadas" title="Conteo sin umbral: prealertas desviadas a un hospital de la red con la unidad en Negra.">
+                                <td>Prealertas desviadas</td><td><strong>@dv.Desviadas</strong></td><td>@dv.Prealertas prealertas</td>
+                                <td>Sin umbral</td><td></td><td class="urg-kpi-det">@dv.Desviadas de @dv.Prealertas prealertas del rango</td>
+                            </tr>
+                        }
                     </tbody>
                 </table>
             </div>

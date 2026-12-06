@@ -75,6 +75,8 @@ public static class ModuloCatalogo
         new("urgencias.autorizar_saturacion_negra", "Urgencias - Autorizar: saturacion negra (codigo de Direccion Medica)", "Operacion Hospitalaria"),
         // IMP-34 (Ola 8B-1, clave de la fila IMP-34): genera el codigo de segunda persona para cambiar el nivel de triaje.
         new("urgencias.autorizar_cambio_triaje", "Urgencias - Autorizar: cambio de nivel de triaje (codigo de segunda persona)", "Operacion Hospitalaria"),
+        // Ola 8B-2 (U5, N9): habilitar o quitar la politica de urgencias de produccion. Explicito: sin implicito por rol (Q7).
+        new("urgencias.habilitar_produccion", "Urgencias - Habilitar o quitar la politica de urgencias de produccion", "Operacion Hospitalaria"),
         new("cfg-urgencias", "Configuracion de urgencias (protocolos, politica por sede, catalogo de codigos; no aprueba)", "Operacion Hospitalaria"),
         new("cfg-aprobadores-clinicos", "Configuracion de aprobadores clinicos por ambito y sede", "Operacion Hospitalaria"),
         // Autorizaciones: genera tokens de 6 chars (30 min, un solo uso) para saltar el

@@ -2652,6 +2652,7 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
             b.Property(x => x.EvidenciaAprobacionUrl).HasMaxLength(1000);
             b.Property(x => x.KpiUmbralesJson).HasColumnType("jsonb").IsRequired();
             b.Property(x => x.CodigosChecklistJson).HasColumnType("jsonb");
+            b.Property(x => x.HospitalesDesvioJson).HasColumnType("jsonb");   // Ola 8B-2 (U10)
             b.Property(x => x.SaturacionAmarillaPct).HasPrecision(5, 2);
             b.Property(x => x.SaturacionRojaPct).HasPrecision(5, 2);
             b.Property(x => x.SaturacionNegraPct).HasPrecision(5, 2);
@@ -2661,6 +2662,10 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
             b.HasIndex(x => new { x.TenantId, x.SucursalId }).IsUnique().AreNullsDistinct(false)
                 .HasDatabaseName("ux_urgencias_policies_sede");
         });
+
+        // Ola 8B-2 (N8): clave de primer nivel de una columna jsonb, sin LIKE (JsonbDb.Texto).
+        modelBuilder.HasDbFunction(typeof(JsonbDb).GetMethod(nameof(JsonbDb.Texto))!)
+            .HasName("jsonb_extract_path_text").IsBuiltIn();
     }
 
     private void ApplyTenantQueryFilters(ModelBuilder modelBuilder)

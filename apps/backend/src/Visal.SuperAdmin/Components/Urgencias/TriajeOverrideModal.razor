@@ -4,8 +4,9 @@
 @*
     Capa 8 Ola 4B (wireframe M4, C6, C7, C14): cambio de nivel de triaje (urgencias.override). Select con los niveles de
     la version del triaje vigente en el orden de la politica de la sede de la unidad (NivelesAsync), sin el vigente;
-    motivo con el minimo OverrideMinChars de la politica. Con OverrideRequiereSegundoUsuario el boton queda deshabilitado
-    con el texto de C6 (la doble validacion usa el codigo de Autorizaciones, IMP-34). Sin selector de segundo usuario.
+    motivo con el minimo OverrideMinChars de la politica. Ola 8B-2 (D22, N5): con OverrideRequiereSegundoUsuario se pide el
+    "Codigo de autorizacion (otra persona)" generado en Autorizaciones (operacion cambio de nivel de triaje); el servicio lo
+    consume en la misma transaccion y toma como autorizante a quien lo genero. Sin selector de segundo usuario.
 *@
 
 <div class="urg-backdrop urg-backdrop-sm"></div>
@@ -20,12 +21,8 @@
         <button class="urg-x" @onclick="() => OnCerrar.InvokeAsync()">&times;</button>
     </div>
     <div class="urg-mb">
-        @if (RequiereSegundoUsuario)
-        {
-            <div class="urg-aviso" data-testid="urg-override-c6">@TriajeService.MsgOverrideSegundoUsuario</div>
-        }
         <label class="urg-campo"><span class="urg-req">Nuevo nivel</span>
-            <select class="form-select form-select-sm" @bind="_nivelTxt" disabled="@RequiereSegundoUsuario" data-testid="urg-override-nivel">
+            <select class="form-select form-select-sm" @bind="_nivelTxt" data-testid="urg-override-nivel">
                 <option value="">Elige el nivel...</option>
                 @foreach (var n in _niveles.Where(n => n.Nivel != Vigente.NivelFinal))
                 {
@@ -34,11 +31,20 @@
             </select>
         </label>
         <label class="urg-campo"><span class="urg-req">Justificacion clinica</span>
-            <textarea class="form-control form-control-sm" rows="3" @bind="_motivo" @bind:event="oninput" maxlength="2000" disabled="@RequiereSegundoUsuario"
+            <textarea class="form-control form-control-sm" rows="3" @bind="_motivo" @bind:event="oninput" maxlength="2000"
                       placeholder="Por que el nivel debe ser otro (queda en el historial y en la auditoria)" data-testid="urg-override-motivo"></textarea>
             <small class="text-muted">Minimo @MotivoMinimo caracteres (@((_motivo ?? "").Trim().Length) escritos). El nivel calculado se conserva; la
                 reevaluacion pendiente se reprograma con la cadencia del nuevo nivel.</small>
         </label>
+        @if (RequiereSegundoUsuario)
+        {
+            <label class="urg-campo"><span class="urg-req">Codigo de autorizacion (otra persona)</span>
+                <input class="form-control form-control-sm" @bind="_codigo" @bind:event="oninput" maxlength="20" autocomplete="off"
+                       style="text-transform:uppercase; max-width:200px" data-testid="urg-override-codigo" />
+                <small class="text-muted">La politica de la sede exige que otra persona autorice el cambio: lo genera en Autorizaciones
+                    (operacion "cambio de nivel de triaje"). Vale 30 minutos y un solo uso; quien lo genero no puede usarlo.</small>
+            </label>
+        }
         @if (ProfesionalId is null)
         {
             <div class="urg-aviso">Tu usuario no esta vinculado a un profesional: no puedes registrar el cambio de nivel.</div>
@@ -64,11 +70,13 @@
     private IReadOnlyList<TriajeNivelDto> _niveles = [];
     private string _nivelTxt = "";
     private string? _motivo;
+    private string? _codigo;
     private string? _error;
     private bool _ocupado;
 
-    private bool PuedeGuardar => !_ocupado && !RequiereSegundoUsuario && TienePermiso && ProfesionalId is not null
-        && int.TryParse(_nivelTxt, out _) && (_motivo ?? "").Trim().Length >= MotivoMinimo;
+    private bool PuedeGuardar => !_ocupado && TienePermiso && ProfesionalId is not null
+        && int.TryParse(_nivelTxt, out _) && (_motivo ?? "").Trim().Length >= MotivoMinimo
+        && (!RequiereSegundoUsuario || !string.IsNullOrWhiteSpace(_codigo));
 
     protected override async Task OnInitializedAsync()
     {
@@ -83,7 +91,8 @@
         _error = null;
         try
         {
-            var t = await TriajeSvc.OverrideAsync(new OverrideTriajeCmd(EpisodioId, nivel, _motivo!.Trim(), prof, null), TienePermiso);
+            var t = await TriajeSvc.OverrideAsync(new OverrideTriajeCmd(EpisodioId, nivel, _motivo!.Trim(), prof, null,
+                RequiereSegundoUsuario ? _codigo?.Trim() : null), TienePermiso);
             await OnGuardado.InvokeAsync(t);
         }
         catch (InvalidOperationException ex) { _error = ex.Message; }

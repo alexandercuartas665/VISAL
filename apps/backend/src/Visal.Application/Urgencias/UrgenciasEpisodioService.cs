@@ -170,10 +170,15 @@ public sealed partial class UrgenciasEpisodioService(
             await UrgenciasAlertas.SincronizarIngresoAsync(alertas, db, llegado, ingreso, ct);
             // Ola 6A (G11, D41): reconsulta en menos de 72 h (misma transaccion, alerta idempotente).
             await DetectarReconsultaAsync(db, llegado, llegadaEn, ct);
+            // Ola 8B-2 (D39 parcial, N8): con un codigo Desastre activo en la unidad la llegada queda vinculada al evento.
+            var desastre = await DesastreActivoAsync(db, cmd.UnidadLocationId, ct);
+            if (desastre is Guid codigoDesastre)
+                await episodios.ActualizarDatosExtraAsync(db, new ActualizarDatosExtraCmd(episodioId, UrgenciasDatosExtra.Merge((UrgenciasDatosExtra.Desastre,
+                    new JsonObject { ["codigoActivacionId"] = codigoDesastre.ToString(), ["vinculadoEn"] = UrgenciasDatosExtra.Iso(ahora) }))), ct);
             audit.Auditar(db, tenant, "urgencias.llegada", nameof(Episodio), episodioId,
                 cmd.EpisodioPrealertaId is null ? null : new { Estado = nameof(EpisodioEstado.Planned) },
                 new { Estado = nameof(EpisodioEstado.Arrived), LlegadaEn = llegadaEn, Mecanismo = cmd.Mecanismo.ToString(), cmd.UnidadLocationId,
-                    cmd.MenorSinAcompanante, cmd.PacientePrivadoLibertad, DesdePrealerta = cmd.EpisodioPrealertaId is not null },
+                    cmd.MenorSinAcompanante, cmd.PacientePrivadoLibertad, DesdePrealerta = cmd.EpisodioPrealertaId is not null, Desastre = desastre },
                 tenantId);
             AuditarCasosSensibles(db, ingreso, sensiblesAntes, tenantId);
             await db.SaveChangesAsync(ct);
@@ -466,6 +471,57 @@ public sealed partial class UrgenciasEpisodioService(
         return (await GetAsync(episodioId, ct))!;
     }
 
+    // ---------- desvio (Ola 8B-2, U10/D36) ----------
+
+    public async Task<UrgenciasEpisodioDto> DesviarPrealertaAsync(Guid episodioId, string hospital, bool tienePermiso, CancellationToken ct = default)
+    {
+        if (!tienePermiso) throw new InvalidOperationException("Desviar una prealerta requiere el permiso urgencias.admitir.");
+        var nombre = Txt(hospital) ?? throw new InvalidOperationException("Elige el hospital de desvio.");
+        var actor = Actor();
+        string elegido;
+        using (var db = dbFactory.Create())
+        {
+            var e = await EpisodioUrgenciasAsync(db, episodioId, ct);
+            if (e.Estado != EpisodioEstado.Planned) throw new InvalidOperationException("Solo se desvia una prealerta que aun no llega.");
+            if (e.UnidadActualId is not Guid unidad || !await NegraVigenteAsync(db, unidad, ct))
+                throw new InvalidOperationException(MsgDesvioSinNegra);
+            var politica = await politicas.GetAsync(await SedeDelEpisodioAsync(db, e, ct), ct);
+            elegido = politica.HospitalesDesvio.FirstOrDefault(h => string.Equals(h, nombre, StringComparison.OrdinalIgnoreCase))
+                ?? throw new InvalidOperationException("El hospital no esta en la lista de desvio de la sede (configuracion de urgencias).");
+        }
+        // La 8.1 cancela (Planned -> Cancelled), libera la reserva y audita episodio.cancelar; el NN provisional como en CancelarAsync.
+        await CancelarAsync(episodioId, MotivoDesvio(elegido), ct);
+        await EnTransaccion(async db =>
+        {
+            var tenantId = EpisodiosDb.Tenant(tenant);
+            var en = clock.GetUtcNow();
+            await episodios.ActualizarDatosExtraAsync(db, new ActualizarDatosExtraCmd(episodioId, UrgenciasDatosExtra.Merge((UrgenciasDatosExtra.Desvio,
+                new JsonObject { ["hospital"] = elegido, ["en"] = UrgenciasDatosExtra.Iso(en), ["porUsuarioId"] = actor.ToString() }))), ct);
+            audit.Auditar(db, tenant, "urgencias.prealerta.desviar", nameof(Episodio), episodioId, new { Estado = nameof(EpisodioEstado.Planned) },
+                new { Estado = nameof(EpisodioEstado.Cancelled), Hospital = elegido, En = en }, tenantId, MotivoDesvio(elegido));
+            await db.SaveChangesAsync(ct);
+            return true;
+        }, ct);
+        return (await GetAsync(episodioId, ct))!;
+    }
+
+    public const string MsgDesvioSinNegra =
+        "El desvio solo aplica con saturacion Negra vigente en la unidad (servicio cerrado a ambulancias nuevas).";
+
+    public static string MotivoDesvio(string hospital) => "Desviada a " + hospital;
+
+    internal static Task<bool> NegraVigenteAsync(IApplicationDbContext db, Guid unidadId, CancellationToken ct) =>
+        db.EventosSaturacion.AsNoTracking().AnyAsync(x => x.UnidadLocationId == unidadId && x.Fin == null && x.Nivel == SaturacionNivel.Negra, ct);
+
+    /// <summary>D39: codigo Desastre de unidad activo (sin cancelar ni cerrar), el mas reciente; null si no hay.</summary>
+    internal static Task<Guid?> DesastreActivoAsync(IApplicationDbContext db, Guid unidadId, CancellationToken ct) =>
+        db.CodigosActivacion.AsNoTracking()
+            .Where(c => c.UnidadLocationId == unidadId && c.Tipo == CodigoDesastre && c.CanceladoEn == null && c.CerradoEn == null)
+            .OrderByDescending(c => c.ActivadoEn).Select(c => (Guid?)c.Id).FirstOrDefaultAsync(ct);
+
+    /// <summary>Clave del catalogo de codigos para el evento con multiples victimas (CodigoActivacionTipo.Codigo).</summary>
+    public const string CodigoDesastre = "Desastre";
+
     // ---------- reconciliacion NN (P4) ----------
 
     public async Task<UrgenciasEpisodioDto> SolicitarReconciliacionAsync(Guid episodioId, Guid pacienteRealId, string motivo, bool tienePermisoReconciliar,
@@ -620,6 +676,8 @@ public sealed partial class UrgenciasEpisodioService(
             q = q.Where(e => e.Estado != EpisodioEstado.Finished && e.Estado != EpisodioEstado.Cancelled && e.Estado != EpisodioEstado.EnteredInError);
         if (filtro.Desde is DateTimeOffset desde) { var d = desde.ToUniversalTime(); q = q.Where(e => e.FechaInicio >= d); }
         if (filtro.Hasta is DateTimeOffset hasta) { var h = hasta.ToUniversalTime(); q = q.Where(e => e.FechaInicio < h); }
+        // Ola 8B-2 (N8): clave desastre del jsonb (jsonb_extract_path_text), nunca LIKE sobre el texto.
+        if (filtro.SoloDesastre) q = q.Where(e => JsonbDb.Texto(e.DatosExtraJson, UrgenciasDatosExtra.Desastre) != null);
         // Ola 4A: nivel del triaje vigente (ultimo por Secuencia).
         if (filtro.NivelMin is int nmin)
             q = q.Where(e => db.Triajes.Where(t => t.EpisodioId == e.Id).OrderByDescending(t => t.Secuencia).Select(t => (int?)t.NivelFinal).FirstOrDefault() >= nmin);
@@ -699,7 +757,9 @@ public sealed partial class UrgenciasEpisodioService(
                 atencion.GetValueOrDefault(e.Id)?.CodigosActivos ?? [],
                 UrgenciasDatosExtra.EgresoDto(e, i, atencion.GetValueOrDefault(e.Id)?.HistoriaAbiertaId, certificantes),
                 UrgenciasDatosExtra.Reconsulta(UrgenciasDatosExtra.Leer(e.DatosExtraJson)),
-                e.UnidadActualId is Guid un && unidadesObs.Contains(un));
+                e.UnidadActualId is Guid un && unidadesObs.Contains(un),
+                e.Estado == EpisodioEstado.Cancelled ? UrgenciasDatosExtra.DesviadaA(UrgenciasDatosExtra.Leer(e.DatosExtraJson)) : null,
+                UrgenciasDatosExtra.DesastreCodigoId(UrgenciasDatosExtra.Leer(e.DatosExtraJson)));
         }).ToList();
     }
 

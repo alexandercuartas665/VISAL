@@ -58,13 +58,11 @@ public sealed class UrgenciasPolicyServiceTests
         Assert.Equal(4, (await k.Politicas.GetAsync(s1)).NivelCriticoMax);
     }
 
+    /// <summary>Ola 8B-2 (U5): produccion ya no se guarda desde aqui (permitir + produccion y Borrador + produccion: Ola8B2ServicioTests).</summary>
     [Fact]
-    public async Task Combinaciones_prohibidas_y_produccion_sin_aprobar_se_rechazan()
+    public async Task Combinaciones_prohibidas_se_rechazan()
     {
         var k = NuevoKit();
-        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => k.PoliticaAsync(null, permitirNoAprobado: true, produccion: true));
-        Assert.Contains("no aprobados", ex.Message);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => k.PoliticaAsync(null, produccion: true)); // Borrador + produccion
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             k.Politicas.SaveAsync(UrgenciasPolicyDto.Defaults() with { KpiUmbralesJson = "{\"x\":5}" }));
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
@@ -110,24 +108,25 @@ public sealed class UrgenciasPolicyServiceTests
         Assert.Equal(0, await db.UrgenciasPolicies.CountAsync());
     }
 
-    /// <summary>Ajuste 2C: guardar con produccion suma el error del protocolo solo cuando la sede no tiene uno Activo aprobado.</summary>
+    /// <summary>
+    /// Ajuste 2C, desde la 8B-2 (U5) en HabilitarProduccionAsync: produccion exige un protocolo Activo aprobado que resuelva
+    /// para la sede (propio o del tenant); el de otra sede o uno sin aprobar no cuenta.
+    /// </summary>
     [Fact]
-    public async Task Guardar_con_produccion_exige_protocolo_activo_aprobado_resoluble_para_la_sede()
+    public async Task Habilitar_produccion_exige_protocolo_activo_aprobado_resoluble_para_la_sede()
     {
         var k = NuevoKit();
         var (s1, s2) = (k.Sucursal("S1"), k.Sucursal("S2"));
         var form = k.FormTriaje();
         k.Version(form, s2, ProtocoloEstado.Activo, aprobado: true);                       // de OTRA sede
         k.Version(form, s1, ProtocoloEstado.Activo, codigo: "ESI");                        // Activo sin aprobar (piloto)
-        var sin = await Assert.ThrowsAsync<InvalidOperationException>(() => k.PoliticaAsync(s1, produccion: true));
-        Assert.Contains(UrgenciasPolicyService.ErrorProduccionSinProtocolo, sin.Message);
+        var p = await k.PoliticaAsync(s1);
+        k.Aprobada(p.Id);
+        var sin = await Assert.ThrowsAsync<InvalidOperationException>(() => k.Politicas.HabilitarProduccionAsync(p.Id, true, true));
+        Assert.Equal(UrgenciasPolicyService.ErrorProduccionSinProtocolo, sin.Message);
 
         k.Version(form, null, ProtocoloEstado.Activo, version: 2, aprobado: true);          // del tenant: resuelve para S1
-        var con = await Assert.ThrowsAsync<InvalidOperationException>(() => k.PoliticaAsync(s1, produccion: true));
-        Assert.DoesNotContain(UrgenciasPolicyService.ErrorProduccionSinProtocolo, con.Message);
-        Assert.Contains("debe estar aprobada", con.Message);                                // sigue el validador (Borrador)
-        using var db = k.Nuevo();
-        Assert.Equal(0, await db.UrgenciasPolicies.CountAsync());
+        Assert.True((await k.Politicas.HabilitarProduccionAsync(p.Id, true, true)).HabilitadoProduccion);
     }
 
     /// <summary>Ajuste 2C: aprobar una politica con produccion exige protocolo Activo aprobado (sede o tenant).</summary>

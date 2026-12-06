@@ -133,8 +133,10 @@ public sealed class ProtocoloTriajeServiceTests
         await k.PoliticaAsync(null, permitirNoAprobado: true);
         Assert.Equal(ProtocoloEstado.Activo, (await k.Protocolos.ActivarAsync(seed)).Estado);
 
-        // La combinacion permitir + produccion ni siquiera se puede guardar (validador).
-        var rechazo = await Assert.ThrowsAsync<InvalidOperationException>(() => k.PoliticaAsync(sede, permitirNoAprobado: true, produccion: true));
+        // La combinacion permitir + produccion no se puede habilitar (Ola 8B-2, U5: HabilitarProduccionAsync).
+        var pSede = await k.PoliticaAsync(sede, permitirNoAprobado: true);
+        k.Aprobada(pSede.Id);
+        var rechazo = await Assert.ThrowsAsync<InvalidOperationException>(() => k.Politicas.HabilitarProduccionAsync(pSede.Id, true, true));
         Assert.Contains("no aprobados", rechazo.Message);
     }
 

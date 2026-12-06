@@ -2,17 +2,32 @@
 @using Visal.Application.Urgencias
 @using Visal.Domain.Entities
 @inject IUrgenciasEpisodioService Urg
+@inject IUrgenciasPolicyService Politicas
 
 @*
     Capa 8 Ola 3B (wireframe M2, P8): prealerta de ambulancia o remision. Sin paciente identificado se crea el NN
     provisional desde ya (decision P8 aprobada; el wireframe lo dejaba para la llegada): asi la prealerta tiene numero
     y tarjeta, y al llegar se identifica (P1) o sigue NN.
+    Ola 8B-2 (U10, D36): con saturacion Negra vigente en la unidad el servicio esta cerrado a ambulancias nuevas: se avisa,
+    se elige el hospital de la lista de la politica de la sede y "Guardar como desviada" crea la prealerta y la desvia.
 *@
 
 <div class="urg-backdrop"></div>
 <div class="urg-modal" role="dialog" data-testid="urg-prealerta-modal">
     <div class="urg-mh"><h3>Nueva prealerta</h3><button class="urg-x" @onclick="() => OnCerrar.InvokeAsync()">&times;</button></div>
     <div class="urg-mb">
+        @if (NegraVigente)
+        {
+            <div class="urg-aviso" data-testid="urg-prealerta-negra"><b>Servicio cerrado a ambulancias nuevas: desvio a hospital de red.</b>
+                La unidad esta en saturacion Negra.</div>
+            <label class="urg-campo"><span>Hospital de desvio</span>
+                <select class="form-select form-select-sm" @bind="_hospital" data-testid="urg-prealerta-hospital">
+                    <option value="">Elige el hospital...</option>
+                    @foreach (var h in _hospitales) { <option value="@h">@h</option> }
+                </select>
+                @if (_hospitales.Count == 0) { <small class="text-muted">La politica de la sede no tiene hospitales de desvio (configuracion de urgencias).</small> }
+            </label>
+        }
         <label class="urg-check"><input type="checkbox" @bind="_esNn" data-testid="urg-prealerta-nn" /> Paciente sin identificar (NN)</label>
         @if (_esNn)
         {
@@ -50,7 +65,12 @@
     <div class="urg-mf">
         @if (_error is not null) { <span class="urg-err" data-testid="urg-prealerta-error">@_error</span> }
         <button class="btn btn-light btn-sm" @onclick="() => OnCerrar.InvokeAsync()">Cerrar</button>
-        <button class="btn btn-primary btn-sm" disabled="@_ocupado" @onclick="GuardarAsync" data-testid="urg-prealerta-guardar">Crear prealerta</button>
+        @if (NegraVigente && PuedeDesviar)
+        {
+            <button class="btn btn-warning btn-sm" disabled="@(_ocupado || string.IsNullOrEmpty(_hospital))" @onclick="() => GuardarAsync(true)"
+                    data-testid="urg-prealerta-desviada">Guardar como desviada</button>
+        }
+        <button class="btn btn-primary btn-sm" disabled="@_ocupado" @onclick="() => GuardarAsync(false)" data-testid="urg-prealerta-guardar">Crear prealerta</button>
     </div>
 </div>
 
@@ -59,6 +79,10 @@
     [Parameter, EditorRequired] public Guid UnidadId { get; set; }
     [Parameter] public EventCallback OnCerrar { get; set; }
     [Parameter] public EventCallback<UrgenciasEpisodioDto> OnGuardado { get; set; }
+    /// <summary>8B-2: la unidad tiene saturacion Negra vigente (tablero).</summary>
+    [Parameter] public bool NegraVigente { get; set; }
+    /// <summary>8B-2: urgencias.admitir (el servicio lo vuelve a exigir).</summary>
+    [Parameter] public bool PuedeDesviar { get; set; }
 
     private bool _ocupado;
     private string? _error;
@@ -67,8 +91,17 @@
     private string? _nnDescripcion, _resumen, _ambEmpresa, _ambPlaca, _institucion;
     private int? _eta = 15;
     private MecanismoLlegada _mecanismo = MecanismoLlegada.AmbulanciaBasica;
+    private string _hospital = "";
+    private IReadOnlyList<string> _hospitales = [];
 
-    private async Task GuardarAsync()
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!NegraVigente) { return; }
+        try { _hospitales = (await Politicas.GetAsync(SucursalId)).HospitalesDesvio; }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+    }
+
+    private async Task GuardarAsync(bool desviar)
     {
         _error = null;
         if (string.IsNullOrWhiteSpace(_resumen)) { _error = "Escribe el resumen de la prealerta."; return; }
@@ -81,6 +114,12 @@
             var d = await Urg.PrealertarAsync(new PrealertaCmd(SucursalId, UnidadId, _esNn ? null : _paciente!.Id, _esNn, _resumen!.Trim(), _eta,
                 _mecanismo, amb ? UrgenciasUi.Vacio(_ambEmpresa) : null, amb ? UrgenciasUi.Vacio(_ambPlaca) : null,
                 _mecanismo == MecanismoLlegada.Remitido ? UrgenciasUi.Vacio(_institucion) : null, _esNn ? UrgenciasUi.Vacio(_nnDescripcion) : null));
+            if (desviar)
+            {
+                // La prealerta ya existe: si el desvio falla queda abierta en la lista y se desvia desde alli.
+                try { d = await Urg.DesviarPrealertaAsync(d.Episodio.Id, _hospital, PuedeDesviar); }
+                catch (InvalidOperationException ex) { _error = "La prealerta se creo pero no se desvio: " + ex.Message; await OnGuardado.InvokeAsync(d); return; }
+            }
             await OnGuardado.InvokeAsync(d);
         }
         catch (InvalidOperationException ex) { _error = ex.Message; }

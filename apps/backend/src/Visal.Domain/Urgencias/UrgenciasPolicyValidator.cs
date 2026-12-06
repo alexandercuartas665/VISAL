@@ -28,6 +28,37 @@ public static class UrgenciasPolicyValidator
         var umbrales = ValidarUmbralesSaturacion(policy.SaturacionAmarillaPct, policy.SaturacionRojaPct, policy.SaturacionNegraPct);
         if (umbrales is not null) { errores.Add(umbrales); }
         errores.AddRange(ValidarKpiUmbrales(policy.KpiUmbralesJson));
+        errores.AddRange(ValidarHospitalesDesvio(policy.HospitalesDesvioJson));
+        return errores;
+    }
+
+    public const int HospitalesDesvioMax = 10;
+    public const int HospitalDesvioMaxLength = 150;
+
+    /// <summary>
+    /// Ola 8B-2 (U10, N7): lista JSON de nombres de hospital: maximo 10, sin vacios ni repetidos (sin distinguir mayusculas),
+    /// maximo 150 caracteres cada uno y sin numeros de telefono (7 o mas digitos). null o vacio = valido (sin lista).
+    /// </summary>
+    public static IReadOnlyList<string> ValidarHospitalesDesvio(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) { return []; }
+        List<string?>? lista;
+        try { lista = JsonSerializer.Deserialize<List<string?>>(json); }
+        catch (JsonException) { return ["La lista de hospitales de desvio debe ser una lista de nombres."]; }
+        if (lista is null) { return []; }
+        var errores = new List<string>();
+        if (lista.Count > HospitalesDesvioMax) { errores.Add($"Registra maximo {HospitalesDesvioMax} hospitales de desvio."); }
+        if (lista.Any(h => string.IsNullOrWhiteSpace(h))) { errores.Add("Los hospitales de desvio no pueden tener nombres vacios."); }
+        var nombres = lista.Where(h => !string.IsNullOrWhiteSpace(h)).Select(h => h!.Trim()).ToList();
+        if (nombres.Count != nombres.Distinct(StringComparer.OrdinalIgnoreCase).Count()) { errores.Add("Hay hospitales de desvio repetidos."); }
+        if (nombres.Any(h => h.Length > HospitalDesvioMaxLength))
+        {
+            errores.Add($"Cada hospital de desvio admite maximo {HospitalDesvioMaxLength} caracteres.");
+        }
+        if (nombres.Any(h => h.Count(char.IsDigit) >= 7))
+        {
+            errores.Add("Los hospitales de desvio llevan solo el nombre, sin telefonos.");
+        }
         return errores;
     }
 

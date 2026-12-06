@@ -7,6 +7,7 @@ using Visal.Application.AlertasClinicas;
 using Visal.Application.Common;
 using Visal.Application.Episodios;
 using Visal.Application.GobiernoClinico;
+using Visal.Application.Tenancy;
 using Visal.Application.Tests.Common;
 using Visal.Application.Urgencias;
 using Visal.Domain.Entities;
@@ -43,11 +44,13 @@ internal sealed class UrgenciasOperacionTestKit
     public UrgenciasVencimientosService Vencimientos { get; }
     public CodigoActivacionService Codigos { get; }
     public SaturacionService Saturacion { get; }
+    /// <summary>Ola 8B-2: solo con conAutorizaciones (sin el servicio, override con politica y Negra quedan fail-closed).</summary>
+    public AutorizacionTokenService? Autorizaciones { get; }
     public KitNotifier Notifier { get; } = new();
     public IApplicationDbContextFactory Factory { get; }
 
     public UrgenciasOperacionTestKit(Guid tenantId, string dbName, InMemoryConsecutivoService? consecutivos = null,
-        IEnumerable<IUrgenciasEgresoListener>? egresoListeners = null)
+        IEnumerable<IUrgenciasEgresoListener>? egresoListeners = null, bool conAutorizaciones = false)
     {
         var opts = new DbContextOptionsBuilder<VisalDbContext>().UseInMemoryDatabase(dbName)
             .ConfigureWarnings(w => w.Ignore(InMemoryEventId.TransactionIgnoredWarning)).Options;
@@ -62,6 +65,7 @@ internal sealed class UrgenciasOperacionTestKit
         Locations = new LocationService(factory, Tenant, audit, Clock);
         Ubicaciones = new EpisodioUbicacionService(factory, Tenant, audit, Clock);
         Episodios = new EpisodioService(factory, Tenant, audit, Clock, numeros, Ubicaciones, Array.Empty<IReconciliacionNnListener>());
+        Autorizaciones = conAutorizaciones ? new AutorizacionTokenService(factory, Tenant, audit, Clock) : null;
         var registry = new AmbitoAprobacionRegistry(Array.Empty<AmbitoAprobacion>());
         var aprobacion = new AprobacionClinicaService(factory, Tenant, new UsuarioTenantActual(factory, Tenant), registry, audit, Clock);
         Politicas = new UrgenciasPolicyService(factory, Tenant, new MemoryCache(new MemoryCacheOptions()), audit, aprobacion);
@@ -69,10 +73,10 @@ internal sealed class UrgenciasOperacionTestKit
             egresoListeners, NullLogger<UrgenciasEpisodioService>.Instance);
         Tablero = new UrgenciasTableroService(factory, Clock, Politicas);
         Protocolos = new ProtocoloTriajeService(factory, Tenant, audit, Clock, aprobacion, Politicas);
-        Triaje = new TriajeService(factory, Tenant, audit, Clock, Episodios, Protocolos, Politicas, Alertas);
+        Triaje = new TriajeService(factory, Tenant, audit, Clock, Episodios, Protocolos, Politicas, Alertas, Autorizaciones);
         Codigos = new CodigoActivacionService(factory, Tenant, audit, Clock, Politicas, Alertas, Ubicaciones, Notifier,
             NullLogger<CodigoActivacionService>.Instance);
-        Saturacion = new SaturacionService(factory, Tenant, audit, Clock, Politicas, Alertas);
+        Saturacion = new SaturacionService(factory, Tenant, audit, Clock, Politicas, Alertas, Autorizaciones);
         Vencimientos = NuevoVencimientos();
     }
 

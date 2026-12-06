@@ -134,11 +134,20 @@ internal sealed class UrgenciasConfigTestKit
         return p.Id;
     }
 
-    public Task<UrgenciasPolicyDto> PoliticaAsync(Guid? sucursalId, bool permitirNoAprobado = false, bool produccion = false, int nivelCritico = 2) =>
+    /// <summary>Ola 8B-2 (U5): SaveAsync ya no cambia HabilitadoProduccion; produccion va por HabilitarProduccionAsync.</summary>
+    public Task<UrgenciasPolicyDto> PoliticaAsync(Guid? sucursalId, bool permitirNoAprobado = false, int nivelCritico = 2) =>
         Politicas.SaveAsync(UrgenciasPolicyDto.Defaults(sucursalId) with
         {
-            PermitirProtocoloNoAprobado = permitirNoAprobado, HabilitadoProduccion = produccion, NivelCriticoMax = nivelCritico,
+            PermitirProtocoloNoAprobado = permitirNoAprobado, NivelCriticoMax = nivelCritico,
         });
+
+    /// <summary>Ola 8B-2: deja la politica Aprobado directo (el ciclo de aprobacion lo prueban los tests de la Ola 2).</summary>
+    public void Aprobada(Guid policyId)
+    {
+        using var db = Nuevo();
+        db.UrgenciasPolicies.Single(p => p.Id == policyId).Estado = ProtocoloEstado.Aprobado;
+        db.SaveChanges();
+    }
 
     public const string Definicion = """
 {"niveles":[{"nivel":1,"nombre":"Rojo","color":"#dc2626","tiempoObjetivoMin":0,"reevaluacionCadaMin":0,"circuito":"Reanimacion"},

@@ -15440,6 +15440,10 @@ namespace Visal.Infrastructure.Persistence.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("habilitado_produccion");
 
+                    b.Property<string>("HospitalesDesvioJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("hospitales_desvio_json");
+
                     b.Property<string>("KpiUmbralesJson")
                         .IsRequired()
                         .HasColumnType("jsonb")

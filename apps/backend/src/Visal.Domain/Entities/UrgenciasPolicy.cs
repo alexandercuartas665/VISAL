@@ -58,4 +58,9 @@ public class UrgenciasPolicy : TenantEntity, IVersionClinicaAprobable
     /// <summary>Checklists por CodigoActivacionTipo.Codigo: { "Sepsis": [ { hito, objetivoMin, obligatorio } ] }.</summary>
     public string? CodigosChecklistJson { get; set; }
     public int TableroRefrescoSeg { get; set; } = 10;
+    /// <summary>
+    /// Ola 8B-2 (U10, D36, N7): hospitales de red a los que se desvian las ambulancias nuevas con saturacion Negra:
+    /// ["nombre", ...], maximo 10, sin repetidos ni vacios, solo nombres (sin telefonos ni datos de paciente). null = sin lista.
+    /// </summary>
+    public string? HospitalesDesvioJson { get; set; }
 }

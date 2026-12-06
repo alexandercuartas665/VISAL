@@ -18,8 +18,10 @@ public interface ITriajeService
 
     /// <summary>
     /// Nueva fila Tipo=Override: copia respuestas y NivelCalculado del vigente; cambia NivelFinal con motivo (minimo de
-    /// la politica). Con OverrideRequiereSegundoUsuario la politica rechaza (C6: la doble validacion usa el codigo de
-    /// Autorizaciones, IMP-34, aun no disponible). Reprograma la reevaluacion pendiente con la cadencia del NivelFinal (C7).
+    /// la politica). Ola 8B-2 (D22, N5): con OverrideRequiereSegundoUsuario exige cmd.CodigoAutorizacion (IMP-34, operacion
+    /// urgencias.override_triaje) generado por OTRA persona, lo consume en la misma transaccion con ref = id del triaje nuevo y
+    /// OverrideAutorizadoPorUsuarioId = quien genero el codigo (cmd.AutorizadoPorUsuarioId se ignora). Sin la regla, un paso
+    /// como antes: el codigo, si viene, se ignora y no se consume. Reprograma la reevaluacion pendiente con la cadencia del NivelFinal (C7).
     /// </summary>
     Task<TriajeDto> OverrideAsync(OverrideTriajeCmd cmd, bool tienePermisoOverride, CancellationToken ct = default);
 
@@ -50,8 +52,12 @@ public interface ITriajeService
 
 public sealed record RegistrarTriajeCmd(Guid EpisodioId, Guid ProtocoloVersionId, string RespuestasJson, Guid ProfesionalId, DateTimeOffset? OcurridoEn, TriajeTipo Tipo);
 
-/// <summary>AutorizadoPorUsuarioId se conserva para IMP-34 (quien genera el codigo); hoy siempre null (C6).</summary>
-public sealed record OverrideTriajeCmd(Guid EpisodioId, int NivelFinal, string Motivo, Guid ProfesionalId, Guid? AutorizadoPorUsuarioId);
+/// <summary>
+/// Ola 8B-2 (N5): con OverrideRequiereSegundoUsuario el autorizante sale del codigo (su generador) y AutorizadoPorUsuarioId se
+/// ignora; sin la regla se guarda tal cual (antes siempre null). CodigoAutorizacion: codigo de Autorizaciones (opcional al final).
+/// </summary>
+public sealed record OverrideTriajeCmd(Guid EpisodioId, int NivelFinal, string Motivo, Guid ProfesionalId, Guid? AutorizadoPorUsuarioId,
+    string? CodigoAutorizacion = null);
 
 /// <summary>Signo suelto (C11): valor &gt;= 0, unidad por tipo, TomadoEn no futuro ni anterior a la llegada.</summary>
 public sealed record RegistrarSignoCmd(Guid EpisodioId, SignoVitalTipo Tipo, decimal Valor, DateTimeOffset? TomadoEn, Guid ProfesionalId);

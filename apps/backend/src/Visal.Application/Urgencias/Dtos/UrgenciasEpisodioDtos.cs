@@ -40,7 +40,10 @@ public sealed record UrgenciasEpisodioDto(
     // Ola 6A (G14, D-4A-8: opcionales al final): egreso y pendientes, reconsulta D41 y si esta en una unidad de observacion (Q1 c).
     UrgenciasEgresoDto? Egreso = null,
     UrgenciasReconsultaDto? ReconsultaDe = null,
-    bool EnObservacion = false);
+    bool EnObservacion = false,
+    // Ola 8B-2 (N7, N8; opcionales al final): hospital de desvio de una prealerta desviada y codigo Desastre de la llegada.
+    string? DesviadaA = null,
+    Guid? DesastreCodigoId = null);
 
 public sealed record UrgenciasTableroContadoresDto(int Prealertas, int PendientesTriaje, int EnEspera, int EnBox, int BoxesTotal,
     int EnObservacion, int ObservacionCapacidad, int AlertasAbiertas, int CodigosActivos);
@@ -56,7 +59,9 @@ public sealed record UrgenciasTableroCardDto(Guid EpisodioId, string Numero, Epi
     int? NivelFinal, string? NivelNombre, string? NivelColor, DateTimeOffset? TriajeOcurridoEn, int? TiempoObjetivoMin, string? Circuito,
     bool ExcedeTiempoObjetivo, bool ReevaluacionVencida, DateTimeOffset? ProximaReevaluacionEn, string? BoxCodigo,
     string? MedicoTratanteNombre, bool HcAbierta, int OrdenesCount, IReadOnlyList<string> CodigosActivos,
-    bool MenorSinAcompanante, bool PacientePrivadoLibertad, bool NotificacionObligatoria);
+    bool MenorSinAcompanante, bool PacientePrivadoLibertad, bool NotificacionObligatoria,
+    // Ola 8B-2 (N8, opcional al final): la llegada quedo vinculada a un codigo Desastre (insignia).
+    bool EventoDesastre = false);
 
 public sealed record UrgenciasTableroNivelDto(int Nivel, string Nombre, string Color, int TiempoObjetivoMin, IReadOnlyList<UrgenciasTableroCardDto> Episodios);
 

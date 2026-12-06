@@ -97,6 +97,12 @@ public sealed record UrgenciasKpiCalidadDto(IReadOnlyList<UrgenciasKpiOverridePr
     decimal? OverridesDesviacionPct, KpiUmbralDto? UmbralDesviaciones, string SubtriajeNota, UrgenciasKpiSobretriajeDto Sobretriaje,
     string AvisoEtico);
 
+/// <summary>
+/// Ola 8B-2 (N7): prealertas de la unidad creadas en el periodo (n) y cuantas se desviaron a un hospital de red con
+/// saturacion Negra. Conteo sin umbral ni color.
+/// </summary>
+public sealed record UrgenciasKpiDesvioDto(int Prealertas, int Desviadas);
+
 /// <summary>Resumen de indicadores (J8: devuelve el rango efectivo aplicado, en dias de Colombia y en UTC).</summary>
 public sealed record UrgenciasKpiResumenDto(
     Guid UnidadLocationId, string UnidadNombre, DateOnly Desde, DateOnly Hasta, DateTimeOffset DesdeUtc, DateTimeOffset HastaUtc,
@@ -112,7 +118,9 @@ public sealed record UrgenciasKpiResumenDto(
     UrgenciasKpiObservacionDto Observacion,
     IReadOnlyList<UrgenciasKpiCodigoHitoDto> CodigosHitos,
     IReadOnlyList<UrgenciasKpiCodigoBundleDto> CodigosBundle,
-    UrgenciasKpiCalidadDto Calidad);
+    UrgenciasKpiCalidadDto Calidad,
+    // Ola 8B-2 (N7, opcional al final): prealertas desviadas del periodo.
+    UrgenciasKpiDesvioDto? Desvio = null);
 
 /// <summary>Claves de KpiUmbralesJson que lee la Ola 7 ({"clave":{"objetivo":n,"alerta":n}}; ausente = sin color).</summary>
 public static class UrgenciasKpiClaves

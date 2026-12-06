@@ -241,6 +241,72 @@ public sealed class DatabaseSeeder
         _logger.LogInformation("Rol 'Administrador' garantizado con todos los permisos en {N} tenant(s).", tenants.Count);
     }
 
+    // Capa 8 Ola 8 (U4, decision del USUARIO 2026-12-05): cuenta de prueba e2e SOLO en la base de desarrollo de
+    // urgencias. Rol minimo "E2E Minimo" con un unico permiso sin datos de pacientes (capacitaciones): sin permisos de
+    // Urgencias. Un rol sin ningun permiso no sirve: sin claim "perms" el menu asume permisos completos por compat.
+    // Solo crea (idempotente): si la cuenta o el rol ya existen no los toca, asi el USUARIO puede ampliar el rol en
+    // /config/roles para otras pruebas sin que el arranque lo revierta. La clave vive aqui y no se escribe en el log.
+    public const string E2EBaseDatos = "visal_urg_dev";
+    public const string E2EEmail = "e2e@visal.local";
+    public const string E2ERol = "E2E Minimo";
+    public const string E2EPermiso = "capacitaciones";
+    public const string E2ESede = "SCL";
+    internal const string E2EPassword = "E2e-PGOagKMnCDG9Q2cXjHG7-9x";
+
+    /// <summary>Crea la cuenta e2e si <paramref name="baseDatos"/> es <see cref="E2EBaseDatos"/>; en cualquier otra base no hace nada.</summary>
+    public async Task EnsureCuentaE2EAsync(string? baseDatos, CancellationToken cancellationToken = default)
+    {
+        if (!string.Equals(baseDatos, E2EBaseDatos, StringComparison.Ordinal)) { return; }
+        var tenant = await _db.Tenants.IgnoreQueryFilters()
+            .FirstOrDefaultAsync(t => t.Kind == TenantKind.Demo, cancellationToken);
+        if (tenant is null) { return; }
+        var sede = await _db.Sucursales.IgnoreQueryFilters()
+            .FirstOrDefaultAsync(s => s.TenantId == tenant.Id && s.Codigo == E2ESede && s.Activo, cancellationToken);
+        if (sede is null) { return; }
+
+        var rol = await _db.Roles.IgnoreQueryFilters()
+            .FirstOrDefaultAsync(r => r.TenantId == tenant.Id && r.Nombre == E2ERol, cancellationToken);
+        if (rol is null)
+        {
+            rol = new Rol
+            {
+                TenantId = tenant.Id,
+                Nombre = E2ERol,
+                Descripcion = "Cuenta de prueba e2e (solo desarrollo). Sin permisos de Urgencias.",
+                Activo = true
+            };
+            _db.Roles.Add(rol);
+            _db.RolPermisos.Add(new RolPermiso { TenantId = tenant.Id, RolId = rol.Id, Modulo = E2EPermiso, Ver = true });
+            await _db.SaveChangesAsync(cancellationToken);
+        }
+
+        if (await _db.PlatformUsers.IgnoreQueryFilters().AnyAsync(p => p.Email == E2EEmail, cancellationToken)) { return; }
+        var pu = new PlatformUser
+        {
+            Email = E2EEmail,
+            DisplayName = "E2E Prueba (sin permisos de urgencias)",
+            EmailVerified = true,
+            AuthProvider = "local",
+            PasswordHash = _hasher.Hash(E2EPassword),
+            Status = PlatformUserStatus.Active,
+            EsGlobal = false
+        };
+        _db.PlatformUsers.Add(pu);
+        var tu = new TenantUser
+        {
+            TenantId = tenant.Id,
+            PlatformUserId = pu.Id,
+            Email = E2EEmail,
+            TenantRole = TenantRole.Advisor,
+            Status = PlatformUserStatus.Active,
+            RolId = rol.Id
+        };
+        _db.TenantUsers.Add(tu);
+        _db.TenantUserSucursales.Add(new TenantUserSucursal { TenantId = tenant.Id, TenantUserId = tu.Id, SucursalId = sede.Id });
+        await _db.SaveChangesAsync(cancellationToken);
+        _logger.LogInformation("Cuenta e2e de desarrollo creada en {Base} (rol {Rol}, sede {Sede}).", E2EBaseDatos, E2ERol, E2ESede);
+    }
+
     // Asegura las sedes principales de Visal IPS RT (IBAGUE, NARIÑO, PASTO, POPAYAN, SANTIAGO DE CALI)
     // en el tenant demo. Desactiva las sedes legacy S001 "Sede Cali" y S002 "Sede Bogota" si existen
     // con esos nombres. Idempotente: solo agrega las que faltan, no toca otras sedes del cliente.

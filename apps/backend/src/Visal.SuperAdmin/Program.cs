@@ -171,6 +171,8 @@ else
     await seeder.EnsureAdministradorRolAsync();
     await seeder.EnsureSedesVisalAsync();
     await seeder.EnsureVisalRealUsersAsync();
+    // U4 Capa 8 Ola 8: cuenta e2e solo si la base de este arranque es la de desarrollo de urgencias.
+    await seeder.EnsureCuentaE2EAsync(db.Database.GetDbConnection().Database);
     await seeder.EnsureCatalogosPacienteDefaultAsync();
     await seeder.EnsureTipoDocumentoDefaultAsync();
     await seeder.EnsureCie11ConfigAsync();

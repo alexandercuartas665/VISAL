@@ -54,6 +54,69 @@ public sealed class DatabaseSeederPermisosTests
         Assert.Equal(ModuloCatalogo.Todos.Count - 1, permisos.Count);
     }
 
+    // U4 (Capa 8 Ola 8): cuenta e2e solo en la base de desarrollo de urgencias, rol minimo sin permisos de Urgencias.
+    private static async Task<(VisalDbContext Db, DatabaseSeeder Seeder, Sucursal Scl)> MontarConSedeAsync()
+    {
+        var (db, seeder) = Montar();
+        var tenant = await db.Tenants.SingleAsync();
+        var scl = new Sucursal { TenantId = tenant.Id, Codigo = DatabaseSeeder.E2ESede, Nombre = "SANTIAGO DE CALI", Ciudad = "CALI", Activo = true };
+        db.Sucursales.Add(scl);
+        await db.SaveChangesAsync();
+        return (db, seeder, scl);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("visal_dev")]
+    [InlineData("visal")]
+    [InlineData("VISAL_URG_DEV")]
+    public async Task Cuenta_e2e_no_se_crea_fuera_de_la_base_de_desarrollo_de_urgencias(string? baseDatos)
+    {
+        var (db, seeder, _) = await MontarConSedeAsync();
+        await seeder.EnsureCuentaE2EAsync(baseDatos);
+        Assert.False(await db.PlatformUsers.IgnoreQueryFilters().AnyAsync(p => p.Email == DatabaseSeeder.E2EEmail));
+        Assert.False(await db.Roles.IgnoreQueryFilters().AnyAsync(r => r.Nombre == DatabaseSeeder.E2ERol));
+    }
+
+    [Fact]
+    public async Task Cuenta_e2e_con_rol_minimo_sin_urgencias_y_solo_la_sede_de_cali()
+    {
+        var (db, seeder, scl) = await MontarConSedeAsync();
+        await seeder.EnsureCuentaE2EAsync(DatabaseSeeder.E2EBaseDatos);
+
+        var pu = await db.PlatformUsers.IgnoreQueryFilters().SingleAsync(p => p.Email == DatabaseSeeder.E2EEmail);
+        Assert.Null(pu.PlatformRole);
+        Assert.False(pu.EsGlobal);
+        Assert.Equal(PlatformUserStatus.Active, pu.Status);
+        var tu = await db.TenantUsers.IgnoreQueryFilters().SingleAsync(t => t.PlatformUserId == pu.Id);
+        Assert.Equal(TenantRole.Advisor, tu.TenantRole);
+        Assert.Equal([scl.Id], await db.TenantUserSucursales.IgnoreQueryFilters().Where(x => x.TenantUserId == tu.Id).Select(x => x.SucursalId).ToListAsync());
+        var rol = await db.Roles.IgnoreQueryFilters().SingleAsync(r => r.Id == tu.RolId);
+        Assert.Equal(DatabaseSeeder.E2ERol, rol.Nombre);
+        var permisos = await PermisosDeAsync(db, DatabaseSeeder.E2ERol);
+        Assert.Equal([DatabaseSeeder.E2EPermiso], permisos);
+        Assert.DoesNotContain(permisos, p => p.StartsWith("urgencias", StringComparison.Ordinal) || p.StartsWith("cfg-", StringComparison.Ordinal));
+
+        // El rol Administrador no se lo pisa (tiene rol y no es Owner).
+        await seeder.EnsureAdministradorRolAsync();
+        Assert.Equal(rol.Id, (await db.TenantUsers.IgnoreQueryFilters().SingleAsync(t => t.PlatformUserId == pu.Id)).RolId);
+    }
+
+    [Fact]
+    public async Task Cuenta_e2e_idempotente_y_no_revierte_un_rol_ampliado()
+    {
+        var (db, seeder, _) = await MontarConSedeAsync();
+        await seeder.EnsureCuentaE2EAsync(DatabaseSeeder.E2EBaseDatos);
+        var rolId = await db.Roles.IgnoreQueryFilters().Where(r => r.Nombre == DatabaseSeeder.E2ERol).Select(r => r.Id).SingleAsync();
+        db.RolPermisos.Add(new RolPermiso { TenantId = (await db.Tenants.SingleAsync()).Id, RolId = rolId, Modulo = "urgencias", Ver = true });
+        await db.SaveChangesAsync();
+
+        await seeder.EnsureCuentaE2EAsync(DatabaseSeeder.E2EBaseDatos);
+        Assert.Equal(1, await db.PlatformUsers.IgnoreQueryFilters().CountAsync(p => p.Email == DatabaseSeeder.E2EEmail));
+        Assert.Equal(1, await db.Roles.IgnoreQueryFilters().CountAsync(r => r.Nombre == DatabaseSeeder.E2ERol));
+        Assert.Equal(2, (await PermisosDeAsync(db, DatabaseSeeder.E2ERol)).Count);
+    }
+
     private sealed class SinTenant : ITenantContext
     {
         public Guid? TenantId => null;

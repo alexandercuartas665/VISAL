@@ -98,6 +98,13 @@ public sealed class UrgenciasPolicyService(
             if (faltan.Count > 0) { throw new InvalidOperationException($"Codigos que no estan en el catalogo: {string.Join(", ", faltan)}."); }
         }
 
+        // R-fix H-R-7 (C-RF-1): los tipos certificantes deben ser del catalogo del tenant (query filter).
+        if (UrgenciasPolicyValidator.LeerCertificantesTipos(dto.CertificantesTiposJson) is { Count: > 0 } tiposCert)
+        {
+            var existentes = await db.TiposProfesional.AsNoTracking().Where(t => tiposCert.Contains(t.Id)).Select(t => t.Id).ToListAsync(ct);
+            if (tiposCert.Distinct().Count() != existentes.Count) { throw new InvalidOperationException(MsgCertificantesTiposCatalogo); }
+        }
+
         var fila = await db.UrgenciasPolicies.FirstOrDefaultAsync(p => p.SucursalId == dto.SucursalId, ct);
         var nueva = fila is null;
         if (fila is null)
@@ -192,6 +199,8 @@ public sealed class UrgenciasPolicyService(
         return UrgenciasPolicyDto.Desde(fila, nombre, Origen(fila));
     }
 
+    public const string MsgCertificantesTiposCatalogo = "Algun tipo de profesional certificante no existe en el catalogo de esta empresa.";
+
     public static string MsgRolDestino(string destino) => $"El rol elegido para {destino} no existe o esta inactivo.";
 
     public const string MsgHabilitadaEnProduccion = "La politica esta habilitada en produccion: quitala de produccion antes de cambiarla.";
@@ -245,6 +254,16 @@ public sealed class UrgenciasPolicyService(
         p.RolCalidadId = d.RolCalidadId;
         p.CodigosWhatsAppDestinatariosJson = NormalizarDestinatarios(d.CodigosWhatsAppDestinatariosJson);
         p.SaturacionChecklistJson = NormalizarChecklist(d.SaturacionChecklistJson);
+        p.CertificantesTiposJson = NormalizarCertificantes(d.CertificantesTiposJson);   // R-fix H-R-7
+    }
+
+    /// <summary>R-fix H-R-7: ids en minuscula; lista vacia = null; forma invalida se deja para el validador.</summary>
+    private static string? NormalizarCertificantes(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        var lista = UrgenciasPolicyValidator.LeerCertificantesTipos(json);
+        if (lista is null) return json.Trim();
+        return lista.Count == 0 ? null : System.Text.Json.JsonSerializer.Serialize(lista.Select(g => g.ToString()));
     }
 
     /// <summary>Ola 8D (U14): nombres y telefonos recortados, tipos sin vacios; lista vacia = null; forma invalida se deja para el validador.</summary>
@@ -300,7 +319,7 @@ public sealed class UrgenciasPolicyService(
         p.NnProlongadoHoras, p.PrealertaSinLlegadaMin, p.SeguirReevaluandoEnAtencion, p.SaturacionAmarillaPct, p.SaturacionRojaPct,
         p.SaturacionNegraPct, p.SaturacionAutomatica, p.WorkerIntervaloSeg, p.NotificarCodigosWhatsApp, p.CodigosChecklistJson, p.TableroRefrescoSeg,
         p.HospitalesDesvioJson, p.ReservaTraumaMin, p.RolTrabajoSocialId, p.RolPsiquiatriaId, p.RolCalidadId,
-        DestinatariosAuditables(p.CodigosWhatsAppDestinatariosJson), p.SaturacionChecklistJson);
+        DestinatariosAuditables(p.CodigosWhatsAppDestinatariosJson), p.SaturacionChecklistJson, p.CertificantesTiposJson);
 
     private sealed record ConfiguracionPolicy(bool HabilitadoProduccion, bool PermitirProtocoloNoAprobado, int NivelCriticoMax,
         int CriticoSinUbicacionMin, bool OrdenNivelesAscendente, string KpiUmbralesJson, bool OverrideRequiereSegundoUsuario, int OverrideMinChars,
@@ -308,7 +327,7 @@ public sealed class UrgenciasPolicyService(
         decimal SaturacionAmarillaPct, decimal SaturacionRojaPct, decimal SaturacionNegraPct, bool SaturacionAutomatica, int WorkerIntervaloSeg,
         bool NotificarCodigosWhatsApp, string? CodigosChecklistJson, int TableroRefrescoSeg, string? HospitalesDesvioJson,
         int? ReservaTraumaMin, Guid? RolTrabajoSocialId, Guid? RolPsiquiatriaId, Guid? RolCalidadId, string? CodigosWhatsAppDestinatarios,
-        string? SaturacionChecklistJson);
+        string? SaturacionChecklistJson, string? CertificantesTiposJson);
 
     private void Guardar(Guid tid, string key, UrgenciasPolicyDto dto)
     {

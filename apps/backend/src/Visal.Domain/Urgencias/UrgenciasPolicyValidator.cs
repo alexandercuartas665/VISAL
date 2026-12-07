@@ -33,6 +33,7 @@ public static class UrgenciasPolicyValidator
         if (reserva is not null) { errores.Add(reserva); }
         errores.AddRange(ValidarDestinatariosWhatsApp(policy.CodigosWhatsAppDestinatariosJson));
         errores.AddRange(ValidarSaturacionChecklist(policy.SaturacionChecklistJson));
+        errores.AddRange(ValidarCertificantesTipos(policy.CertificantesTiposJson));
         return errores;
     }
 
@@ -168,6 +169,42 @@ public static class UrgenciasPolicyValidator
                 mapa[nivel] = items;
             }
             return mapa;
+        }
+        catch (JsonException) { return null; }
+    }
+
+    public const int CertificantesTiposMax = 20;
+
+    /// <summary>
+    /// R-fix H-R-7 (Q-RF-1): lista JSON de ids de TipoProfesional: maximo 20 y sin repetidos. null o vacio = valido (nadie
+    /// certifica). Que los tipos sean del tenant lo valida el servicio (necesita BD).
+    /// </summary>
+    public static IReadOnlyList<string> ValidarCertificantesTipos(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) { return []; }
+        var lista = LeerCertificantesTipos(json);
+        if (lista is null) { return ["Los tipos de profesional certificantes deben ser una lista de tipos del catalogo."]; }
+        var errores = new List<string>();
+        if (lista.Count > CertificantesTiposMax) { errores.Add($"Elige maximo {CertificantesTiposMax} tipos de profesional certificantes."); }
+        if (lista.Count != lista.Distinct().Count()) { errores.Add("Hay tipos de profesional certificantes repetidos."); }
+        return errores;
+    }
+
+    /// <summary>R-fix H-R-7: ids de la lista; null si el JSON no es una lista de ids validos.</summary>
+    public static IReadOnlyList<Guid>? LeerCertificantesTipos(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) { return []; }
+        try
+        {
+            var crudos = JsonSerializer.Deserialize<List<string?>>(json);
+            if (crudos is null) { return []; }
+            var ids = new List<Guid>();
+            foreach (var c in crudos)
+            {
+                if (!Guid.TryParse(c, out var g) || g == Guid.Empty) { return null; }
+                ids.Add(g);
+            }
+            return ids;
         }
         catch (JsonException) { return null; }
     }

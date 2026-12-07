@@ -684,6 +684,51 @@ public sealed class UrgenciasKpiServiceTests
         Assert.Equal(UrgenciasKpiService.Encabezado + "\r\nx;y\r\n", Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3));
     }
 
+    // ---------- R-fix H-R-14 (D46): fallecidos al llegar aparte ----------
+
+    [Fact]
+    public async Task RF_H_R_14_fallecidos_al_llegar_aparte_en_mortalidad_y_fuera_de_los_tiempos()
+    {
+        var m = await MontarAsync();
+        const string alLlegar = """{"fallecimiento":{"causaCodigo":"PB00","fallecidoAlLlegar":true}}""";
+        const string enAtencion = """{"fallecimiento":{"causaCodigo":"BA41","fallecidoAlLlegar":false}}""";
+        // Fallecido al llegar: triaje y medico sembrados igual (no deben contar), estancia de 10 min.
+        var muerto = Ep(m, T, EpisodioEstado.Finished, EpisodioTipoEgreso.Fallecimiento, T.AddMinutes(10), alLlegar);
+        Triaje(m, muerto, T.AddMinutes(1), 1, 0);
+        Medico(m, muerto, T.AddMinutes(2));
+        // Fallecido en atencion (60 min) y dos altas (120 y 180 min): todos entran a los tiempos.
+        var fa = Ep(m, T, EpisodioEstado.Finished, EpisodioTipoEgreso.Fallecimiento, T.AddMinutes(60), enAtencion);
+        Triaje(m, fa, T.AddMinutes(20), 2, 10);
+        var a1 = Ep(m, T, EpisodioEstado.Finished, EpisodioTipoEgreso.AltaMedica, T.AddMinutes(120));
+        Triaje(m, a1, T.AddMinutes(30), 2, 10);
+        Ep(m, T, EpisodioEstado.Finished, EpisodioTipoEgreso.AltaMedica, T.AddMinutes(180));
+
+        var r = await ResumenAsync(m);
+
+        Assert.Equal(4, r.Llegados);
+        Assert.Equal(new UrgenciasKpiMortalidadDto(4, 2, 1, 33.3m), r.Mortalidad);   // (2 - 1) / (4 - 1)
+        Assert.Equal(new KpiTiempoDto(3, 120m, 180m), r.Estancia.General);            // sin los 10 min del fallecido al llegar
+        Assert.Equal(new KpiTiempoDto(1, 60m, 60m), Assert.Single(r.Estancia.PorTipo, t => t.Tipo == EpisodioTipoEgreso.Fallecimiento).Tiempo);
+        Assert.Equal(2, r.LlegadaTriaje.N);                                            // 20 y 30 min; no el de 1 min
+        Assert.Equal(20m, r.LlegadaTriaje.P50);
+        Assert.Equal(0, r.TriajeMedico.AtendidosSinTriaje);
+        Assert.DoesNotContain(r.TriajeMedico.Niveles, n => n.Nivel == 1);
+
+        var csv = UrgenciasKpiCsv.Lineas(r).ToList();
+        Assert.Contains(csv, l => l.StartsWith("15.1;Mortalidad - fallecidos al llegar;;no entran a los tiempos;1;", StringComparison.Ordinal));
+        Assert.Contains(csv, l => l.StartsWith("15.1;Mortalidad sin los fallecidos al llegar;;", StringComparison.Ordinal) && l.Contains(";33,3;"));
+        Assert.Contains(csv, l => l.StartsWith("15.1;" + UrgenciasKpiMortalidadDto.LineaFueraDeTiempos + ";", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task RF_H_R_14_sin_egresos_la_mortalidad_queda_sin_dato()
+    {
+        var m = await MontarAsync();
+        Ep(m, T);
+        var r = await ResumenAsync(m);
+        Assert.Equal(new UrgenciasKpiMortalidadDto(0, 0, 0, null), r.Mortalidad);
+    }
+
     private static async IAsyncEnumerable<string> Lineas2(params string[] l)
     {
         foreach (var x in l) { await Task.Yield(); yield return x; }

@@ -8,7 +8,11 @@ namespace Visal.Application.Urgencias;
 /// Capa 8 Ola 6A (G15): datos del egreso SIN columna en doc 3, guardados en Episodio.DatosExtraJson (la bolsa de
 /// extensiones por tipo de la 8.1) con ActualizarDatosExtraAsync(db). Claves de primer nivel (la 8.1 mezcla por clave):
 /// - "egreso":                 { cerradoPor, nota, autorizacionMenorDocumentoId, documentoResponsabilidadId }
-/// - "fallecimiento":          { causaCodigo, causaNombre, certificanteProfesionalId, certificadoDane, causaSospechosa, fallecidoAlLlegar }
+/// - "fallecimiento":          { causaCodigo, causaNombre, certificanteProfesionalId, certificadoDane, causaSospechosa, fallecidoAlLlegar,
+///                               comunicacionFamilia: { hora, receptorNombre, receptorParentesco, comunicadoPorProfesionalId, nota,
+///                                                      registradoPor, registradoEn }   (R-fix R07.5)
+///                               entregaCuerpo: { hora, recibeNombre, recibeDocumento, recibeCalidad, autorizacionJudicial, nota,
+///                                                registradoPor, registradoEn } }   (R-fix D50)
 /// - "pendientes":             { avisoAutoridadMenor, reporteViolencia }   (solo con el episodio cerrado; G6/G8)
 /// - "avisosAutoridad":        [ { motivo, canal, radicado, hora, nota, porUsuarioId, registradoEn } ]   (append; D37/D25)
 /// - "evaluacionPsiquiatrica": { en, porUsuarioId, historiaClinicaId, nota }   (D26)
@@ -74,10 +78,51 @@ internal static class UrgenciasDatosExtra
             ? new UrgenciasEvaluacionPsiquiatricaDto(en, G(e["porUsuarioId"]), G(e["historiaClinicaId"]), S(e["nota"]))
             : null;
 
-    public static UrgenciasReconsultaDto? Reconsulta(JsonObject o) =>
+    /// <summary>R-fix O-R-8: con la nota, quien y cuando de la marca; el nombre y el resumen los completa el servicio.</summary>
+    public static UrgenciasReconsultaDto? Reconsulta(JsonObject o, IReadOnlyDictionary<Guid, string>? usuarios = null) =>
         o[ReconsultaDe] is JsonObject r && G(r["episodioId"]) is Guid id && D(r["cerradoEn"]) is DateTimeOffset en
-            ? new UrgenciasReconsultaDto(id, S(r["numero"]) ?? "", en, G(r["sucursalId"]) ?? Guid.Empty, BN(r["mismaCausa"]))
+            ? new UrgenciasReconsultaDto(id, S(r["numero"]) ?? "", en, G(r["sucursalId"]) ?? Guid.Empty, BN(r["mismaCausa"]),
+                S(r["mismaCausaNota"]), G(r["mismaCausaPor"]), D(r["mismaCausaEn"]),
+                G(r["mismaCausaPor"]) is Guid por && usuarios is not null ? usuarios.GetValueOrDefault(por) : null)
             : null;
+
+    public const string ComunicacionFamilia = "comunicacionFamilia";
+    public const string EntregaCuerpo = "entregaCuerpo";
+
+    /// <summary>R-fix R07.5: comunicacion a la familia; sin verReceptores el nombre del receptor no viaja (C-RF-3).</summary>
+    public static UrgenciasComunicacionFamiliaDto? Comunicacion(JsonObject? fo, IReadOnlyDictionary<Guid, string> profesionales, bool verReceptores) =>
+        fo?[ComunicacionFamilia] is JsonObject c && D(c["hora"]) is DateTimeOffset hora && G(c["comunicadoPorProfesionalId"]) is Guid prof
+            ? new UrgenciasComunicacionFamiliaDto(hora, verReceptores ? S(c["receptorNombre"]) : null, S(c["receptorParentesco"]) ?? "", prof,
+                profesionales.GetValueOrDefault(prof), S(c["nota"]), G(c["registradoPor"]), D(c["registradoEn"]) ?? hora)
+            : null;
+
+    /// <summary>R-fix D50: entrega del cuerpo; sin verReceptores ni el nombre ni el documento viajan (C-RF-3).</summary>
+    public static UrgenciasEntregaCuerpoDto? Entrega(JsonObject? fo, bool verReceptores) =>
+        fo?[EntregaCuerpo] is JsonObject x && D(x["hora"]) is DateTimeOffset hora
+            ? new UrgenciasEntregaCuerpoDto(hora, verReceptores ? S(x["recibeNombre"]) : null, verReceptores ? S(x["recibeDocumento"]) : null,
+                Enum.TryParse<EntregaCuerpoCalidad>(S(x["recibeCalidad"]), out var cal) ? cal : EntregaCuerpoCalidad.Otro,
+                S(x["autorizacionJudicial"]), S(x["nota"]), G(x["registradoPor"]), D(x["registradoEn"]) ?? hora)
+            : null;
+
+    /// <summary>R-fix D50: el episodio tiene registrada la entrega del cuerpo.</summary>
+    public static bool TieneEntrega(JsonObject o) => o[Fallecimiento] is JsonObject fo && fo[EntregaCuerpo] is JsonObject;
+
+    /// <summary>R-fix: ids de usuario y de profesional que el DTO del episodio necesita nombrar (una consulta por lote cada uno).</summary>
+    public static (IEnumerable<Guid?> Usuarios, IEnumerable<Guid?> Profesionales) IdsANombrar(JsonObject o)
+    {
+        var usuarios = new List<Guid?>();
+        var profesionales = new List<Guid?>();
+        usuarios.AddRange(Avisos(o).Select(a => a.PorUsuarioId));
+        usuarios.Add(Evaluacion(o)?.PorUsuarioId);
+        if (o[ReconsultaDe] is JsonObject r) usuarios.Add(G(r["mismaCausaPor"]));
+        if (o[Fallecimiento] is JsonObject fo)
+        {
+            profesionales.Add(G(fo["certificanteProfesionalId"]));
+            if (fo[ComunicacionFamilia] is JsonObject c) { usuarios.Add(G(c["registradoPor"])); profesionales.Add(G(c["comunicadoPorProfesionalId"])); }
+            if (fo[EntregaCuerpo] is JsonObject x) usuarios.Add(G(x["registradoPor"]));
+        }
+        return (usuarios, profesionales);
+    }
 
     /// <summary>Ola 8B-2 (N7): hospital al que se desvio la prealerta; null si no se desvio.</summary>
     public static string? DesviadaA(JsonObject o) => o[Desvio] is JsonObject d ? S(d["hospital"]) : null;
@@ -106,14 +151,16 @@ internal static class UrgenciasDatosExtra
     }
 
     /// <summary>Egreso y pendientes para el DTO (G14), calculados desde el episodio, su ingreso y la HC abierta.</summary>
-    public static UrgenciasEgresoDto EgresoDto(Episodio e, UrgenciasIngreso? i, Guid? hcAbiertaId, IReadOnlyDictionary<Guid, string> profesionales)
+    public static UrgenciasEgresoDto EgresoDto(Episodio e, UrgenciasIngreso? i, Guid? hcAbiertaId, IReadOnlyDictionary<Guid, string> profesionales,
+        IReadOnlyDictionary<Guid, string>? usuarios = null, bool verReceptores = false)
     {
         var o = Leer(e.DatosExtraJson);
         var terminal = e.Estado is EpisodioEstado.Finished or EpisodioEstado.Cancelled or EpisodioEstado.EnteredInError;
         UrgenciasFallecimientoDto? f = null;
         if (o[Fallecimiento] is JsonObject fo && G(fo["certificanteProfesionalId"]) is Guid cert)
             f = new UrgenciasFallecimientoDto(S(fo["causaCodigo"]) ?? "", S(fo["causaNombre"]) ?? "", cert, profesionales.GetValueOrDefault(cert),
-                S(fo["certificadoDane"]), B(fo["causaSospechosa"]), B(fo["fallecidoAlLlegar"]));
+                S(fo["certificadoDane"]), B(fo["causaSospechosa"]), B(fo["fallecidoAlLlegar"]),
+                Comunicacion(fo, profesionales, verReceptores), Entrega(fo, verReceptores));
         var avisos = Avisos(o);
         var evaluacion = Evaluacion(o);
         var eg = o[Egreso] as JsonObject;
@@ -138,6 +185,6 @@ internal static class UrgenciasDatosExtra
             if (hcAbiertaId is not null) pendientes.Add(PendHcAbierta);
         }
         return new UrgenciasEgresoDto(e.TipoEgreso, e.DestinoEgreso, e.FechaFin, eg is null ? null : S(eg["nota"]), f, avisos, evaluacion, pendientes,
-            eg is null ? null : G(eg["autorizacionMenorDocumentoId"]), eg is null ? null : G(eg["documentoResponsabilidadId"]));
+            eg is null ? null : G(eg["autorizacionMenorDocumentoId"]), eg is null ? null : G(eg["documentoResponsabilidadId"]), usuarios);
     }
 }

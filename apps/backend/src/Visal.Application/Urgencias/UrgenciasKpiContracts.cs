@@ -150,7 +150,18 @@ public sealed record UrgenciasKpiResumenDto(
     IReadOnlyList<UrgenciasKpiCodigoBundleDto> CodigosBundle,
     UrgenciasKpiCalidadDto Calidad,
     // Ola 8B-2 (N7, opcional al final): prealertas desviadas del periodo.
-    UrgenciasKpiDesvioDto? Desvio = null);
+    UrgenciasKpiDesvioDto? Desvio = null,
+    // R-fix H-R-14 (opcional al final): mortalidad con los fallecidos al llegar aparte.
+    UrgenciasKpiMortalidadDto? Mortalidad = null);
+
+/// <summary>
+/// R-fix H-R-14 (D46): egresos del periodo, fallecidos, de ellos fallecidos al llegar y mortalidad sin ellos
+/// ((fallecidos - al llegar) / (egresos - al llegar), %). Los fallecidos al llegar tampoco entran a los tiempos. Sin umbral.
+/// </summary>
+public sealed record UrgenciasKpiMortalidadDto(int Egresos, int Fallecidos, int FallecidosAlLlegar, decimal? MortalidadSinAlLlegarPct)
+{
+    public const string LineaFueraDeTiempos = "Fallecidos al llegar (no entran al calculo)";
+}
 
 /// <summary>Claves de KpiUmbralesJson que lee la Ola 7 ({"clave":{"objetivo":n,"alerta":n}}; ausente = sin color).</summary>
 public static class UrgenciasKpiClaves

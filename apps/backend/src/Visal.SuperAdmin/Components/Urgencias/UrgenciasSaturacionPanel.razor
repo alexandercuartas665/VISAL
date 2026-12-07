@@ -21,7 +21,7 @@
             <dd><span class="urg-chip" style="@UrgenciasUi.EstiloSaturacion(Vigente?.Nivel)" data-testid="urg-sat-vigente">@UrgenciasUi.Saturacion(Vigente?.Nivel)</span>
                 @if (Vigente is { } v)
                 {
-                    <small class="text-muted"> desde @UrgenciasUi.Hora(v.Inicio) @(v.Automatico ? "(calculo automatico)" : "(declarada)")</small>
+                    <small class="text-muted" data-testid="urg-sat-vigente-por"> desde @UrgenciasUi.Hora(v.Inicio) @(v.Automatico ? "(calculo automatico)" : "(declarada" + UrgenciasUi.Por(_historial.FirstOrDefault(h => h.Id == v.Id)?.DeclaradoPorNombre) + ")")</small>
                 }
             </dd>
             @if (Calculo is { } c)
@@ -99,7 +99,7 @@
         else
         {
             <table class="table table-sm urg-tbl" style="margin:0">
-                <thead><tr><th>Nivel</th><th>Desde</th><th>Hasta</th><th>Ocupacion</th><th>Origen</th><th>Motivo</th></tr></thead>
+                <thead><tr><th>Nivel</th><th>Desde</th><th>Hasta</th><th>Ocupacion</th><th>Declarado por</th><th>Motivo</th></tr></thead>
                 <tbody>
                     @foreach (var h in _historial)
                     {
@@ -108,7 +108,8 @@
                             <td>@UrgenciasUi.Hora(h.Inicio)</td>
                             <td>@(h.Fin is null ? "vigente" : UrgenciasUi.Hora(h.Fin))</td>
                             <td>@h.OcupacionPctInicio.ToString("0.#")%</td>
-                            <td>@(h.Automatico ? "Automatico" : "Declarada")</td>
+                            @* R-fix H-R-8: quien lo declaro; el que levanto un nivel es quien declaro el siguiente. *@
+                            <td data-testid="urg-sat-declarado-por">@(h.Automatico ? "Automatico" : h.DeclaradoPorNombre ?? "Declarada")</td>
                             <td>@h.Motivo</td>
                         </tr>
                     }

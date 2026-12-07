@@ -114,6 +114,16 @@ else
                                 <UrgenciasChips Card="o" NombresCodigo="NombresCodigo" />
                             </div>
                         }
+                        else if (b.CuerpoPendiente is { } cp)
+                        {
+                            @* R-fix D50: box retenido hasta la entrega del cuerpo; sin acciones clinicas ni datos de quien recibe. *@
+                            <div style="cursor:pointer" @onclick="() => OnAbrir.InvokeAsync(cp.EpisodioId)" data-testid="urg-box-cuerpo">
+                                <div class="urg-card-nom">Fallecido - pendiente de entrega del cuerpo</div>
+                                <div class="urg-card-num">@cp.Numero</div>
+                                <div class="urg-card-pie"><span>Fallecimiento @UrgenciasUi.Hora(cp.FallecidoEn)</span></div>
+                                @if (cp.CausaSospechosa) { <span class="urg-chip urg-chip-alerta">causa sospechosa</span> }
+                            </div>
+                        }
                         else if (b.Estado == LocationEstado.Disponible && Permisos.Ubicar && SinBox.Count > 0)
                         {
                             <select class="form-select form-select-sm" value="" @onchange="e => UbicarAsync(b.LocationId, e)" disabled="@_ocupado" data-testid="urg-ubicar">
@@ -132,7 +142,17 @@ else
 
         <div class="urg-col" data-testid="urg-col-observacion">
             <div class="urg-col-h"><span>Observacion</span><span title="En observacion / capacidad">@Tablero.Contadores.EnObservacion / @Tablero.Contadores.ObservacionCapacidad</span></div>
-            @if (Tablero.Observacion.Count == 0)
+            @foreach (var cp in Tablero.CuerposPendientesObservacion ?? [])
+            {
+                @* R-fix D50: box de observacion retenido hasta la entrega del cuerpo. *@
+                <div class="urg-card" @onclick="() => OnAbrir.InvokeAsync(cp.EpisodioId)" data-testid="urg-card-obs-cuerpo">
+                    <div class="urg-card-num">@cp.Numero - @cp.BoxCodigo</div>
+                    <div class="urg-card-nom">Fallecido - pendiente de entrega del cuerpo</div>
+                    <div class="urg-card-pie"><span>Fallecimiento @UrgenciasUi.Hora(cp.FallecidoEn)</span></div>
+                    @if (cp.CausaSospechosa) { <span class="urg-chip urg-chip-alerta">causa sospechosa</span> }
+                </div>
+            }
+            @if (Tablero.Observacion.Count == 0 && (Tablero.CuerposPendientesObservacion ?? []).Count == 0)
             {
                 <div class="urg-col-vacia">@(Tablero.Contadores.ObservacionCapacidad == 0 ? "La sede no tiene unidad de observacion." : "Nadie en observacion.")</div>
             }

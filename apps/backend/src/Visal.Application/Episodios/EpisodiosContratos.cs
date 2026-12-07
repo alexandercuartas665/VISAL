@@ -55,8 +55,13 @@ public sealed record AbrirEpisodioCmd(Guid PacienteId, EpisodioTipo Tipo, Guid S
     bool EsTraspaso = false);
 
 public sealed record CambiarEstadoEpisodioCmd(Guid EpisodioId, EpisodioEstado NuevoEstado, string? Motivo);
+/// <summary>
+/// IMP-100 (R-fix de Urgencias, D50; tercera excepcion declarada de la 8.1): ConservarUbicacion = true cierra el episodio
+/// sin liberar el box ocupado (queda Ocupada con la ubicacion abierta hasta la entrega del cuerpo). Solo con egreso
+/// Fallecimiento; la guarda vive aqui (CerrarAsync rechaza otro egreso). Default false: el cierre comun no cambia.
+/// </summary>
 public sealed record CerrarEpisodioCmd(Guid EpisodioId, EpisodioTipoEgreso TipoEgreso, string? DestinoEgreso,
-    DateTimeOffset? FechaFin, string? Nota, bool SaltarLimpieza);
+    DateTimeOffset? FechaFin, string? Nota, bool SaltarLimpieza, bool ConservarUbicacion = false);
 public sealed record CancelarEpisodioCmd(Guid EpisodioId, string Motivo);
 public sealed record AnularEpisodioCmd(Guid EpisodioId, string Motivo);
 public sealed record ReabrirEpisodioCmd(Guid EpisodioId, string Motivo);

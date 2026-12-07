@@ -237,6 +237,9 @@ public sealed class EpisodioService(
         "El egreso a hospitalizacion lo registra el ingreso a cama del paciente; no se cierra con un egreso comun.";
     /// <summary>Cierre de la Ola 8, C2 (O-C1-1): el ingreso a cama solo cierra con el egreso Hospitalizacion.</summary>
     public const string MsgIngresoCamaSoloHospitalizacion = "El cierre por ingreso a cama usa el egreso Hospitalizacion.";
+    /// <summary>IMP-100 (D50): conservar el box al cerrar es solo para el fallecimiento.</summary>
+    public const string MsgConservarUbicacionSoloFallecimiento = "Conservar la ubicacion al cerrar solo aplica al egreso por fallecimiento.";
+    public const string MsgConservarUbicacionSinLimpieza = "Si se conserva la ubicacion no se puede pedir dejarla disponible sin limpieza.";
     public const string MsgIngresoCamaHijoInvalido =
         "El episodio de hospitalizacion indicado no es un hijo abierto de este episodio de urgencias.";
 
@@ -262,6 +265,10 @@ public sealed class EpisodioService(
         if (errEgreso is not null) throw new InvalidOperationException(errEgreso);
         if (cmd.SaltarLimpieza && !tienePermisoSaltarLimpieza)
             throw new InvalidOperationException("Liberar el recurso sin limpieza requiere el permiso de saltar limpieza.");
+        // IMP-100 (D50): la guarda de la tercera excepcion vive en la 8.1.
+        if (cmd.ConservarUbicacion && cmd.TipoEgreso != EpisodioTipoEgreso.Fallecimiento)
+            throw new InvalidOperationException(MsgConservarUbicacionSoloFallecimiento);
+        if (cmd.ConservarUbicacion && cmd.SaltarLimpieza) throw new InvalidOperationException(MsgConservarUbicacionSinLimpieza);
         if (hijoIngresoCamaId is Guid hijoId) await ValidarExcepcionIngresoCamaAsync(db, e, hijoId, ct);
         else await ValidarSinHijosAbiertosAsync(db, e.Id, ct);
 
@@ -269,16 +276,25 @@ public sealed class EpisodioService(
         if (fin < e.FechaInicio)
             throw new InvalidOperationException("La fecha de cierre no puede ser anterior al inicio del episodio.");
         var anterior = e.Estado;
-        await LiberarSiUbicadoAsync(db, e, UbicacionMotivo.Egreso, cmd.Nota, cmd.SaltarLimpieza, tienePermisoSaltarLimpieza, ct);
+        // IMP-100 (D50): con ConservarUbicacion el box ocupado (no una reserva) queda Ocupada y la ubicacion abierta; sin box
+        // ocupado no hay nada que conservar y el cierre sigue como siempre.
+        Guid? conservada = cmd.ConservarUbicacion
+            ? await db.EpisodioUbicaciones.Where(u => u.EpisodioId == e.Id && u.Hasta == null && !u.EsReserva).Select(u => (Guid?)u.LocationId).FirstOrDefaultAsync(ct)
+            : null;
+        if (conservada is null)
+            await LiberarSiUbicadoAsync(db, e, UbicacionMotivo.Egreso, cmd.Nota, cmd.SaltarLimpieza, tienePermisoSaltarLimpieza, ct);
         await CerrarParticipantesAsync(db, e.Id, fin, ct);
         e.Estado = EpisodioEstado.Finished;
         e.FechaFin = fin;
         e.TipoEgreso = cmd.TipoEgreso;
         e.DestinoEgreso = string.IsNullOrWhiteSpace(cmd.DestinoEgreso) ? null : cmd.DestinoEgreso.Trim();
         // IMP-98: la excepcion queda en la misma fila (sin PHI: solo el id del hijo). El cierre comun no cambia de forma.
+        // IMP-100: si se conservo el box queda en la misma fila (solo el id del recurso).
         object nuevo = hijoIngresoCamaId is Guid hijo
             ? new { Estado = e.Estado.ToString(), TipoEgreso = cmd.TipoEgreso.ToString(), e.DestinoEgreso, FechaFin = fin, ExcepcionIngresoCama = true, EpisodioHijoId = hijo }
-            : new { Estado = e.Estado.ToString(), TipoEgreso = cmd.TipoEgreso.ToString(), e.DestinoEgreso, FechaFin = fin };
+            : conservada is Guid box
+                ? new { Estado = e.Estado.ToString(), TipoEgreso = cmd.TipoEgreso.ToString(), e.DestinoEgreso, FechaFin = fin, ConservaUbicacion = true, LocationId = box }
+                : new { Estado = e.Estado.ToString(), TipoEgreso = cmd.TipoEgreso.ToString(), e.DestinoEgreso, FechaFin = fin };
         audit.Auditar(db, tenant, "episodio.cerrar", nameof(Episodio), e.Id,
             new { Estado = anterior.ToString() }, nuevo, tenantId, cmd.Nota);
         await db.SaveChangesAsync(ct);

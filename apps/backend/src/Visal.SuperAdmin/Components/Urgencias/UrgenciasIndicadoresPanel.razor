@@ -70,6 +70,15 @@
                         @Fila("Estancia llegada a egreso (p75)", _r.Estancia.P75Min, " min", $"p50 {UrgenciasKpiUi.Minutos(_r.Estancia.General.P50)}")
                         @Fila("Estancia en observacion (p75)", _r.Observacion.EstanciaP75Min, " min",
                             _r.Observacion.SedeConObservacion ? $"{_r.Observacion.Pasaron} pasaron por observacion" : "La sede no tiene unidad de observacion.")
+                        @if (_r.Mortalidad is { } mo)
+                        {
+                            @* R-fix H-R-14 (D46): mortalidad con los fallecidos al llegar aparte; sin umbral *@
+                            <tr data-testid="urg-kpi-mortalidad" title="Conteo sin umbral: (fallecidos - fallecidos al llegar) / (egresos - fallecidos al llegar).">
+                                <td>Mortalidad sin los fallecidos al llegar</td><td><strong>@UrgenciasKpiUi.Num(mo.MortalidadSinAlLlegarPct, " %")</strong></td>
+                                <td>@(mo.Egresos - mo.FallecidosAlLlegar)</td><td>Sin umbral</td><td></td>
+                                <td class="urg-kpi-det">@mo.Fallecidos fallecidos de @mo.Egresos egresos; de ellos @mo.FallecidosAlLlegar fallecidos al llegar</td>
+                            </tr>
+                        }
                         @if (_r.Desvio is { } dv)
                         {
                             <tr data-testid="urg-kpi-desviadas" title="Conteo sin umbral: prealertas desviadas a un hospital de la red con la unidad en Negra.">
@@ -79,6 +88,12 @@
                         }
                     </tbody>
                 </table>
+                @if (_r.Mortalidad is { FallecidosAlLlegar: > 0 } mf)
+                {
+                    <div class="urg-kpi-nota" data-testid="urg-kpi-fallecidos-al-llegar">
+                        @UrgenciasKpiMortalidadDto.LineaFueraDeTiempos: @mf.FallecidosAlLlegar (llegada a triaje, triaje a medico y estancia).
+                    </div>
+                }
             </div>
 
             <div class="urg-sec">

@@ -60,7 +60,7 @@
                         <td>@x.PacienteNombre @if (UrgenciasUi.ChipNn(x.Episodio.EsNn, x.NnReconciliadoEn) is { } nn) { <span class="urg-chip urg-chip-nn">@nn</span> }
                             @if (x.DesastreCodigoId is not null) { <span class="urg-chip urg-chip-alerta" data-testid="urg-chip-desastre">Desastre</span> }</td>
                         <td>@x.TipoDocumento @x.NumeroDocumento</td>
-                        <td data-testid="urg-lista-estado">@(x.DesviadaA is { } h ? UrgenciasEpisodioService.MotivoDesvio(h) : UrgenciasUi.Estado(x.Episodio.Estado))</td>
+                        <td data-testid="urg-lista-estado">@UrgenciasUi.EstadoDe(x)</td>
                         <td>@if (x.Nivel is { } n) { <span class="urg-chip" style="@UrgenciasUi.EstiloChip(n.Color, n.Abreviado)">@UrgenciasUi.TextoChip(n.NivelFinal, n.Nombre, n.Abreviado)</span> }</td>
                         <td>@UrgenciasUi.FechaHora(x.Ingreso.LlegadaEn ?? x.Ingreso.PrealertaEn)</td>
                         <td>@x.BoxCodigo</td>

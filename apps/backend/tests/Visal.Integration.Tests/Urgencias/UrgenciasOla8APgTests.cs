@@ -79,13 +79,22 @@ public sealed class UrgenciasOla8APgTests(EpisodiosPgFixture fx) : IClassFixture
         var (suc, unidad, _, pac) = await fx.SembrarAsync(m.S, 1);
         var ep = (await m.Urgencias.RegistrarLlegadaAsync(new LlegadaCmd(null, suc, unidad, pac[0], false, null, "Dolor toracico",
             MecanismoLlegada.Espontaneo, null, null, null, null, false, false, null))).Episodio.Id;
-        Guid enSede, otraSede;
+        Guid enSede, otraSede, otroTipoSede;
         await using (var c = fx.NewContext(m.S.TenantId))
         {
             var nombre = await c.Sucursales.Where(s => s.Id == suc).Select(s => s.Nombre).SingleAsync();
-            var a = new Profesional { TenantId = m.S.TenantId, NumeroDocumento = "8A-CERT-1", NombreCompleto = "MEDICO SEDE" };
-            var b = new Profesional { TenantId = m.S.TenantId, NumeroDocumento = "8A-CERT-2", NombreCompleto = "MEDICO OTRA" };
-            c.Profesionales.AddRange(a, b);
+            // R-fix H-R-7: tipo certificante en la politica (columna jsonb certificantes_tipos_json) y en ambos profesionales;
+            // un tercero de la sede con otro tipo no entra a la lista.
+            var tipo = new TipoProfesional { TenantId = m.S.TenantId, Nombre = "MEDICO 8A" };
+            var otroTipo = new TipoProfesional { TenantId = m.S.TenantId, Nombre = "ENFERMERIA 8A" };
+            c.TiposProfesional.AddRange(tipo, otroTipo);
+            c.UrgenciasPolicies.Add(new UrgenciasPolicy { TenantId = m.S.TenantId, CertificantesTiposJson = $"[\"{tipo.Id}\"]" });
+            var a = new Profesional { TenantId = m.S.TenantId, NumeroDocumento = "8A-CERT-1", NombreCompleto = "MEDICO SEDE", TipoProfesionalId = tipo.Id };
+            var b = new Profesional { TenantId = m.S.TenantId, NumeroDocumento = "8A-CERT-2", NombreCompleto = "MEDICO OTRA", TipoProfesionalId = tipo.Id };
+            var d = new Profesional { TenantId = m.S.TenantId, NumeroDocumento = "8A-CERT-3", NombreCompleto = "ENFERMERA SEDE", TipoProfesionalId = otroTipo.Id };
+            c.Profesionales.AddRange(a, b, d);
+            c.ProfesionalAgencias.Add(new ProfesionalAgencia { TenantId = m.S.TenantId, ProfesionalId = d.Id, Agencia = nombre });
+            otroTipoSede = d.Id;
             c.ProfesionalAgencias.Add(new ProfesionalAgencia { TenantId = m.S.TenantId, ProfesionalId = a.Id, Agencia = " " + nombre.ToLowerInvariant() + " " });
             c.ProfesionalAgencias.Add(new ProfesionalAgencia { TenantId = m.S.TenantId, ProfesionalId = b.Id, Agencia = "OTRA SEDE 8A" });
             await c.SaveChangesAsync();
@@ -95,6 +104,7 @@ public sealed class UrgenciasOla8APgTests(EpisodiosPgFixture fx) : IClassFixture
         var lista = (await m.Urgencias.ListarCertificantesAsync(ep)).Select(p => p.Id).ToList();
         Assert.Contains(enSede, lista);
         Assert.DoesNotContain(otraSede, lista);
+        Assert.DoesNotContain(otroTipoSede, lista);
     }
 
     [Fact]

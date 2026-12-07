@@ -354,7 +354,7 @@ public sealed class TriajeServiceTests
 
         await m.K.Urgencias.CancelarAsync(otro.Episodio.Id, "Se retiro antes del triaje");
 
-        Assert.All(m.K.AlertasDb(otro.Episodio.Id), a => Assert.Equal(("Episodio cancelado", AlertaEstado.Cerrada), (a.CerradaMotivo, a.Estado)));
+        Assert.All(m.K.AlertasDb(otro.Episodio.Id), a => Assert.Equal(("Episodio cancelado: Se retiro antes del triaje", AlertaEstado.Cerrada), (a.CerradaMotivo, a.Estado)));   // R-fix H-R-11
         Assert.Equal(ReevaluacionEstado.Cancelada, Assert.Single(m.K.ReevaluacionesDb(otro.Episodio.Id)).Estado);
         Assert.Equal(ReevaluacionEstado.Pendiente, Assert.Single(m.K.ReevaluacionesDb(ep)).Estado);   // el otro episodio no se toca
     }

@@ -116,7 +116,7 @@
                     {
                         <span>Nivel calculado:
                             <span class="urg-chip" style="@UrgenciasUi.EstiloNivel(ColorDe(_eval.Nivel))" data-testid="urg-triaje-nivel-vivo">@UrgenciasUi.Nivel(_eval.Nivel, NombreDe(_eval.Nivel))</span>
-                            - objetivo @_eval.TiempoObjetivoMin min - reevaluar cada @_eval.ReevaluacionCadaMin min
+                            - objetivo @_eval.TiempoObjetivoMin min - reevaluar cada @_eval.ReevaluacionCadaMin min@(CircuitoDe(_eval.Nivel) is { } circ ? " - circuito " + circ : "")
                         </span>
                         @if (_eval.Reglas.Count > 0)
                         {
@@ -309,7 +309,16 @@
         try { _schema = f is null ? null : JsonSerializer.Deserialize<FormSchema>(f.SchemaJson) ?? new(); }
         catch (JsonException) { _schema = null; _error = "El formato del protocolo no se pudo leer."; }
         _niveles = await TriajeSvc.NivelesAsync(Episodio.Episodio.Id, versionId);
+        // R-fix O-R-2: el motivo de consulta del triaje inicial se precarga con el de la llegada (editable).
+        if (EsInicial && _schema is not null && !string.IsNullOrWhiteSpace(Episodio.Ingreso.MotivoConsulta)
+            && TieneCampo(_schema.Children, CampoMotivo))
+            _valores[CampoMotivo] = Episodio.Ingreso.MotivoConsulta;
     }
+
+    private const string CampoMotivo = "motivo_consulta";
+
+    private static bool TieneCampo(IEnumerable<FormNode>? nodos, string nombre) =>
+        nodos is not null && nodos.Any(n => string.Equals(n.Name, nombre, StringComparison.Ordinal) || TieneCampo(n.Children, nombre));
 
     private string RespuestasJson() =>
         JsonSerializer.Serialize(_valores.Where(kv => !string.IsNullOrWhiteSpace(kv.Value)).ToDictionary(kv => kv.Key, kv => kv.Value));
@@ -342,7 +351,8 @@
             DateTimeOffset? cuando = _hora is DateTime h ? new DateTimeOffset(DateTime.SpecifyKind(h, DateTimeKind.Unspecified), Bogota).ToUniversalTime() : null;
             var tipo = EsInicial ? TriajeTipo.Inicial : TriajeTipo.Reevaluacion;
             var t = await TriajeSvc.RegistrarAsync(new RegistrarTriajeCmd(Episodio.Episodio.Id, v, RespuestasJson(), prof, cuando, tipo), Permisos.Triaje);
-            _ok = $"{UrgenciasUi.TipoTriaje(t.Tipo)} registrado: {UrgenciasUi.Nivel(t.NivelFinal, t.NivelNombre)}.";
+            // R-fix O-R-1: concordancia por tipo de triaje ("Reevaluacion registrada").
+            _ok = $"{UrgenciasUi.TipoTriaje(t.Tipo)} {(t.Tipo == TriajeTipo.Reevaluacion ? "registrada" : "registrado")}: {UrgenciasUi.Nivel(t.NivelFinal, t.NivelNombre)}.";
             _hora = null;
             await OnCambio.InvokeAsync();
         }
@@ -390,6 +400,8 @@
 
     private string? ColorDe(int nivel) => _niveles.FirstOrDefault(n => n.Nivel == nivel)?.Color;
     private string? NombreDe(int nivel) => _niveles.FirstOrDefault(n => n.Nivel == nivel)?.Nombre;
+    /// <summary>R-fix H-R-1: circuito del nivel calculado en la vista previa (si el nivel lo tiene).</summary>
+    private string? CircuitoDe(int nivel) => _niveles.FirstOrDefault(n => n.Nivel == nivel)?.Circuito is { Length: > 0 } c ? c : null;
 
     public void Dispose()
     {

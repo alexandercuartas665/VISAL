@@ -2665,6 +2665,7 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
             b.Property(x => x.KpiUmbralesJson).HasColumnType("jsonb").IsRequired();
             b.Property(x => x.CodigosChecklistJson).HasColumnType("jsonb");
             b.Property(x => x.HospitalesDesvioJson).HasColumnType("jsonb");   // Ola 8B-2 (U10)
+            b.Property(x => x.CertificantesTiposJson).HasColumnType("jsonb");   // R-fix H-R-7 (Q-RF-1)
             b.Property(x => x.CodigosWhatsAppDestinatariosJson).HasColumnName("codigos_whatsapp_destinatarios_json").HasColumnType("jsonb");   // Ola 8D (U14)
             b.Property(x => x.SaturacionChecklistJson).HasColumnType("jsonb");            // Ola 8D (U15)
             b.Property(x => x.SaturacionAmarillaPct).HasPrecision(5, 2);

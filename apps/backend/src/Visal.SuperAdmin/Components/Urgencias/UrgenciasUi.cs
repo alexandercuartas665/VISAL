@@ -30,6 +30,16 @@ internal static class UrgenciasUi
         return t.TotalDays >= 1 ? $"{(int)t.TotalDays}d {t.Hours:00}:{t.Minutes:00}" : $"{(int)t.TotalHours:00}:{t.Minutes:00}";
     }
 
+    /// <summary>R-fix O-R-4: clave interna del hito legible ("toma_lactato" -> "Toma lactato"); la clave no cambia.</summary>
+    public static string HitoLegible(string? hito)
+    {
+        var t = (hito ?? "").Replace('_', ' ').Trim();
+        return t.Length == 0 ? "-" : char.ToUpperInvariant(t[0]) + t[1..];
+    }
+
+    /// <summary>R-fix H-R-5: " por [nombre]" o vacio si no se conoce.</summary>
+    public static string Por(string? nombre) => string.IsNullOrWhiteSpace(nombre) ? "" : " por " + nombre;
+
     public static string Duracion(TimeSpan t) =>
         t.TotalDays >= 1 ? $"{(int)t.TotalDays}d {t.Hours:00}:{t.Minutes:00}" : $"{(int)t.TotalHours:00}:{t.Minutes:00}";
 
@@ -142,6 +152,14 @@ internal static class UrgenciasUi
     /// <summary>H-C2-2: borde morado de la tarjeta solo mientras el NN sigue sin identificar.</summary>
     public static bool NnSinIdentificar(bool esNn, DateTimeOffset? nnReconciliadoEn) => esNn && nnReconciliadoEn is null;
 
+    /// <summary>R-fix O-R-6: estado legible; la prealerta desviada dice "Desviada a [hospital]" en vez de "Cancelado".</summary>
+    public static string EstadoDe(Visal.Application.Urgencias.UrgenciasEpisodioDto d) =>
+        d.DesviadaA is { } h ? Visal.Application.Urgencias.UrgenciasEpisodioService.MotivoDesvio(h) : Estado(d.Episodio.Estado);
+
+    /// <summary>R-fix O-R-9 (C-RF-4): largo de la descripcion del NN (se guarda en el nombre provisional del paciente).</summary>
+    public const int NnDescripcionMax = 76;
+    public const string NnDescripcionAyuda = "Maximo 76 caracteres (se guarda en el nombre provisional del NN)";
+
     public static string TipoTriaje(TriajeTipo t) => t switch
     {
         TriajeTipo.Inicial => "Inicial",
@@ -184,6 +202,9 @@ internal static class UrgenciasUi
         }
         catch (System.Text.Json.JsonException) { return null; }
     }
+
+    /// <summary>R-fix H-R-9 (Q-RF-2 a): responsable de la alerta: el rol si lo hay; si no, la unidad (sin cambiar el ruteo).</summary>
+    public static string Para(Visal.Application.AlertasClinicas.AlertaClinicaDto a) => RolDestino(a) ?? "la unidad de urgencias";
 
     /// <summary>
     /// Ola 8D (U9, P3): rol destino de la alerta para el chip "Para: rol". DestinatarioRol si la alerta nacio con el; si no,
@@ -304,4 +325,37 @@ internal static class UrgenciasUi
         Visal.Application.Urgencias.AvisoAutoridadMotivo.Violencia => "Sospecha de violencia",
         _ => m.ToString(),
     };
+
+    /// <summary>R-fix D50: calidad de quien recibe el cuerpo.</summary>
+    public static string CalidadEntrega(Visal.Application.Urgencias.EntregaCuerpoCalidad c) => c switch
+    {
+        Visal.Application.Urgencias.EntregaCuerpoCalidad.Familiar => "Familiar",
+        Visal.Application.Urgencias.EntregaCuerpoCalidad.MedicinaLegal => "Medicina Legal",
+        Visal.Application.Urgencias.EntregaCuerpoCalidad.Funeraria => "Funeraria",
+        _ => "Otro",
+    };
+
+    public static readonly Visal.Application.Urgencias.EntregaCuerpoCalidad[] CalidadesEntrega =
+    [
+        Visal.Application.Urgencias.EntregaCuerpoCalidad.Familiar, Visal.Application.Urgencias.EntregaCuerpoCalidad.MedicinaLegal,
+        Visal.Application.Urgencias.EntregaCuerpoCalidad.Funeraria, Visal.Application.Urgencias.EntregaCuerpoCalidad.Otro,
+    ];
+
+    /// <summary>R-fix H-R-12: nombre del tipo de violencia (solo se pinta con urgencias.ver_casos_sensibles).</summary>
+    public static string TipoViolencia(ViolenciaTipo t) => t switch
+    {
+        ViolenciaTipo.Sexual => "Sexual",
+        ViolenciaTipo.Intrafamiliar => "Intrafamiliar",
+        ViolenciaTipo.ContraMujer => "Contra la mujer",
+        ViolenciaTipo.ContraMenor => "Contra menor de edad",
+        ViolenciaTipo.Interpersonal => "Interpersonal",
+        ViolenciaTipo.Otra => "Otra",
+        _ => t.ToString(),
+    };
+
+    public static readonly ViolenciaTipo[] TiposViolencia =
+        [ViolenciaTipo.Sexual, ViolenciaTipo.Intrafamiliar, ViolenciaTipo.ContraMujer, ViolenciaTipo.ContraMenor, ViolenciaTipo.Interpersonal, ViolenciaTipo.Otra];
+
+    /// <summary>Valor del select ("" = sin especificar).</summary>
+    public static ViolenciaTipo? TipoViolenciaDe(string? valor) => Enum.TryParse<ViolenciaTipo>(valor, out var t) && Enum.IsDefined(t) ? t : null;
 }

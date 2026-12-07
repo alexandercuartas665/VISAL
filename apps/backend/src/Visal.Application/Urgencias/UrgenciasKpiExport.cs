@@ -107,6 +107,16 @@ public static class UrgenciasKpiCsv
             yield return Fila(s1, "Pasaron por observacion", "", "", r.Observacion.Pasaron, "episodios", null);
             yield return Valor(s1, "Estancia en observacion p75", "", r.Observacion.EstanciaP75Min, "min");
         }
+        if (r.Mortalidad is { } mo)
+        {
+            // R-fix H-R-14 (D46): bloque de mortalidad; los fallecidos al llegar no entran a los tiempos de arriba.
+            yield return Fila(s1, "Mortalidad - fallecidos", "", $"de {mo.Egresos} egresos", mo.Fallecidos, "episodios", mo.Egresos);
+            yield return Fila(s1, "Mortalidad - fallecidos al llegar", "", "no entran a los tiempos", mo.FallecidosAlLlegar, "episodios", mo.Egresos);
+            yield return Fila(s1, "Mortalidad sin los fallecidos al llegar", "", "(fallecidos - al llegar) / (egresos - al llegar)",
+                mo.MortalidadSinAlLlegarPct, "%", mo.Egresos - mo.FallecidosAlLlegar);
+            yield return Fila(s1, UrgenciasKpiMortalidadDto.LineaFueraDeTiempos, "", "llegada a triaje, triaje a medico y estancia",
+                mo.FallecidosAlLlegar, "episodios", null);
+        }
         if (r.Desvio is { } dv)
             yield return Fila(s1, "Prealertas desviadas a hospital de red", "", $"de {dv.Prealertas} prealertas", dv.Desviadas, "prealertas", dv.Prealertas);
 

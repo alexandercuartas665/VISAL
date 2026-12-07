@@ -50,7 +50,9 @@ public sealed record SaturacionCalculoDto(Guid UnidadLocationId, int BoxesActivo
     SaturacionNivel NivelSugerido, DateTimeOffset CalculadoEn);
 
 public sealed record EventoSaturacionDto(Guid Id, Guid UnidadLocationId, SaturacionNivel Nivel, DateTimeOffset Inicio, DateTimeOffset? Fin,
-    decimal OcupacionPctInicio, int PacientesEnEsperaInicio, bool Automatico, Guid? DeclaradoPorUsuarioId, string? Motivo, IReadOnlyList<string> Acciones);
+    decimal OcupacionPctInicio, int PacientesEnEsperaInicio, bool Automatico, Guid? DeclaradoPorUsuarioId, string? Motivo, IReadOnlyList<string> Acciones,
+    // R-fix H-R-8 (opcional al final): nombre de quien declaro el nivel (null si fue automatico o no se resolvio).
+    string? DeclaradoPorNombre = null);
 
 public sealed class SaturacionService(
     IApplicationDbContextFactory dbFactory,
@@ -162,7 +164,9 @@ public sealed class SaturacionService(
         using var db = dbFactory.Create();
         var v = await db.EventosSaturacion.AsNoTracking().Where(x => x.UnidadLocationId == unidadLocationId && x.Fin == null)
             .OrderByDescending(x => x.Inicio).FirstOrDefaultAsync(ct);
-        return v is null ? null : Dto(v);
+        if (v is null) return null;
+        var nombres = await UrgenciasNombres.UsuariosAsync(db, [v.DeclaradoPorUsuarioId], ct);   // R-fix H-R-8
+        return Dto(v) with { DeclaradoPorNombre = v.DeclaradoPorUsuarioId is Guid u ? nombres.GetValueOrDefault(u) : null };
     }
 
     public async Task<IReadOnlyList<EventoSaturacionDto>> ListarDelDiaAsync(Guid unidadLocationId, CancellationToken ct = default)
@@ -172,7 +176,9 @@ public sealed class SaturacionService(
         var lista = await db.EventosSaturacion.AsNoTracking()
             .Where(x => x.UnidadLocationId == unidadLocationId && (x.Fin == null || x.Fin >= inicio))
             .OrderByDescending(x => x.Inicio).ToListAsync(ct);
-        return lista.Select(Dto).ToList();
+        // R-fix H-R-8: quien declaro cada nivel, por lote.
+        var nombres = await UrgenciasNombres.UsuariosAsync(db, lista.Select(x => x.DeclaradoPorUsuarioId), ct);
+        return lista.Select(x => Dto(x) with { DeclaradoPorNombre = x.DeclaradoPorUsuarioId is Guid u ? nombres.GetValueOrDefault(u) : null }).ToList();
     }
 
     // ---------- nucleo ----------

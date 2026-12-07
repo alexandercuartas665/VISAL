@@ -10,6 +10,7 @@
     solo de episodios abiertos o de la unidad), criticas primero. Plegada muestra el conteo por severidad; desplegada,
     la lista con acuse de una o varias (urgencias.alertas). Clic en la alerta abre el episodio en el tab Alertas.
     Titulos neutros (C9): la causa de una notificacion obligatoria solo se ve en el episodio con ver_casos_sensibles.
+    R-fix H-R-9 (Q-RF-2 a): "Para: [rol]" o "Para: la unidad de urgencias" en todas.
 *@
 
 @if (Alertas is { Count: > 0 })
@@ -40,7 +41,7 @@
                             <td class="clic" @onclick="() => OnAbrir.InvokeAsync(a)">
                                 <b>@a.Titulo</b>
                                 @if (a.EpisodioNumero is not null && !a.Titulo.Contains(a.EpisodioNumero, StringComparison.Ordinal)) { <span class="urg-num"> @a.EpisodioNumero</span> }
-                                @if (UrgenciasUi.RolDestino(a) is { } rolDestino) { <span class="urg-chip" data-testid="urg-alerta-para"> Para: @rolDestino</span> }
+                                <span class="urg-chip" data-testid="urg-alerta-para"> Para: @UrgenciasUi.Para(a)</span>
                                 @if (a.Estado == AlertaEstado.Escalada) { <small class="text-muted"> - escalada a @a.EscaladaA</small> }
                             </td>
                             <td class="text-nowrap text-muted">@UrgenciasUi.Hora(a.CreadaEn)</td>

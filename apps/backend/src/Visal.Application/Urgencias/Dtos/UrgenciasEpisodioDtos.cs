@@ -68,12 +68,23 @@ public sealed record UrgenciasTableroCardDto(Guid EpisodioId, string Numero, Epi
     // 8G (V3, opcional al final): color del triaje abreviado vigente; manda en la tarjeta (el nivel solo ordena la cola).
     ColorAbreviado? Abreviado = null,
     // H-C2-2 (cierre Ola 8, opcional al final): cuando se reconcilio el NN (chip "NN reconciliado").
-    DateTimeOffset? NnReconciliadoEn = null);
+    DateTimeOffset? NnReconciliadoEn = null,
+    // R-fix H-R-4 (opcional al final): hora de activacion de cada codigo activo, en el orden de CodigosActivos (cronometro).
+    IReadOnlyList<DateTimeOffset>? CodigosActivosDesde = null);
 
 public sealed record UrgenciasTableroNivelDto(int Nivel, string Nombre, string Color, int TiempoObjetivoMin, IReadOnlyList<UrgenciasTableroCardDto> Episodios);
 
 public sealed record UrgenciasTableroBoxDto(Guid LocationId, string Codigo, LocationEstado Estado, DateTimeOffset? EstadoDesde, string? EstadoMotivo,
-    UrgenciasTableroCardDto? Ocupante);
+    UrgenciasTableroCardDto? Ocupante,
+    // R-fix D50 (opcional al final): box retenido por un fallecido pendiente de entrega del cuerpo (sin datos de quien recibe).
+    UrgenciasCuerpoPendienteDto? CuerpoPendiente = null);
+
+/// <summary>
+/// R-fix D50: box Ocupada cuya ubicacion abierta es de un episodio cerrado por fallecimiento sin entrega del cuerpo.
+/// Solo numero, hora del fallecimiento y la marca de causa sospechosa; sin acciones clinicas ni datos de quien recibe (C-RF-3).
+/// </summary>
+public sealed record UrgenciasCuerpoPendienteDto(Guid EpisodioId, string Numero, Guid LocationId, string BoxCodigo, DateTimeOffset? FallecidoEn,
+    bool CausaSospechosa);
 
 /// <summary>Doc 7 hueco 1, Ola 3: sin Saturacion, AlertasAbiertas ni KpisHoy (Olas 4, 5 y 7); con Prealertas (doc 4 seccion 3).</summary>
 /// <remarks>
@@ -96,4 +107,6 @@ public sealed record UrgenciasTableroDto(Guid UnidadLocationId, string UnidadNom
     EventoSaturacionDto? SaturacionVigente = null,
     SaturacionCalculoDto? SaturacionCalculo = null,
     // Ola 5B (D-4A-8: opcional al final): episodios en atencion (InProgress) sin box de la unidad.
-    IReadOnlyList<UrgenciasTableroCardDto>? EnAtencionSinBox = null);
+    IReadOnlyList<UrgenciasTableroCardDto>? EnAtencionSinBox = null,
+    // R-fix D50 (opcional al final): boxes de observacion de la sede retenidos por un fallecido pendiente de entrega.
+    IReadOnlyList<UrgenciasCuerpoPendienteDto>? CuerposPendientesObservacion = null);

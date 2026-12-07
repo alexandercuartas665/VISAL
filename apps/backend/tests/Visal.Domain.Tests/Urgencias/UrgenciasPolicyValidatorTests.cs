@@ -89,4 +89,32 @@ public sealed class UrgenciasPolicyValidatorTests
         var e = UrgenciasPolicyValidator.Validar(new UrgenciasPolicy { KpiUmbralesJson = json });
         Assert.Contains(e, x => x.Contains(mensaje));
     }
+
+    // ---------- R-fix H-R-7 (Q-RF-1): tipos de profesional certificantes ----------
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("[]")]
+    [InlineData("[\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"7c9e6679-7425-40de-944b-e07fc1f90ae7\"]")]
+    public void RF_H_R_7_certificantes_tipos_validos(string? json)
+    {
+        Assert.Empty(UrgenciasPolicyValidator.Validar(new UrgenciasPolicy { CertificantesTiposJson = json }));
+    }
+
+    [Theory]
+    [InlineData("{\"x\":1}", "lista de tipos")]
+    [InlineData("[\"no-es-un-id\"]", "lista de tipos")]
+    [InlineData("[\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"0f8fad5b-d9cb-469f-a165-70867728950e\"]", "repetidos")]
+    public void RF_H_R_7_certificantes_tipos_invalidos(string json, string mensaje)
+    {
+        Assert.Contains(UrgenciasPolicyValidator.Validar(new UrgenciasPolicy { CertificantesTiposJson = json }), x => x.Contains(mensaje));
+    }
+
+    [Fact]
+    public void RF_H_R_7_certificantes_tipos_maximo_20()
+    {
+        var json = System.Text.Json.JsonSerializer.Serialize(Enumerable.Range(0, 21).Select(_ => Guid.NewGuid()));
+        Assert.Contains(UrgenciasPolicyValidator.Validar(new UrgenciasPolicy { CertificantesTiposJson = json }), x => x.Contains("maximo 20"));
+    }
 }

@@ -311,21 +311,35 @@ public sealed partial class CodigoActivacionService
             .Select(t => new { t.Codigo, t.Nombre, t.Color }).ToListAsync(ct);
         var epIds = lista.Where(c => c.EpisodioId != null).Select(c => c.EpisodioId!.Value).Distinct().ToList();
         var numeros = await db.Episodios.AsNoTracking().Where(e => epIds.Contains(e.Id)).Select(e => new { e.Id, e.Numero }).ToDictionaryAsync(e => e.Id, e => e.Numero, ct);
+        // R-fix H-R-5: el cierre no tiene columna de usuario; sale de su auditoria (una consulta por lote).
+        var cerradosIds = lista.Where(c => c.CerradoEn != null).Select(c => (Guid?)c.Id).ToList();
+        var tenantCodigos = lista[0].TenantId;
+        var cerradoPor = cerradosIds.Count == 0 ? new Dictionary<Guid, Guid>()
+            : (await db.SuperAdminAuditLogs.AsNoTracking()
+                .Where(a => a.TenantId == tenantCodigos && a.ActionName == "urgencias.codigo_cerrar" && a.EntityName == nameof(CodigoActivacion) && cerradosIds.Contains(a.EntityId))
+                .Select(a => new { EntityId = a.EntityId!.Value, a.ActorUserId, a.CreatedAt }).ToListAsync(ct))
+                .GroupBy(a => a.EntityId).ToDictionary(g => g.Key, g => g.OrderByDescending(a => a.CreatedAt).First().ActorUserId);
+        var hitosPor = lista.ToDictionary(c => c.Id, c => LeerHitos(c.HitosJson));
+        var nombres = await UrgenciasNombres.UsuariosAsync(db, lista.SelectMany(c => new[] { (Guid?)c.ActivadoPorUsuarioId, c.CanceladoPorUsuarioId,
+                cerradoPor.TryGetValue(c.Id, out var cp) ? (Guid?)cp : null })
+            .Concat(hitosPor.Values.SelectMany(h => h.Select(x => x.Por))), ct);
         var ahora = clock.GetUtcNow();
         return lista.Select(c =>
         {
             var t = tipos.FirstOrDefault(x => x.Codigo == c.Tipo);
-            var hitos = LeerHitos(c.HitosJson);
+            var hitos = hitosPor[c.Id];
             var activo = c.CanceladoEn is null && c.CerradoEn is null;
             var checklist = LeerChecklist(c.ChecklistJson).Select(i =>
             {
-                var marcado = hitos.FirstOrDefault(h => string.Equals(h.Hito, i.Hito, StringComparison.OrdinalIgnoreCase))?.En;
+                var h = hitos.FirstOrDefault(h => string.Equals(h.Hito, i.Hito, StringComparison.OrdinalIgnoreCase));
+                var marcado = h?.En;
                 var vencido = activo && marcado is null && i.ObjetivoMin is int min && c.ActivadoEn.AddMinutes(min) < ahora;
-                return new CodigoChecklistItemDto(i.Hito, i.ObjetivoMin, i.Obligatorio, marcado, vencido);
+                return new CodigoChecklistItemDto(i.Hito, i.ObjetivoMin, i.Obligatorio, marcado, vencido, h?.Por);
             }).ToList();
             return new CodigoActivacionDto(c.Id, c.EpisodioId, c.EpisodioId is Guid ep ? numeros.GetValueOrDefault(ep) : null, c.UnidadLocationId, c.Tipo,
                 t?.Nombre ?? c.Tipo, t?.Color, c.Modulo, c.ActivadoEn, c.ActivadoPorUsuarioId, c.MotivoActivacion, c.CanceladoEn, c.MotivoCancelacion,
-                c.CerradoEn, c.Resultado, hitos, checklist);
+                c.CerradoEn, c.Resultado, hitos, checklist, c.CanceladoPorUsuarioId, cerradoPor.TryGetValue(c.Id, out var porCierre) ? porCierre : null,
+                nombres);
         }).ToList();
     }
 

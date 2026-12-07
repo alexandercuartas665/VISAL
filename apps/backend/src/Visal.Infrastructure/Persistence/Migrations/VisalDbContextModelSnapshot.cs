@@ -15484,6 +15484,10 @@ namespace Visal.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("aprobado_por_usuario_id");
 
+                    b.Property<string>("CertificantesTiposJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("certificantes_tipos_json");
+
                     b.Property<string>("CodigosChecklistJson")
                         .HasColumnType("jsonb")
                         .HasColumnName("codigos_checklist_json");

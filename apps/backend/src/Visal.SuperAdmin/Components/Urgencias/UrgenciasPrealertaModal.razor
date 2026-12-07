@@ -32,7 +32,9 @@
         @if (_esNn)
         {
             <label class="urg-campo"><span>Descripcion del paciente NN</span>
-                <input class="form-control form-control-sm" @bind="_nnDescripcion" maxlength="76" placeholder="Ej: mujer joven, chaqueta roja" data-testid="urg-prealerta-nn-desc" />
+                <input class="form-control form-control-sm" @bind="_nnDescripcion" @bind:event="oninput" maxlength="@UrgenciasUi.NnDescripcionMax" placeholder="Ej: mujer joven, chaqueta roja" data-testid="urg-prealerta-nn-desc" />
+                @* R-fix O-R-9: el largo es el del nombre provisional del paciente NN *@
+                <small class="text-muted" data-testid="urg-prealerta-nn-desc-contador">@((_nnDescripcion ?? "").Length) / @UrgenciasUi.NnDescripcionMax - @UrgenciasUi.NnDescripcionAyuda</small>
             </label>
         }
         else

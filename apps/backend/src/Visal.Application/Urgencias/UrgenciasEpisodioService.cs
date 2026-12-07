@@ -97,7 +97,7 @@ public sealed partial class UrgenciasEpisodioService(
     public async Task<UrgenciasEpisodioDto> RegistrarLlegadaAsync(LlegadaCmd cmd, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(cmd);
-        ValidarCasosSensibles(cmd.SospechaViolencia, cmd.ConductaSuicida, cmd.PermisoCasosSensibles);
+        ValidarCasosSensibles(cmd.SospechaViolencia, cmd.ConductaSuicida, cmd.PermisoCasosSensibles, cmd.ViolenciaTipo);
         var motivo = Txt(cmd.MotivoConsulta);
         if (motivo is null || motivo.Length < MotivoConsultaMin)
             throw new InvalidOperationException($"Indica el motivo de consulta (minimo {MotivoConsultaMin} caracteres).");
@@ -158,8 +158,8 @@ public sealed partial class UrgenciasEpisodioService(
             ingreso.MenorSinAcompanante = cmd.MenorSinAcompanante;
             ingreso.PacientePrivadoLibertad = cmd.PacientePrivadoLibertad;
             ingreso.CustodiaEntidad = Txt(cmd.CustodiaEntidad);
-            var sensiblesAntes = (ingreso.SospechaViolencia, ingreso.ConductaSuicida);
-            AplicarCasosSensibles(ingreso, cmd.SospechaViolencia, cmd.ConductaSuicida, cmd.PermisoCasosSensibles);
+            var sensiblesAntes = Sensibles(ingreso);
+            AplicarCasosSensibles(ingreso, cmd.SospechaViolencia, cmd.ConductaSuicida, cmd.PermisoCasosSensibles, cmd.ViolenciaTipo);
             // Los datos de la ambulancia y la remision de la prealerta se conservan si la llegada no los trae.
             ingreso.AmbulanciaEmpresa = Txt(cmd.AmbulanciaEmpresa) ?? ingreso.AmbulanciaEmpresa;
             ingreso.AmbulanciaPlaca = Txt(cmd.AmbulanciaPlaca)?.ToUpperInvariant() ?? ingreso.AmbulanciaPlaca;
@@ -227,7 +227,7 @@ public sealed partial class UrgenciasEpisodioService(
     public async Task<UrgenciasEpisodioDto> ActualizarDatosIngresoAsync(DatosIngresoCmd cmd, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(cmd);
-        ValidarCasosSensibles(cmd.SospechaViolencia, cmd.ConductaSuicida, cmd.PermisoCasosSensibles);
+        ValidarCasosSensibles(cmd.SospechaViolencia, cmd.ConductaSuicida, cmd.PermisoCasosSensibles, cmd.ViolenciaTipo);
         var nota = Obligatorio(cmd.Nota, NotaMin, "corregir los datos de ingreso");
         var motivo = Txt(cmd.MotivoConsulta);
         if (motivo is not null && motivo.Length < MotivoConsultaMin)
@@ -253,10 +253,10 @@ public sealed partial class UrgenciasEpisodioService(
             i.PacientePrivadoLibertad = cmd.PacientePrivadoLibertad;
             i.CustodiaEntidad = Txt(cmd.CustodiaEntidad);
             i.Observaciones = Txt(cmd.Observaciones);
-            var sensiblesAntes = (i.SospechaViolencia, i.ConductaSuicida);
-            AplicarCasosSensibles(i, cmd.SospechaViolencia, cmd.ConductaSuicida, cmd.PermisoCasosSensibles);
+            var sensiblesAntes = Sensibles(i);
+            AplicarCasosSensibles(i, cmd.SospechaViolencia, cmd.ConductaSuicida, cmd.PermisoCasosSensibles, cmd.ViolenciaTipo);
             var despues = Datos(e, i);
-            var sensiblesCambian = sensiblesAntes != (i.SospechaViolencia, i.ConductaSuicida);
+            var sensiblesCambian = sensiblesAntes != Sensibles(i);
             if (Equals(antes, despues) && !sensiblesCambian) return true;
             if (e.Estado != EpisodioEstado.Planned) await UrgenciasAlertas.SincronizarIngresoAsync(alertas, db, e, i, ct);
             if (!Equals(antes, despues))
@@ -268,28 +268,46 @@ public sealed partial class UrgenciasEpisodioService(
         return (await GetAsync(cmd.EpisodioId, ct))!;
     }
 
-    /// <summary>O3 / Q1 (Ola 4B): null = no cambia; con valor exige el permiso de casos sensibles (fail-closed).</summary>
-    private static void AplicarCasosSensibles(UrgenciasIngreso i, bool? sospechaViolencia, bool? conductaSuicida, bool permiso)
+    /// <summary>
+    /// O3 / Q1 (Ola 4B): null = no cambia; con valor exige el permiso de casos sensibles (fail-closed). R-fix H-R-12: con la
+    /// sospecha de violencia en el comando, el tipo se toma del comando (null = sin especificar); desmarcarla limpia el tipo.
+    /// </summary>
+    private static void AplicarCasosSensibles(UrgenciasIngreso i, bool? sospechaViolencia, bool? conductaSuicida, bool permiso,
+        ViolenciaTipo? violenciaTipo = null)
     {
-        ValidarCasosSensibles(sospechaViolencia, conductaSuicida, permiso);
-        if (sospechaViolencia is bool v) i.SospechaViolencia = v;
+        ValidarCasosSensibles(sospechaViolencia, conductaSuicida, permiso, violenciaTipo);
+        if (sospechaViolencia is bool v)
+        {
+            i.SospechaViolencia = v;
+            i.ViolenciaTipo = v ? violenciaTipo : null;
+        }
         if (conductaSuicida is bool c) i.ConductaSuicida = c;
     }
 
     /// <summary>Se llama tambien al inicio del comando, antes de abrir la transaccion (falla sin escribir nada).</summary>
-    private static void ValidarCasosSensibles(bool? sospechaViolencia, bool? conductaSuicida, bool permiso)
+    private static void ValidarCasosSensibles(bool? sospechaViolencia, bool? conductaSuicida, bool permiso, ViolenciaTipo? violenciaTipo = null)
     {
-        if ((sospechaViolencia is not null || conductaSuicida is not null) && !permiso)
+        if ((sospechaViolencia is not null || conductaSuicida is not null || violenciaTipo is not null) && !permiso)
             throw new InvalidOperationException("Marcar o desmarcar un caso de notificacion obligatoria requiere el permiso urgencias.ver_casos_sensibles.");
+        if (violenciaTipo is ViolenciaTipo t)
+        {
+            if (!Enum.IsDefined(t)) throw new InvalidOperationException("El tipo de violencia no es valido.");
+            if (sospechaViolencia != true) throw new InvalidOperationException(MsgViolenciaTipoSinSospecha);
+        }
     }
 
-    /// <summary>Auditoria propia del cambio de casos sensibles (fuera del bloque general de datos de ingreso).</summary>
-    private void AuditarCasosSensibles(IApplicationDbContext db, UrgenciasIngreso i, (bool Violencia, bool Suicida) antes, Guid tenantId, string? nota = null)
+    public const string MsgViolenciaTipoSinSospecha = "El tipo de violencia solo se registra con la sospecha de violencia marcada.";
+
+    private static (bool Violencia, ViolenciaTipo? Tipo, bool Suicida) Sensibles(UrgenciasIngreso i) => (i.SospechaViolencia, i.ViolenciaTipo, i.ConductaSuicida);
+
+    /// <summary>Auditoria propia del cambio de casos sensibles (fuera del bloque general de datos de ingreso). R-fix H-R-12: con el tipo (solo el enum).</summary>
+    private void AuditarCasosSensibles(IApplicationDbContext db, UrgenciasIngreso i, (bool Violencia, ViolenciaTipo? Tipo, bool Suicida) antes, Guid tenantId,
+        string? nota = null)
     {
-        if (antes == (i.SospechaViolencia, i.ConductaSuicida)) return;
+        if (antes == Sensibles(i)) return;
         audit.Auditar(db, tenant, "urgencias.casos_sensibles", nameof(UrgenciasIngreso), i.Id,
-            new { SospechaViolencia = antes.Violencia, ConductaSuicida = antes.Suicida },
-            new { i.SospechaViolencia, i.ConductaSuicida }, tenantId, nota);
+            new { SospechaViolencia = antes.Violencia, ViolenciaTipo = antes.Tipo?.ToString(), ConductaSuicida = antes.Suicida },
+            new { i.SospechaViolencia, ViolenciaTipo = i.ViolenciaTipo?.ToString(), i.ConductaSuicida }, tenantId, nota);
     }
 
     private static DatosIngresoAuditados Datos(Episodio e, UrgenciasIngreso i) => new(e.MotivoConsulta, i.MecanismoLlegada.ToString(),
@@ -427,9 +445,11 @@ public sealed partial class UrgenciasEpisodioService(
         await episodios.CancelarAsync(new CancelarEpisodioCmd(episodioId, motivo), ct);
         // Ola 4A (Q9, C9): al cancelar se cierran todas sus alertas de urgencias y se cancelan las reevaluaciones pendientes.
         // Segunda transaccion por la misma razon que el NN de abajo (CancelarAsync de la 8.1 no tiene sobrecarga db).
+        // R-fix H-R-11: el motivo del usuario viaja a alertas, reevaluaciones y codigos (recortado al largo de las columnas).
+        var motivoCierre = MotivoEpisodioCancelado(motivo);
         await EnTransaccion(async db =>
         {
-            await UrgenciasAlertas.CerrarAsync(alertas, db, episodioId, "Episodio cancelado", ct);
+            await UrgenciasAlertas.CerrarAsync(alertas, db, episodioId, motivoCierre, ct);
             // D29 (F4): la 8.1 ya libero la reserva al cancelar; queda en la bitacora de urgencias.
             if (boxReservado is Guid box)
                 audit.Auditar(db, tenant, "urgencias.reserva_liberada", nameof(Episodio), episodioId, new { BoxReservado = box }, new { BoxReservado = (Guid?)null },
@@ -437,14 +457,14 @@ public sealed partial class UrgenciasEpisodioService(
             foreach (var r in await db.ReevaluacionesProgramadas.Where(x => x.EpisodioId == episodioId && x.Estado == ReevaluacionEstado.Pendiente).ToListAsync(ct))
             {
                 r.Estado = ReevaluacionEstado.Cancelada;
-                r.CanceladaMotivo = "Episodio cancelado";
+                r.CanceladaMotivo = motivoCierre;
             }
             // Ola 5A: los codigos activos del episodio cancelado se cancelan (sus alertas ya cerraron arriba).
             foreach (var c in await db.CodigosActivacion.Where(x => x.EpisodioId == episodioId && x.CanceladoEn == null && x.CerradoEn == null).ToListAsync(ct))
             {
                 c.CanceladoEn = clock.GetUtcNow();
                 c.CanceladoPorUsuarioId = tenant.UserId;
-                c.MotivoCancelacion = "Episodio cancelado";
+                c.MotivoCancelacion = motivoCierre;
                 audit.Auditar(db, tenant, "urgencias.codigo_cancelar", nameof(CodigoActivacion), c.Id, new { Activo = true },
                     new { Activo = false, c.CanceladoEn, PorEpisodio = true }, EpisodiosDb.Tenant(tenant), c.MotivoCancelacion);
             }
@@ -471,6 +491,16 @@ public sealed partial class UrgenciasEpisodioService(
         }
         return (await GetAsync(episodioId, ct))!;
     }
+
+    /// <summary>R-fix H-R-11: "Episodio cancelado: [motivo]" recortado a 1000 (el menor largo de las columnas que lo reciben).</summary>
+    public static string MotivoEpisodioCancelado(string? motivo)
+    {
+        var m = Txt(motivo);
+        var texto = m is null ? "Episodio cancelado" : $"Episodio cancelado: {m}";
+        return texto.Length <= MotivoCierreMax ? texto : texto[..MotivoCierreMax];
+    }
+
+    internal const int MotivoCierreMax = 1000;
 
     // ---------- desvio (Ola 8B-2, U10/D36) ----------
 
@@ -648,11 +678,18 @@ public sealed partial class UrgenciasEpisodioService(
 
     // ---------- lecturas ----------
 
-    public async Task<UrgenciasEpisodioDto?> GetAsync(Guid episodioId, CancellationToken ct = default)
+    public Task<UrgenciasEpisodioDto?> GetAsync(Guid episodioId, CancellationToken ct = default) => GetAsync(episodioId, null, ct);
+
+    /// <summary>
+    /// R-fix (fail-closed en el DTO): tipo de violencia solo con urgencias.ver_casos_sensibles (H-R-12, C-RF-5); nombre y
+    /// documento de quien recibe la comunicacion o el cuerpo solo con urgencias.atender (C-RF-3). Sin permisos = sin esos datos.
+    /// Con el detalle de un episodio viaja tambien el resumen del episodio anterior de la reconsulta (H-R-13).
+    /// </summary>
+    public async Task<UrgenciasEpisodioDto?> GetAsync(Guid episodioId, UrgenciasPermisos? permisos, CancellationToken ct = default)
     {
         using var db = dbFactory.Create();
         var e = await db.Episodios.AsNoTracking().FirstOrDefaultAsync(x => x.Id == episodioId && x.Tipo == EpisodioTipo.Urgencias, ct);
-        return e is null ? null : (await DtosAsync(db, [e], ct))[0];
+        return e is null ? null : (await DtosAsync(db, [e], ct, permisos?.VerCasosSensibles == true, permisos?.Atender == true, conResumen: true))[0];
     }
 
     public async Task<PaginaDto<UrgenciasEpisodioDto>> ListarAsync(UrgenciasFiltro filtro, CancellationToken ct = default)
@@ -697,7 +734,8 @@ public sealed partial class UrgenciasEpisodioService(
     }
 
     /// <summary>DTOs por lote con un numero fijo de consultas (sin N+1, patron 8.1 Ola 5).</summary>
-    private async Task<IReadOnlyList<UrgenciasEpisodioDto>> DtosAsync(IApplicationDbContext db, IReadOnlyList<Episodio> lista, CancellationToken ct)
+    private async Task<IReadOnlyList<UrgenciasEpisodioDto>> DtosAsync(IApplicationDbContext db, IReadOnlyList<Episodio> lista, CancellationToken ct,
+        bool verCasosSensibles = false, bool verReceptores = false, bool conResumen = false)
     {
         if (lista.Count == 0) return Array.Empty<UrgenciasEpisodioDto>();
         var basicos = await EpisodiosDb.EpisodioDtosAsync(db, lista, ct);
@@ -721,16 +759,25 @@ public sealed partial class UrgenciasEpisodioService(
                 .Select(a => a.EpisodioId!.Value).ToListAsync(ct))
             .GroupBy(x => x).ToDictionary(g => g.Key, g => g.Count());
         var atencion = await AtencionDeEpisodiosAsync(db, ids, ct);
-        // Ola 6A (G14): certificantes del fallecimiento y unidades de observacion (dos consultas por lote).
-        var certIds = lista.Select(e => UrgenciasDatosExtra.Leer(e.DatosExtraJson)[UrgenciasDatosExtra.Fallecimiento] is JsonObject f
-                ? UrgenciasDatosExtra.G(f["certificanteProfesionalId"]) : null)
-            .OfType<Guid>().Distinct().ToList();
+        // R-fix H-R-2: en episodios terminales se muestra el ultimo medico tratante (la 8.1 cierra el participante al egresar).
+        var terminales = lista.Where(e => EpisodioTransicionValidator.EsTerminal(e.Estado)).Select(e => e.Id).ToList();
+        var tratanteAlEgreso = await UltimoTratanteAsync(db, terminales, ct);
+        // Ola 6A (G14): certificantes del fallecimiento y unidades de observacion (dos consultas por lote). R-fix: tambien quien
+        // comunico a la familia (profesional) y los usuarios de avisos, evaluacion, marca de reconsulta, comunicacion y entrega.
+        var aNombrar = lista.Select(e => UrgenciasDatosExtra.IdsANombrar(UrgenciasDatosExtra.Leer(e.DatosExtraJson))).ToList();
+        var certIds = aNombrar.SelectMany(x => x.Profesionales).OfType<Guid>().Distinct().ToList();
+        var usuarios = await UrgenciasNombres.UsuariosAsync(db, aNombrar.SelectMany(x => x.Usuarios), ct);
         var certificantes = certIds.Count == 0 ? new Dictionary<Guid, string>()
             : await db.Profesionales.AsNoTracking().Where(p => certIds.Contains(p.Id)).ToDictionaryAsync(p => p.Id, p => p.NombreCompleto, ct);
         var unidadIds = lista.Where(e => e.UnidadActualId != null).Select(e => e.UnidadActualId!.Value).Distinct().ToList();
         var unidadesObs = unidadIds.Count == 0 ? new HashSet<Guid>()
             : (await db.Locations.AsNoTracking().Where(l => unidadIds.Contains(l.Id) && l.Servicio == LocationServicio.Observacion)
                 .Select(l => l.Id).ToListAsync(ct)).ToHashSet();
+        // R-fix H-R-13: resumen del episodio anterior de la reconsulta, solo en el detalle de un episodio.
+        var anteriores = conResumen
+            ? lista.Select(e => UrgenciasDatosExtra.Reconsulta(UrgenciasDatosExtra.Leer(e.DatosExtraJson))?.EpisodioId).OfType<Guid>().Distinct().ToList()
+            : [];
+        var resumenes = await ResumenesAnterioresAsync(db, anteriores, ct);
         var ahora = clock.GetUtcNow();
         return lista.Select((e, idx) =>
         {
@@ -747,17 +794,17 @@ public sealed partial class UrgenciasEpisodioService(
             }
             return new UrgenciasEpisodioDto(b, e.PacienteId, p?.NombreCompleto ?? "", p?.TipoDocumento, p?.NumeroDocumento,
                 Edad(p?.FechaNacimiento, ahora), p?.Sexo, p?.Aseguradora,
-                IngresoDto(i, e.MotivoConsulta),
+                IngresoDto(i, e.MotivoConsulta, verCasosSensibles),
                 box is null ? null : b.UbicacionActualCodigo, box?.LocationId, box?.Desde,
                 pendiente,
                 (e.FechaFin ?? ahora) - e.FechaInicio,
                 niveles.GetValueOrDefault(e.Id),
                 alertasPor.GetValueOrDefault(e.Id),
-                atencion.GetValueOrDefault(e.Id)?.MedicoTratanteNombre,
+                atencion.GetValueOrDefault(e.Id)?.MedicoTratanteNombre ?? tratanteAlEgreso.GetValueOrDefault(e.Id),
                 atencion.GetValueOrDefault(e.Id)?.HistoriaAbiertaId,
                 atencion.GetValueOrDefault(e.Id)?.CodigosActivos ?? [],
-                UrgenciasDatosExtra.EgresoDto(e, i, atencion.GetValueOrDefault(e.Id)?.HistoriaAbiertaId, certificantes),
-                UrgenciasDatosExtra.Reconsulta(UrgenciasDatosExtra.Leer(e.DatosExtraJson)),
+                UrgenciasDatosExtra.EgresoDto(e, i, atencion.GetValueOrDefault(e.Id)?.HistoriaAbiertaId, certificantes, usuarios, verReceptores),
+                ConResumen(UrgenciasDatosExtra.Reconsulta(UrgenciasDatosExtra.Leer(e.DatosExtraJson), usuarios), resumenes),
                 e.UnidadActualId is Guid un && unidadesObs.Contains(un),
                 e.Estado == EpisodioEstado.Cancelled ? UrgenciasDatosExtra.DesviadaA(UrgenciasDatosExtra.Leer(e.DatosExtraJson)) : null,
                 UrgenciasDatosExtra.DesastreCodigoId(UrgenciasDatosExtra.Leer(e.DatosExtraJson)),
@@ -765,8 +812,57 @@ public sealed partial class UrgenciasEpisodioService(
         }).ToList();
     }
 
+    private static UrgenciasReconsultaDto? ConResumen(UrgenciasReconsultaDto? r, IReadOnlyDictionary<Guid, UrgenciasResumenAnteriorDto> resumenes) =>
+        r is null ? null : resumenes.TryGetValue(r.EpisodioId, out var res) ? r with { Resumen = res } : r;
+
+    /// <summary>
+    /// R-fix H-R-13 (USUARIO 2026-12-07 "Sumarlo a la R-fix"): resumen de solo lectura de los episodios anteriores, con datos
+    /// que ya existen (llegada, egreso, nivel final, motivo, egreso y destino, tratante al egreso, codigos, sede). Ni HC ni
+    /// diagnosticos. Consultas por lote; el query filter acota al tenant.
+    /// </summary>
+    internal static async Task<IReadOnlyDictionary<Guid, UrgenciasResumenAnteriorDto>> ResumenesAnterioresAsync(IApplicationDbContext db,
+        IReadOnlyCollection<Guid> ids, CancellationToken ct)
+    {
+        if (ids.Count == 0) return new Dictionary<Guid, UrgenciasResumenAnteriorDto>();
+        var eps = await db.Episodios.AsNoTracking().Where(e => ids.Contains(e.Id) && e.Tipo == EpisodioTipo.Urgencias)
+            .Select(e => new { e.Id, e.FechaFin, e.MotivoConsulta, e.TipoEgreso, e.DestinoEgreso, e.SucursalId }).ToListAsync(ct);
+        var llegadas = await db.UrgenciasIngresos.AsNoTracking().Where(i => ids.Contains(i.EpisodioId))
+            .Select(i => new { i.EpisodioId, i.LlegadaEn }).ToDictionaryAsync(i => i.EpisodioId, i => i.LlegadaEn, ct);
+        var niveles = await NivelesVigentesAsync(db, ids, ct);
+        var tratantes = await UltimoTratanteAsync(db, ids, ct);
+        var codigos = await db.CodigosActivacion.AsNoTracking().Where(c => c.EpisodioId != null && ids.Contains(c.EpisodioId.Value))
+            .Select(c => new { EpisodioId = c.EpisodioId!.Value, c.Tipo, c.ActivadoEn }).ToListAsync(ct);
+        var claves = codigos.Select(c => c.Tipo).Distinct().ToList();
+        var nombresCodigo = await db.CodigoActivacionTipos.AsNoTracking().Where(t => claves.Contains(t.Codigo)).ToDictionaryAsync(t => t.Codigo, t => t.Nombre, ct);
+        var sedeIds = eps.Select(e => e.SucursalId).Distinct().ToList();
+        var sedes = await db.Sucursales.AsNoTracking().Where(s => sedeIds.Contains(s.Id)).ToDictionaryAsync(s => s.Id, s => s.Nombre, ct);
+        return eps.ToDictionary(e => e.Id, e =>
+        {
+            var n = niveles.GetValueOrDefault(e.Id);
+            return new UrgenciasResumenAnteriorDto(llegadas.GetValueOrDefault(e.Id), e.FechaFin, n?.NivelFinal, n?.Nombre, n?.Color, e.MotivoConsulta,
+                e.TipoEgreso, e.DestinoEgreso, tratantes.GetValueOrDefault(e.Id),
+                codigos.Where(c => c.EpisodioId == e.Id).OrderBy(c => c.ActivadoEn).Select(c => nombresCodigo.GetValueOrDefault(c.Tipo) ?? c.Tipo).ToList(),
+                sedes.GetValueOrDefault(e.SucursalId));
+        });
+    }
+
+    /// <summary>
+    /// R-fix H-R-2: ultimo MedicoTratante de cada episodio (con o sin Hasta), por lote. Solo para mostrar; el ruteo de la
+    /// alerta de reconsulta (G11) usa su propia consulta.
+    /// </summary>
+    internal static async Task<Dictionary<Guid, string>> UltimoTratanteAsync(IApplicationDbContext db, IReadOnlyCollection<Guid> ids, CancellationToken ct)
+    {
+        if (ids.Count == 0) return [];
+        var filas = await (from p in db.EpisodioParticipantes.AsNoTracking()
+                           join pr in db.Profesionales.AsNoTracking() on p.ProfesionalId equals pr.Id
+                           where ids.Contains(p.EpisodioId) && p.Rol == ParticipanteRol.MedicoTratante
+                           select new { p.EpisodioId, pr.NombreCompleto, p.Desde }).ToListAsync(ct);
+        return filas.GroupBy(f => f.EpisodioId).ToDictionary(g => g.Key, g => g.OrderByDescending(f => f.Desde).First().NombreCompleto);
+    }
+
     /// <summary>Ola 5A (item 11): medico tratante vigente, HC abierta del episodio y codigos activos, por lote (sin N+1).</summary>
-    internal sealed record AtencionResumen(Guid? MedicoTratanteId, string? MedicoTratanteNombre, Guid? HistoriaAbiertaId, IReadOnlyList<string> CodigosActivos);
+    internal sealed record AtencionResumen(Guid? MedicoTratanteId, string? MedicoTratanteNombre, Guid? HistoriaAbiertaId, IReadOnlyList<string> CodigosActivos,
+        IReadOnlyList<DateTimeOffset>? CodigosActivosDesde = null);
 
     internal static async Task<Dictionary<Guid, AtencionResumen>> AtencionDeEpisodiosAsync(IApplicationDbContext db, IReadOnlyCollection<Guid> ids,
         CancellationToken ct)
@@ -786,8 +882,9 @@ public sealed partial class UrgenciasEpisodioService(
         {
             var m = medicos.Where(x => x.EpisodioId == id).OrderByDescending(x => x.Desde).FirstOrDefault();
             var h = hcs.Where(x => x.EpisodioId == id).OrderByDescending(x => x.FechaApertura).FirstOrDefault();
-            return new AtencionResumen(m?.ProfesionalId, m?.NombreCompleto, h?.Id,
-                codigos.Where(x => x.EpisodioId == id).OrderBy(x => x.ActivadoEn).Select(x => x.Tipo).ToList());
+            var activos = codigos.Where(x => x.EpisodioId == id).OrderBy(x => x.ActivadoEn).ToList();
+            return new AtencionResumen(m?.ProfesionalId, m?.NombreCompleto, h?.Id, activos.Select(x => x.Tipo).ToList(),
+                activos.Select(x => x.ActivadoEn).ToList());   // R-fix H-R-4
         });
     }
 
@@ -816,12 +913,13 @@ public sealed partial class UrgenciasEpisodioService(
         });
     }
 
-    internal static UrgenciasIngresoDto IngresoDto(UrgenciasIngreso? i, string? motivoConsulta) => i is null
+    internal static UrgenciasIngresoDto IngresoDto(UrgenciasIngreso? i, string? motivoConsulta, bool verCasosSensibles = false) => i is null
         ? new UrgenciasIngresoDto(MecanismoLlegada.Espontaneo, null, null, null, null, null, null, null, null, motivoConsulta,
             null, null, null, false, false, null, false, null, false, null, null)
         : new UrgenciasIngresoDto(i.MecanismoLlegada, i.AmbulanciaEmpresa, i.AmbulanciaPlaca, i.InstitucionRemitente, i.NumeroRemision,
             i.PrealertaEn, i.EtaMinutos, i.PrealertaResumen, i.LlegadaEn, motivoConsulta, i.AcompananteNombre, i.AcompananteParentesco,
-            i.AcompananteTelefono, i.MenorSinAcompanante, i.PacientePrivadoLibertad, i.CustodiaEntidad, i.SospechaViolencia, i.ViolenciaTipo,
+            i.AcompananteTelefono, i.MenorSinAcompanante, i.PacientePrivadoLibertad, i.CustodiaEntidad, i.SospechaViolencia,
+            verCasosSensibles ? i.ViolenciaTipo : null,
             i.ConductaSuicida, i.Circuito, i.Observaciones);
 
     internal static int? Edad(DateOnly? nacimiento, DateTimeOffset ahora)

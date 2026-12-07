@@ -10,6 +10,7 @@
 @inject IAprobacionClinicaService Aprobacion
 @inject IRolService Roles
 @inject ICodigoActivacionService CodigosSvc
+@inject IProfesionalConfigService ProfCfg
 
 @*
     Capa 8 Ola 2B, wireframe C3 (doc 4 seccion 5.8): politica de urgencias por sede. Resolucion sede -> tenant ->
@@ -20,6 +21,7 @@
     Ola 8B-2 (U5, N9, Q4): la casilla de produccion sale del formulario; queda el boton "Habilitar produccion" / "Quitar de
     produccion" con el permiso EXPLICITO urgencias.habilitar_produccion. Con la politica en produccion el formulario queda en
     solo lectura (el servicio rechaza el cambio). U10: hospitales de desvio, uno por linea.
+    R-fix H-R-7 (Q-RF-1): tipos de profesional que certifican un fallecimiento en la sede; ninguno = nadie certifica.
 *@
 
 <div class="ase-card">
@@ -124,6 +126,31 @@
                         </select>
                     </label>
                 </div>
+            </div>
+        </div>
+
+        @* R-fix H-R-7 (Q-RF-1, C-RF-1): nace vacio; sin tipos el selector de certificante avisa y el fallecimiento no se registra. *@
+        <div class="ase-card">
+            <div class="ase-card-h">Fallecimiento</div>
+            <div class="urc-body">
+                <b>Tipos de profesional que pueden certificar un fallecimiento en la sede</b>
+                @if (_tiposProf.Count == 0)
+                {
+                    <div><small class="text-muted">No hay tipos de profesional en el catalogo (Profesionales &gt; Tipos).</small></div>
+                }
+                <div class="urc-grid" data-testid="urc-certificantes-tipos">
+                    @foreach (var t in _tiposProf)
+                    {
+                        var id = t.Id;
+                        <label class="ase-chk"><input type="checkbox" checked="@_f.CertificantesTipos.Contains(id)"
+                                                      @onchange="e => MarcarCertificante(id, e.Value is true)" />
+                            <span>@t.Nombre@(t.Activo ? "" : " (inactivo)")</span></label>
+                    }
+                </div>
+                @if (_f.CertificantesTipos.Count == 0)
+                {
+                    <small class="text-danger" data-testid="urc-certificantes-vacio">Sin tipos certificantes nadie puede certificar un fallecimiento en esta sede y el egreso por fallecimiento se rechaza.</small>
+                }
             </div>
         </div>
 
@@ -287,6 +314,12 @@
     private Form? _f;
     private List<KpiFila> _kpis = [];
     private List<RolDto> _roles = [];
+    private List<CatalogItemDto> _tiposProf = [];
+
+    private void MarcarCertificante(Guid id, bool marcado)
+    {
+        if (marcado) { _f.CertificantesTipos.Add(id); } else { _f.CertificantesTipos.Remove(id); }
+    }
     private List<string> _codigos = [];
 
     private Guid? SedeSel => Guid.TryParse(_filtro, out var g) ? g : null;
@@ -309,6 +342,8 @@
         try { _roles = (await Roles.ListAsync()).Where(r => r.Activo).OrderBy(r => r.Nombre, StringComparer.OrdinalIgnoreCase).ToList(); }
         catch (Exception ex) { _error = ex.Message; }
         try { _codigos = (await CodigosSvc.ListarTiposAsync(soloActivos: true)).Select(t => t.Codigo).ToList(); }
+        catch (Exception ex) { _error = ex.Message; }
+        try { _tiposProf = (await ProfCfg.ListTiposAsync(soloActivos: false)).ToList(); }
         catch (Exception ex) { _error = ex.Message; }
         await CargarAsync();
     }
@@ -421,9 +456,12 @@
         public string RolCalidad { get; set; } = "";
         public List<DestinoFila> Destinatarios { get; set; } = [];
         public Dictionary<string, string> Checklist { get; set; } = UrgenciasPolicyValidator.SaturacionChecklistNiveles.ToDictionary(n => n, _ => "");
+        // R-fix H-R-7.
+        public HashSet<Guid> CertificantesTipos { get; set; } = [];
 
         public static Form Desde(UrgenciasPolicyDto d) => new()
         {
+            CertificantesTipos = d.CertificantesTipos.ToHashSet(),
             ReservaTraumaMin = d.ReservaTraumaMin, RolTrabajoSocial = d.RolTrabajoSocialId?.ToString() ?? "",
             RolPsiquiatria = d.RolPsiquiatriaId?.ToString() ?? "", RolCalidad = d.RolCalidadId?.ToString() ?? "",
             Destinatarios = (UrgenciasPolicyValidator.LeerDestinatariosWhatsApp(d.CodigosWhatsAppDestinatariosJson) ?? [])
@@ -458,6 +496,7 @@
             RolCalidadId = Guid.TryParse(RolCalidad, out var ca) ? ca : null,
             CodigosWhatsAppDestinatariosJson = DestinatariosJson(Destinatarios),
             SaturacionChecklistJson = ChecklistJson(Checklist),
+            CertificantesTiposJson = CertificantesTipos.Count == 0 ? null : JsonSerializer.Serialize(CertificantesTipos.Select(g => g.ToString())),
         };
 
         /// <summary>Filas a JSON; ninguna = null (el servicio valida telefonos, maximo y codigos del catalogo).</summary>

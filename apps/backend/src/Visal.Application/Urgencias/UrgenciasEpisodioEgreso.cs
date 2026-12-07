@@ -32,6 +32,10 @@ public sealed partial class UrgenciasEpisodioService
     public const int CertificadoDaneMax = 40;
     public const string MsgCertificanteOtraSede =
         "El medico certificante no esta vinculado a la sede del episodio. Elige uno de la lista o vinculalo en Profesionales > Sedes.";
+    public const string MsgSinTiposCertificantes =
+        "La sede no tiene tipos de profesional certificantes configurados: la direccion medica los define en Configuracion > Urgencias. Sin ellos no se registra el fallecimiento.";
+    public const string MsgCertificanteTipoNoPermitido =
+        "El tipo de profesional del medico certificante no esta autorizado para certificar fallecimientos en esta sede.";
     private const int CausaCodigoMax = 20;
     private const int CausaNombreMax = 300;
     private const int NotaEgresoMax = 2000;
@@ -154,6 +158,12 @@ public sealed partial class UrgenciasEpisodioService
             // Ola 8A (item 12, O1 6B): el certificante debe estar vinculado a la sede del episodio.
             if (!await CertificantesDeSede(db, e.SucursalId).AnyAsync(p => p.Id == cert, ct))
                 throw new InvalidOperationException(MsgCertificanteOtraSede);
+            // R-fix H-R-7 (Q-RF-1, C-RF-1): y su tipo debe estar entre los certificantes de la politica de la sede
+            // (misma regla que la lista; sin tipos configurados nadie certifica).
+            var tiposCert = (await politicas.GetAsync(await SedeDelEpisodioAsync(db, e, ct), ct)).CertificantesTipos;
+            if (tiposCert.Count == 0) throw new InvalidOperationException(MsgSinTiposCertificantes);
+            if (!await db.Profesionales.AnyAsync(p => p.Id == cert && p.TipoProfesionalId != null && tiposCert.Contains(p.TipoProfesionalId.Value), ct))
+                throw new InvalidOperationException(MsgCertificanteTipoNoPermitido);
         }
         else if (cmd.CausaSospechosa)
             throw new InvalidOperationException("La causa violenta o sospechosa solo aplica al fallecimiento.");
@@ -197,7 +207,9 @@ public sealed partial class UrgenciasEpisodioService
 
         // 8.1: Finished, FechaFin, TipoEgreso, destino, box a Limpieza (o Disponible con permiso), participantes cerrados.
         // La nota del usuario no viaja a la auditoria de la 8.1 (G16): queda en DatosExtraJson.egreso.nota.
-        var cierre81 = new CerrarEpisodioCmd(e.Id, tipo, Txt(cmd.DestinoEgreso), fin, "Egreso de urgencias", cmd.SaltarLimpieza);
+        // R-fix D50 (IMP-100): el fallecimiento conserva el box ocupado hasta la entrega del cuerpo (la 8.1 valida el egreso).
+        var cierre81 = new CerrarEpisodioCmd(e.Id, tipo, Txt(cmd.DestinoEgreso), fin, "Egreso de urgencias", cmd.SaltarLimpieza,
+            ConservarUbicacion: tipo == EpisodioTipoEgreso.Fallecimiento);
         if (hijoIngresoCamaId is Guid hijoCama) await episodios.CerrarPorIngresoCamaAsync(db, cierre81, hijoCama, ct);   // IMP-98
         else await episodios.CerrarAsync(db, cierre81, tienePermisoSaltarLimpieza, ct);
 
@@ -402,6 +414,160 @@ public sealed partial class UrgenciasEpisodioService
         return (await GetAsync(cmd.EpisodioId, ct))!;
     }
 
+    // ---------- fallecimiento: comunicacion a la familia (R-fix R07.5) y entrega del cuerpo (R-fix D50) ----------
+
+    public const string MsgSoloFallecimiento = "Solo aplica a un episodio cerrado por fallecimiento.";
+    public const string MsgEntregaYaRegistrada = "La entrega del cuerpo ya esta registrada.";
+    public const string MsgEntregaSinAutorizacion =
+        "La causa es violenta o sospechosa: indica la autorizacion judicial (numero u oficio) para entregar el cuerpo.";
+    public const string MotivoCuerpoEntregado = "Cuerpo entregado con autorizacion judicial";
+    private const int PersonaMax = 150;
+    private const int ParentescoMax = 50;
+    private const int DocumentoMax = 30;
+    private const int AutorizacionMax = 100;
+
+    public async Task<IReadOnlyDictionary<Guid, string>> NombresAcuseAlertasAsync(Guid episodioId, CancellationToken ct = default)
+    {
+        using var db = dbFactory.Create();
+        var ids = await db.AlertasClinicas.AsNoTracking().Where(a => a.EpisodioId == episodioId && a.AcusadaPorUsuarioId != null)
+            .Select(a => a.AcusadaPorUsuarioId).Distinct().ToListAsync(ct);
+        return await UrgenciasNombres.UsuariosAsync(db, ids, ct);
+    }
+
+    public async Task<IReadOnlyList<Visal.Application.Tenancy.ProfesionalDto>> ListarProfesionalesSedeAsync(Guid episodioId, CancellationToken ct = default)
+    {
+        using var db = dbFactory.Create();
+        var e = await EpisodioUrgenciasAsync(db, episodioId, ct);
+        var lista = await CertificantesDeSede(db, e.SucursalId).AsNoTracking()
+            .Select(p => new Visal.Application.Tenancy.ProfesionalDto(p.Id, p.NumeroDocumento, p.NombreCompleto,
+                p.TipoProfesional == null ? null : p.TipoProfesional.Nombre, p.Ciudad, p.RegistroMedico))
+            .ToListAsync(ct);
+        return lista.OrderBy(p => p.NombreCompleto, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    /// <summary>Episodio cerrado por fallecimiento con su objeto "fallecimiento" (copia editable) y la hora del fallecimiento.</summary>
+    private static (JsonObject Extra, JsonObject Fallecimiento, DateTimeOffset FallecidoEn) Fallecido(Episodio e)
+    {
+        if (e.Estado != EpisodioEstado.Finished || e.TipoEgreso != EpisodioTipoEgreso.Fallecimiento || e.FechaFin is not DateTimeOffset fin)
+            throw new InvalidOperationException(MsgSoloFallecimiento);
+        var extra = X.Leer(e.DatosExtraJson);
+        if (extra[X.Fallecimiento] is not JsonObject fo) throw new InvalidOperationException(MsgSoloFallecimiento);
+        return (extra, (JsonObject)fo.DeepClone(), fin);
+    }
+
+    private static DateTimeOffset HoraTrasFallecimiento(DateTimeOffset hora, DateTimeOffset fallecidoEn, DateTimeOffset ahora, string que)
+    {
+        var h = hora.ToUniversalTime();
+        if (h > ahora.AddMinutes(1)) throw new InvalidOperationException($"La hora de {que} no puede ser futura.");
+        if (h < fallecidoEn.ToUniversalTime()) throw new InvalidOperationException($"La hora de {que} no puede ser anterior a la hora del fallecimiento.");
+        return h;
+    }
+
+    private static string Requerido(string? valor, int max, string campo)
+    {
+        var v = Txt(valor) ?? throw new InvalidOperationException($"Indica {campo}.");
+        if (v.Length > max) throw new InvalidOperationException($"{char.ToUpperInvariant(campo[0])}{campo[1..]} admite maximo {max} caracteres.");
+        return v;
+    }
+
+    public async Task<UrgenciasEpisodioDto> RegistrarComunicacionFamiliaAsync(RegistrarComunicacionFamiliaCmd cmd, bool tienePermisoAtender,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(cmd);
+        if (!tienePermisoAtender) throw new InvalidOperationException("Registrar la comunicacion a la familia requiere el permiso urgencias.atender.");
+        var receptor = Requerido(cmd.ReceptorNombre, PersonaMax, "quien recibe la comunicacion");
+        var parentesco = Requerido(cmd.ReceptorParentesco, ParentescoMax, "el parentesco de quien recibe");
+        var nota = Txt(cmd.Nota);
+        if (nota is { Length: > NotaCortaMax }) throw new InvalidOperationException($"La nota admite maximo {NotaCortaMax} caracteres.");
+        var actor = Actor();
+        var ahora = clock.GetUtcNow();
+        await EnTransaccion(async db =>
+        {
+            var tenantId = EpisodiosDb.Tenant(tenant);
+            var e = await EpisodioUrgenciasAsync(db, cmd.EpisodioId, ct);
+            var (_, fo, fallecidoEn) = Fallecido(e);
+            var hora = HoraTrasFallecimiento(cmd.Hora, fallecidoEn, ahora, "la comunicacion");
+            if (cmd.ComunicadoPorProfesionalId == Guid.Empty
+                || !await CertificantesDeSede(db, e.SucursalId).AnyAsync(p => p.Id == cmd.ComunicadoPorProfesionalId, ct))
+                throw new InvalidOperationException("Indica el profesional que comunico (vinculado a la sede del episodio).");
+            // Correccion: el nuevo registro reemplaza al anterior; la auditoria guarda el anterior sin el nombre del receptor (C-RF-6).
+            var anterior = fo[X.ComunicacionFamilia] is JsonObject prev
+                ? new { Hora = X.D(prev["hora"]), ReceptorParentesco = X.S(prev["receptorParentesco"]), ComunicadoPorProfesionalId = X.G(prev["comunicadoPorProfesionalId"]) }
+                : null;
+            fo[X.ComunicacionFamilia] = new JsonObject
+            {
+                ["hora"] = X.Iso(hora),
+                ["receptorNombre"] = receptor,
+                ["receptorParentesco"] = parentesco,
+                ["comunicadoPorProfesionalId"] = cmd.ComunicadoPorProfesionalId.ToString(),
+                ["nota"] = nota,
+                ["registradoPor"] = actor.ToString(),
+                ["registradoEn"] = X.Iso(ahora),
+            };
+            await episodios.ActualizarDatosExtraAsync(db, new ActualizarDatosExtraCmd(e.Id, X.Merge((X.Fallecimiento, fo))), ct);
+            audit.Auditar(db, tenant, "urgencias.comunicacion_familia", nameof(Episodio), e.Id, anterior,
+                new { Hora = (DateTimeOffset?)hora, ReceptorParentesco = parentesco, ComunicadoPorProfesionalId = (Guid?)cmd.ComunicadoPorProfesionalId,
+                    Correccion = anterior is not null }, tenantId);
+            await db.SaveChangesAsync(ct);
+            return true;
+        }, ct);
+        return (await GetAsync(cmd.EpisodioId, ct))!;
+    }
+
+    public async Task<UrgenciasEpisodioDto> RegistrarEntregaCuerpoAsync(RegistrarEntregaCuerpoCmd cmd, bool tienePermisoAtender, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(cmd);
+        if (!tienePermisoAtender) throw new InvalidOperationException("Registrar la entrega del cuerpo requiere el permiso urgencias.atender.");
+        var recibe = Requerido(cmd.RecibeNombre, PersonaMax, "quien recibe el cuerpo");
+        if (!Enum.IsDefined(cmd.RecibeCalidad)) throw new InvalidOperationException("Indica la calidad de quien recibe el cuerpo.");
+        var documento = Txt(cmd.RecibeDocumento);
+        if (documento is { Length: > DocumentoMax }) throw new InvalidOperationException($"El documento de quien recibe admite maximo {DocumentoMax} caracteres.");
+        var autorizacion = Txt(cmd.AutorizacionJudicial);
+        if (autorizacion is { Length: > AutorizacionMax })
+            throw new InvalidOperationException($"La autorizacion judicial admite maximo {AutorizacionMax} caracteres.");
+        var nota = Txt(cmd.Nota);
+        if (nota is { Length: > NotaCortaMax }) throw new InvalidOperationException($"La nota admite maximo {NotaCortaMax} caracteres.");
+        var actor = Actor();
+        var ahora = clock.GetUtcNow();
+        await EnTransaccion(async db =>
+        {
+            var tenantId = EpisodiosDb.Tenant(tenant);
+            var e = await EpisodioUrgenciasAsync(db, cmd.EpisodioId, ct);
+            var (_, fo, fallecidoEn) = Fallecido(e);
+            if (fo[X.EntregaCuerpo] is JsonObject) throw new InvalidOperationException(MsgEntregaYaRegistrada);
+            var hora = HoraTrasFallecimiento(cmd.Hora, fallecidoEn, ahora, "la entrega");
+            var sospechosa = X.B(fo["causaSospechosa"]);
+            if (sospechosa && autorizacion is null) throw new InvalidOperationException(MsgEntregaSinAutorizacion);
+            fo[X.EntregaCuerpo] = new JsonObject
+            {
+                ["hora"] = X.Iso(hora),
+                ["recibeNombre"] = recibe,
+                ["recibeDocumento"] = documento,
+                ["recibeCalidad"] = cmd.RecibeCalidad.ToString(),
+                ["autorizacionJudicial"] = autorizacion,
+                ["nota"] = nota,
+                ["registradoPor"] = actor.ToString(),
+                ["registradoEn"] = X.Iso(ahora),
+            };
+            await episodios.ActualizarDatosExtraAsync(db, new ActualizarDatosExtraCmd(e.Id, X.Merge((X.Fallecimiento, fo))), ct);
+            // D50 (IMP-100): el box retenido desde el cierre pasa a Limpieza con la 8.1 (sin box no hay nada que liberar).
+            var box = await db.EpisodioUbicaciones.Where(u => u.EpisodioId == e.Id && u.Hasta == null && !u.EsReserva)
+                .Select(u => (Guid?)u.LocationId).FirstOrDefaultAsync(ct);
+            if (box is not null)
+                await ubicaciones.LiberarAsync(db, new LiberarUbicacionCmd(e.Id, UbicacionMotivo.Egreso, "Entrega del cuerpo", false), false, ct);
+            // Q-RF-5 (a): con la autorizacion judicial se cierra la alerta "No liberar el cuerpo sin autorizacion judicial".
+            var alertaCerrada = autorizacion is not null
+                && await UrgenciasAlertas.CerrarAsync(alertas, db, e.Id, MotivoCuerpoEntregado, ct, UrgenciasEgresoAlertaTipos.CausaSospechosa) > 0;
+            // C-RF-6: sin nombre ni documento de quien recibe.
+            audit.Auditar(db, tenant, "urgencias.entrega_cuerpo", nameof(Episodio), e.Id, null,
+                new { Hora = hora, RecibeCalidad = cmd.RecibeCalidad.ToString(), ConAutorizacionJudicial = autorizacion is not null, BoxLiberado = box,
+                    AlertaCausaSospechosaCerrada = alertaCerrada }, tenantId);
+            await db.SaveChangesAsync(ct);
+            return true;
+        }, ct);
+        return (await GetAsync(cmd.EpisodioId, ct))!;
+    }
+
     // ---------- evaluacion psiquiatrica (Q7, D26) ----------
 
     public async Task<UrgenciasEpisodioDto> RegistrarEvaluacionPsiquiatricaAsync(Guid episodioId, Guid? historiaClinicaId, string? nota,
@@ -522,7 +688,11 @@ public sealed partial class UrgenciasEpisodioService
     {
         using var db = dbFactory.Create();
         var e = await EpisodioUrgenciasAsync(db, episodioId, ct);
+        // R-fix H-R-7 (Q-RF-1): solo los tipos certificantes de la politica de la sede; sin tipos, lista vacia (la UI avisa).
+        var tipos = (await politicas.GetAsync(await SedeDelEpisodioAsync(db, e, ct), ct)).CertificantesTipos;
+        if (tipos.Count == 0) return [];
         var lista = await CertificantesDeSede(db, e.SucursalId).AsNoTracking()
+            .Where(p => p.TipoProfesionalId != null && tipos.Contains(p.TipoProfesionalId.Value))
             .Select(p => new Visal.Application.Tenancy.ProfesionalDto(p.Id, p.NumeroDocumento, p.NombreCompleto,
                 p.TipoProfesional == null ? null : p.TipoProfesional.Nombre, p.Ciudad, p.RegistroMedico))
             .ToListAsync(ct);
@@ -531,8 +701,8 @@ public sealed partial class UrgenciasEpisodioService
 
     /// <summary>
     /// Ola 8A (item 12, O1 6B, criterio propio): profesionales vinculados a la sede (ProfesionalAgencia.Agencia = nombre
-    /// de la sede, sin distinguir mayusculas ni espacios; es el vinculo que ya usa Profesionales > Sedes). El perfil medico
-    /// no se filtra: TipoProfesional es texto libre por tenant y no hay un marcador de "medico" sin esquema (deuda).
+    /// de la sede, sin distinguir mayusculas ni espacios; es el vinculo que ya usa Profesionales > Sedes). El perfil lo
+    /// filtran la lista y el cierre con los tipos certificantes de la politica (R-fix H-R-7).
     /// </summary>
     private static IQueryable<Profesional> CertificantesDeSede(IApplicationDbContext db, Guid sucursalId) =>
         db.Profesionales.Where(p => db.ProfesionalAgencias.Any(a => a.ProfesionalId == p.Id

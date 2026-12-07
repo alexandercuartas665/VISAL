@@ -79,9 +79,10 @@
                 </span>
                 <small class="text-muted" data-testid="urg-cod-estado">@EstadoCodigo(c)</small>
             </div>
-            @if (!string.IsNullOrWhiteSpace(c.MotivoActivacion)) { <div class="text-muted" style="font-size:12px">Activacion: @c.MotivoActivacion</div> }
-            @if (c.MotivoCancelacion is not null) { <div class="text-muted" style="font-size:12px">Cancelado: @c.MotivoCancelacion</div> }
-            @if (c.Resultado is not null) { <div class="text-muted" style="font-size:12px">Resultado: @c.Resultado</div> }
+            @* R-fix H-R-5: quien activo, cancelo y cerro (nombres resueltos por lote en el servicio). *@
+            <div class="text-muted" style="font-size:12px" data-testid="urg-cod-activado">Activado @UrgenciasUi.Hora(c.ActivadoEn)@UrgenciasUi.Por(c.Nombre(c.ActivadoPorUsuarioId))@(string.IsNullOrWhiteSpace(c.MotivoActivacion) ? "" : ": " + c.MotivoActivacion)</div>
+            @if (c.CanceladoEn is { } canc) { <div class="text-muted" style="font-size:12px" data-testid="urg-cod-cancelado">Cancelado @UrgenciasUi.Hora(canc)@UrgenciasUi.Por(c.Nombre(c.CanceladoPorUsuarioId))@(c.MotivoCancelacion is null ? "" : ": " + c.MotivoCancelacion)</div> }
+            @if (c.CerradoEn is { } cer) { <div class="text-muted" style="font-size:12px" data-testid="urg-cod-cerrado">Cerrado @UrgenciasUi.Hora(cer)@UrgenciasUi.Por(c.Nombre(c.CerradoPorUsuarioId))@(c.Resultado is null ? "" : ". Resultado: " + c.Resultado)</div> }
 
             @if (c.Checklist.Count > 0)
             {
@@ -91,10 +92,10 @@
                         @foreach (var i in c.Checklist)
                         {
                             <tr data-testid="urg-cod-hito" data-hito="@i.Hito">
-                                <td>@i.Hito @if (i.Obligatorio) { <span class="urg-req"></span> }</td>
+                                <td title="@i.Hito">@UrgenciasUi.HitoLegible(i.Hito) @if (i.Obligatorio) { <span class="urg-req"></span> }</td>
                                 <td>@(i.ObjetivoMin is int m ? m + " min" : "-")</td>
                                 <td>
-                                    @if (i.MarcadoEn is { } en) { <span>@UrgenciasUi.Hora(en)</span> }
+                                    @if (i.MarcadoEn is { } en) { <span data-testid="urg-cod-hito-marcado">@UrgenciasUi.Hora(en)@(c.Nombre(i.MarcadoPor) is string quien ? " - " + quien : "")</span> }
                                     else if (i.Vencido) { <span class="urg-chip urg-chip-alerta">vencido</span> }
                                     else { <span class="text-muted">pendiente</span> }
                                 </td>
@@ -112,7 +113,7 @@
             @{ var libres = c.Hitos.Where(h => !c.Checklist.Any(i => string.Equals(i.Hito, h.Hito, StringComparison.OrdinalIgnoreCase))).ToList(); }
             @if (libres.Count > 0)
             {
-                <div style="font-size:12px; margin-top:4px">Otros hitos: @string.Join(" - ", libres.Select(h => h.Hito + " " + UrgenciasUi.Hora(h.En)))</div>
+                <div style="font-size:12px; margin-top:4px" data-testid="urg-cod-otros-hitos">Otros hitos: @string.Join(" - ", libres.Select(h => UrgenciasUi.HitoLegible(h.Hito) + " " + UrgenciasUi.Hora(h.En) + (c.Nombre(h.Por) is string q ? " (" + q + ")" : "")))</div>
             }
 
             @if (c.Activo && Permisos.Codigos)
@@ -152,7 +153,7 @@
                     <div class="urg-aviso">Hitos obligatorios sin marcar: @string.Join(", ", sinMarcar). Para cerrar indica el resultado y el motivo.</div>
                 }
                 <label class="urg-campo">Resultado
-                    <input class="form-control form-control-sm" @bind="_resultado" maxlength="200" placeholder="Ej: trombolisis aplicada / sin trombolisis" data-testid="urg-cod-resultado" />
+                    <input class="form-control form-control-sm" @bind="_resultado" maxlength="200" placeholder="Ej: resultado del codigo" data-testid="urg-cod-resultado" />
                 </label>
             }
             <label class="urg-campo"><span class="@(_cerrando ? "" : "urg-req")">Motivo</span>
@@ -228,7 +229,7 @@
     private static string EstadoCodigo(CodigoActivacionDto c) =>
         c.CanceladoEn is { } x ? "Cancelado " + UrgenciasUi.Hora(x)
         : c.CerradoEn is { } y ? "Cerrado " + UrgenciasUi.Hora(y)
-        : "Activo desde " + UrgenciasUi.Hora(c.ActivadoEn);
+        : $"Activo desde {UrgenciasUi.Hora(c.ActivadoEn)} ({UrgenciasUi.Transcurrido(c.ActivadoEn, DateTimeOffset.UtcNow)})";   // R-fix H-R-4
 
     private async Task Ejecutar(Func<Task> accion, string ok)
     {

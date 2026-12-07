@@ -62,8 +62,13 @@ internal static class UrgenciasAlertas
         CancellationToken ct)
     {
         if (i.MenorSinAcompanante)
-            await alertas.CrearSiNoExisteAsync(db, Cmd(UrgenciasAlertaTipos.MenorSinAcompanante, AlertaSeveridad.Advertencia,
-                $"Menor sin acompanante - {e.Numero}", "Activar el protocolo de menor sin acompanante.", e), ct);
+        {
+            // R-fix H-R-6: con el aviso a la autoridad del menor ya registrado la alerta quedo cerrada por el aviso; editar
+            // otros datos del ingreso no la reabre.
+            if (!UrgenciasDatosExtra.TieneAviso(UrgenciasDatosExtra.Leer(e.DatosExtraJson), AvisoAutoridadMotivo.MenorSinAcompanante))
+                await alertas.CrearSiNoExisteAsync(db, Cmd(UrgenciasAlertaTipos.MenorSinAcompanante, AlertaSeveridad.Advertencia,
+                    $"Menor sin acompanante - {e.Numero}", "Activar el protocolo de menor sin acompanante.", e), ct);
+        }
         else
             await alertas.CerrarPorEpisodioAsync(db, e.Id, AlertaModulo.Urgencias, [UrgenciasAlertaTipos.MenorSinAcompanante], "Acompanante registrado", ct);
 

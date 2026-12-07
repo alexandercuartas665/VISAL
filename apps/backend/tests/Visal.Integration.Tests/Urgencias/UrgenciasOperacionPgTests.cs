@@ -164,4 +164,52 @@ public sealed class UrgenciasOperacionPgTests(EpisodiosPgFixture fx) : IClassFix
         Assert.Equal(0, await v.AlertasClinicas.CountAsync(a => a.EpisodioId == ep && a.Estado != AlertaEstado.Cerrada));
         Assert.Equal(1, await v.AlertasClinicas.CountAsync(a => a.EpisodioId == segundo.Episodio.Id && a.Tipo == UrgenciasEgresoAlertaTipos.Reconsulta));
     }
+    /// <summary>
+    /// R-fix D50 (IMP-100): el cierre por fallecimiento conserva el box (tercera excepcion de la 8.1) en la transaccion real,
+    /// el tablero lo muestra con el cuerpo pendiente y la entrega lo pasa a Limpieza; la politica lee la columna jsonb
+    /// certificantes_tipos_json.
+    /// </summary>
+    [Fact]
+    public async Task RF_D50_cierre_retiene_el_box_y_la_entrega_lo_libera_en_transaccion_real()
+    {
+        var m = await MontarAsync();
+        var (suc, unidad, boxes, pac) = await fx.SembrarAsync(m.S, 1);
+        Guid medico;
+        await using (var c0 = fx.NewContext(m.S.TenantId))
+        {
+            var nombre = await c0.Sucursales.Where(x => x.Id == suc).Select(x => x.Nombre).SingleAsync();
+            var tipo = new TipoProfesional { TenantId = m.S.TenantId, Nombre = "MEDICO D50" };
+            c0.TiposProfesional.Add(tipo);
+            c0.UrgenciasPolicies.Add(new UrgenciasPolicy { TenantId = m.S.TenantId, CertificantesTiposJson = $"[\"{tipo.Id}\"]" });
+            var p = new Profesional { TenantId = m.S.TenantId, NumeroDocumento = "PGD50" + Guid.NewGuid().ToString("N")[..6], NombreCompleto = "MEDICO PG",
+                TipoProfesionalId = tipo.Id };
+            c0.Profesionales.Add(p);
+            c0.ProfesionalAgencias.Add(new ProfesionalAgencia { TenantId = m.S.TenantId, ProfesionalId = p.Id, Agencia = nombre });
+            await c0.SaveChangesAsync();
+            medico = p.Id;
+        }
+        var ep = (await m.Urgencias.RegistrarLlegadaAsync(Llegada(suc, unidad, pac[0]))).Episodio.Id;
+        await m.Urgencias.UbicarAsync(new UbicarCmd(ep, boxes[0], null));
+        await m.Urgencias.IniciarAtencionAsync(ep, medico, true);
+
+        await m.Urgencias.CerrarAsync(new CerrarUrgenciasCmd(ep, EpisodioTipoEgreso.Fallecimiento, null, null, null, false, null, null)
+            with { CausaMuerteCodigo = "BA41", CausaMuerteNombre = "Infarto agudo de miocardio", MedicoCertificanteProfesionalId = medico }, true, false, false);
+
+        var t = await m.Tablero.GetTableroAsync(unidad);
+        Assert.Equal(ep, t.Boxes.Single(b => b.LocationId == boxes[0]).CuerpoPendiente!.EpisodioId);
+        await using (var c = fx.NewContext(m.S.TenantId))
+        {
+            Assert.Equal(LocationEstado.Ocupada, (await c.Locations.FirstAsync(l => l.Id == boxes[0])).Estado);
+            Assert.Equal(1, await c.EpisodioUbicaciones.CountAsync(u => u.EpisodioId == ep && u.Hasta == null));
+        }
+
+        await m.Urgencias.RegistrarEntregaCuerpoAsync(new RegistrarEntregaCuerpoCmd(ep, DateTimeOffset.UtcNow, "FAMILIAR PG", null,
+            EntregaCuerpoCalidad.Familiar, null, null), true);
+
+        await using var v = fx.NewContext(m.S.TenantId);
+        Assert.Equal(LocationEstado.Limpieza, (await v.Locations.FirstAsync(l => l.Id == boxes[0])).Estado);
+        Assert.Equal(0, await v.EpisodioUbicaciones.CountAsync(u => u.EpisodioId == ep && u.Hasta == null));
+        Assert.Equal(1, await v.SuperAdminAuditLogs.CountAsync(a => a.ActionName == "urgencias.entrega_cuerpo" && a.EntityId == ep));
+        Assert.Null((await m.Tablero.GetTableroAsync(unidad)).Boxes.Single(b => b.LocationId == boxes[0]).CuerpoPendiente);
+    }
 }

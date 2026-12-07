@@ -83,4 +83,11 @@ public class UrgenciasPolicy : TenantEntity, IVersionClinicaAprobable
     public string? CodigosWhatsAppDestinatariosJson { get; set; }
     /// <summary>U15: checklist del protocolo institucional por nivel: {"Amarilla":["..."],"Roja":[...],...}. null = sin checklist.</summary>
     public string? SaturacionChecklistJson { get; set; }
+
+    /// <summary>
+    /// R-fix H-R-7 (Q-RF-1, USUARIO 2026-12-07): tipos de profesional (TipoProfesional.Id) que pueden certificar un
+    /// fallecimiento en la sede: ["guid", ...]. Nace vacio (sin seed: los tipos son texto libre por tenant). null o vacio
+    /// = nadie certifica: el selector avisa y el cierre por fallecimiento se rechaza (fail-closed).
+    /// </summary>
+    public string? CertificantesTiposJson { get; set; }
 }

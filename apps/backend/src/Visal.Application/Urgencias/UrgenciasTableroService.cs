@@ -102,7 +102,7 @@ public sealed class UrgenciasTableroService(
                 atencion.GetValueOrDefault(e.Id)?.CodigosActivos ?? Array.Empty<string>(),
                 i?.MenorSinAcompanante ?? false, i?.PacientePrivadoLibertad ?? false, (i?.SospechaViolencia ?? false) || (i?.ConductaSuicida ?? false),
                 UrgenciasDatosExtra.DesastreCodigoId(UrgenciasDatosExtra.Leer(e.DatosExtraJson)) is not null, n?.Abreviado,
-                e.NnReconciliadoEn);
+                e.NnReconciliadoEn, atencion.GetValueOrDefault(e.Id)?.CodigosActivosDesde);
         }
 
         var prealertas = episodios.Where(e => e.Estado == EpisodioEstado.Planned)
@@ -116,14 +116,17 @@ public sealed class UrgenciasTableroService(
             .OrderBy(e => ingresos.GetValueOrDefault(e.Id)?.LlegadaEn ?? e.FechaInicio).Select(Card).ToList();
         var porBox = episodios.Where(e => e.UbicacionActualId != null).GroupBy(e => e.UbicacionActualId!.Value)
             .ToDictionary(g => g.Key, g => g.First());
+        // R-fix D50: boxes retenidos por un fallecido pendiente de entrega (episodio cerrado, ubicacion abierta), de esta sede.
+        var cuerpos = await CuerposPendientesAsync(db, ocupables.Concat(ocupablesObs).ToList(), sede, ct);
         var boxes = ocupables.Select(l => new UrgenciasTableroBoxDto(l.Id, l.Codigo ?? l.Nombre, l.Estado, l.EstadoDesde, l.EstadoMotivo,
-            porBox.TryGetValue(l.Id, out var ocupante) ? Card(ocupante) : null)).ToList();
+            porBox.TryGetValue(l.Id, out var ocupante) ? Card(ocupante) : null, cuerpos.GetValueOrDefault(l.Id))).ToList();
+        var cuerposObs = ocupablesObs.Where(l => cuerpos.ContainsKey(l.Id)).Select(l => cuerpos[l.Id]).ToList();
 
         var observacion = enObservacion.OrderBy(e => e.UbicacionActualId is Guid b ? codigos.GetValueOrDefault(b) : null)
             .ThenBy(e => ingresos.GetValueOrDefault(e.Id)?.LlegadaEn ?? e.FechaInicio).Select(Card).ToList();
         var capacidadObs = ocupablesObs.Count(l => l.Estado is not (LocationEstado.Bloqueada or LocationEstado.Mantenimiento));
 
-        var enBox = boxes.Count(b => b.Ocupante is not null);
+        var enBox = boxes.Count(b => b.Ocupante is not null || b.CuerpoPendiente is not null);   // R-fix D50: el box retenido cuenta
         var contadores = new UrgenciasTableroContadoresDto(prealertas.Count, pendientes.Count, enEspera.Sum(g => g.Episodios.Count), enBox, ocupables.Count,
             observacion.Count, capacidadObs, alertas.Count, codigosUnidad);
         var activos = ocupables.Count(l => l.Estado is not (LocationEstado.Bloqueada or LocationEstado.Mantenimiento));
@@ -131,7 +134,33 @@ public sealed class UrgenciasTableroService(
             prealertas, pendientes, enEspera, boxes, observacion, politica.HabilitadoProduccion,
             alertas, politica.TableroRefrescoSeg, ObjetivoKpi(politica.KpiUmbralesJson, "llegadaTriajeP75Min"),
             saturacionVigente is null ? null : SaturacionService.Dto(saturacionVigente),
-            await SaturacionService.CalcularAsync(db, unidadLocationId, politica, ct, ahora), enAtencionSinBox);
+            await SaturacionService.CalcularAsync(db, unidadLocationId, politica, ct, ahora), enAtencionSinBox, cuerposObs);
+    }
+
+    /// <summary>
+    /// R-fix D50 (C-RF-3): por box, el fallecido pendiente de entrega que lo retiene: ubicacion abierta (no reserva) de un
+    /// episodio de urgencias cerrado por fallecimiento de la sede. El query filter acota al tenant; los boxes ya son de la
+    /// unidad y la sede se exige tambien en el episodio. Sin datos de quien recibe.
+    /// </summary>
+    internal static async Task<Dictionary<Guid, UrgenciasCuerpoPendienteDto>> CuerposPendientesAsync(IApplicationDbContext db,
+        IReadOnlyList<Location> boxes, Guid? sede, CancellationToken ct)
+    {
+        if (boxes.Count == 0 || sede is not Guid sedeId) return [];
+        var ids = boxes.Select(b => b.Id).ToList();
+        var filas = await (from u in db.EpisodioUbicaciones.AsNoTracking()
+                           join e in db.Episodios.AsNoTracking() on u.EpisodioId equals e.Id
+                           where ids.Contains(u.LocationId) && u.Hasta == null && !u.EsReserva
+                               && e.Tipo == EpisodioTipo.Urgencias && e.Activo && e.SucursalId == sedeId
+                               && e.Estado == EpisodioEstado.Finished && e.TipoEgreso == EpisodioTipoEgreso.Fallecimiento
+                           select new { u.LocationId, e.Id, e.Numero, e.FechaFin, e.DatosExtraJson }).ToListAsync(ct);
+        var codigos = boxes.ToDictionary(b => b.Id, b => b.Codigo ?? b.Nombre);
+        return filas.GroupBy(f => f.LocationId).ToDictionary(g => g.Key, g =>
+        {
+            var f = g.First();
+            var fo = UrgenciasDatosExtra.Leer(f.DatosExtraJson)[UrgenciasDatosExtra.Fallecimiento] as System.Text.Json.Nodes.JsonObject;
+            return new UrgenciasCuerpoPendienteDto(f.Id, f.Numero, f.LocationId, codigos.GetValueOrDefault(f.LocationId) ?? "", f.FechaFin,
+                fo is not null && UrgenciasDatosExtra.B(fo["causaSospechosa"]));
+        });
     }
 
     /// <summary>Recursos ocupables activos de la unidad: hijos directos (boxes) y nietos bajo habitaciones (mismo criterio que la 8.1).</summary>

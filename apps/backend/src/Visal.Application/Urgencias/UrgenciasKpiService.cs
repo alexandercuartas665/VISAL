@@ -102,26 +102,45 @@ public sealed class UrgenciasKpiService(
                     .Select(p => new { p.EpisodioId, p.Desde }).ToListAsync(ct))
                 .GroupBy(p => p.EpisodioId).ToDictionary(g => g.Key, g => g.Min(p => p.Desde));
 
+        // R-fix H-R-14 (D46): los fallecidos al llegar se cuentan aparte y no entran a los tiempos (llegada a triaje, triaje a
+        // medico, estancia y estancia por tipo de egreso).
+        var paraTiempos = filas.Where(f => !f.FallecidoAlLlegar).ToList();
         // 15.1 llegada -> triaje (p75). 8G (T3): el abreviado SI cuenta (es el primer triaje: mide la espera para ser clasificado).
-        var llegadaTriaje = Ordenar(filas.Where(f => primerTriaje.ContainsKey(f.Id)).Select(f => Min0(primerTriaje[f.Id].OcurridoEn - f.Llegada)));
+        var llegadaTriaje = Ordenar(paraTiempos.Where(f => primerTriaje.ContainsKey(f.Id)).Select(f => Min0(primerTriaje[f.Id].OcurridoEn - f.Llegada)));
         var llegadaTriajeDto = Tiempo(llegadaTriaje);
         var (hitos, bundles) = await CodigosAsync(db, unidadIds, ini, fin, ahora, umbrales, ct);
 
         return new UrgenciasKpiResumenDto(unidad.Id, unidad.Nombre, desde, hasta, ini, fin, ahora, filas.Count,
             Valor(UrgenciasKpiClaves.LlegadaTriajeP75Min, llegadaTriajeDto.P75, llegadaTriaje.Count, KpiSentido.MenorEsMejor, umbrales),
             llegadaTriajeDto,
-            TriajeMedico(filas, primerTriaje, primerMedico, politica.OrdenNivelesAscendente, umbrales),
+            TriajeMedico(paraTiempos, primerTriaje, primerMedico, politica.OrdenNivelesAscendente, umbrales),
             await ReevaluacionesAsync(db, ids, ahora, umbrales, ct),
             Abandono(filas, umbrales),
             await OcupacionAsync(db, unidad.Id, desde, hasta, ahora, umbrales, ct),
             await SaturacionAsync(db, unidad.Id, ini, fin, ahora, umbrales, ct),
             await ReconsultaAsync(db, filas, umbrales, ct),
-            Estancia(filas, umbrales),
+            Estancia(paraTiempos, umbrales),
             await ObservacionAsync(db, ids, unidadesObs, ahora, umbrales, ct),
             hitos,
             bundles,
             await CalidadAsync(db, filas, triajes, primerTriaje, politica, umbrales, ct),
-            await DesvioAsync(db, unidadIds, ini, fin, ct));
+            await DesvioAsync(db, unidadIds, ini, fin, ct),
+            Mortalidad(filas));
+    }
+
+    /// <summary>
+    /// R-fix H-R-14 (D46): fallecidos entre los egresos del periodo, de ellos los fallecidos al llegar
+    /// (<c>DatosExtraJson.fallecimiento.fallecidoAlLlegar</c>) y la mortalidad sin ellos: (fallecidos - al llegar) /
+    /// (egresos - al llegar). Sin umbral (la politica no tiene umbral de mortalidad).
+    /// </summary>
+    private static UrgenciasKpiMortalidadDto Mortalidad(List<EpFila> filas)
+    {
+        var egresos = filas.Where(f => f.Estado == EpisodioEstado.Finished && f.FechaFin is not null).ToList();
+        var fallecidos = egresos.Count(f => f.TipoEgreso == EpisodioTipoEgreso.Fallecimiento);
+        var alLlegar = egresos.Count(f => f.FallecidoAlLlegar);
+        var base0 = egresos.Count - alLlegar;
+        return new UrgenciasKpiMortalidadDto(egresos.Count, fallecidos, alLlegar,
+            base0 <= 0 ? null : R(100m * (fallecidos - alLlegar) / base0));
     }
 
     /// <summary>
@@ -673,7 +692,13 @@ public sealed class UrgenciasKpiService(
     public const string DesdeActivacion = "activacion";
 
     private sealed record EpFila(Guid Id, EpisodioEstado Estado, EpisodioTipoEgreso? TipoEgreso, DateTimeOffset Llegada, DateTimeOffset? FechaFin,
-        string DatosExtraJson);
+        string DatosExtraJson)
+    {
+        /// <summary>R-fix H-R-14: egreso por fallecimiento marcado como fallecido al llegar (lo escribe el cierre).</summary>
+        public bool FallecidoAlLlegar { get; } = TipoEgreso == EpisodioTipoEgreso.Fallecimiento
+            && UrgenciasDatosExtra.Leer(DatosExtraJson)[UrgenciasDatosExtra.Fallecimiento] is JsonObject fo
+            && fo["fallecidoAlLlegar"] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
+    }
 
     private sealed record TriajeFila(Guid EpisodioId, int Secuencia, DateTimeOffset OcurridoEn, int NivelFinal, int TiempoObjetivoMin, bool EsOverride,
         Guid ProfesionalId, TriajeTipo Tipo = TriajeTipo.Inicial, string? RespuestasAbreviado = null)

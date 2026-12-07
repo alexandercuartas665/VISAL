@@ -71,7 +71,34 @@ public static class UrgenciasAlertaPara
 // ---------- DTOs (G14: opcionales al final del UrgenciasEpisodioDto) ----------
 
 public sealed record UrgenciasFallecimientoDto(string CausaCodigo, string CausaNombre, Guid CertificanteProfesionalId, string? CertificanteNombre,
-    string? CertificadoDane, bool CausaSospechosa, bool FallecidoAlLlegar);
+    string? CertificadoDane, bool CausaSospechosa, bool FallecidoAlLlegar,
+    // R-fix R07.5 y D50 (opcionales al final): comunicacion a la familia y entrega del cuerpo (DatosExtraJson.fallecimiento).
+    UrgenciasComunicacionFamiliaDto? ComunicacionFamilia = null, UrgenciasEntregaCuerpoDto? EntregaCuerpo = null);
+
+/// <summary>
+/// R-fix R07.5 (doc 2 12.4): comunicacion formal a la familia. ReceptorNombre solo viaja con urgencias.atender (null sin el
+/// permiso, C-RF-3/C-RF-6); la auditoria no lo lleva.
+/// </summary>
+public sealed record UrgenciasComunicacionFamiliaDto(DateTimeOffset Hora, string? ReceptorNombre, string ReceptorParentesco,
+    Guid ComunicadoPorProfesionalId, string? ComunicadoPorNombre, string? Nota, Guid? RegistradoPor, DateTimeOffset RegistradoEn);
+
+/// <summary>R-fix D50: calidad de quien recibe el cuerpo.</summary>
+public enum EntregaCuerpoCalidad { Familiar = 0, MedicinaLegal = 1, Funeraria = 2, Otro = 99 }
+
+/// <summary>
+/// R-fix D50: entrega del cuerpo. RecibeNombre y RecibeDocumento solo viajan con urgencias.atender (null sin el permiso,
+/// C-RF-3); la auditoria no los lleva (C-RF-6).
+/// </summary>
+public sealed record UrgenciasEntregaCuerpoDto(DateTimeOffset Hora, string? RecibeNombre, string? RecibeDocumento, EntregaCuerpoCalidad RecibeCalidad,
+    string? AutorizacionJudicial, string? Nota, Guid? RegistradoPor, DateTimeOffset RegistradoEn);
+
+/// <summary>R-fix R07.5: hora (entre el fallecimiento y ahora), receptor y parentesco obligatorios, profesional de la sede.</summary>
+public sealed record RegistrarComunicacionFamiliaCmd(Guid EpisodioId, DateTimeOffset Hora, string ReceptorNombre, string ReceptorParentesco,
+    Guid ComunicadoPorProfesionalId, string? Nota);
+
+/// <summary>R-fix D50: hora (entre el fallecimiento y ahora), quien recibe y su calidad; autorizacion judicial si la causa es sospechosa.</summary>
+public sealed record RegistrarEntregaCuerpoCmd(Guid EpisodioId, DateTimeOffset Hora, string RecibeNombre, string? RecibeDocumento,
+    EntregaCuerpoCalidad RecibeCalidad, string? AutorizacionJudicial, string? Nota);
 
 public sealed record UrgenciasAvisoAutoridadDto(AvisoAutoridadMotivo Motivo, string Canal, string Radicado, DateTimeOffset Hora, string? Nota,
     Guid? PorUsuarioId, DateTimeOffset RegistradoEn);
@@ -86,7 +113,13 @@ public sealed record UrgenciasEvaluacionPsiquiatricaDto(DateTimeOffset En, Guid?
 public sealed record UrgenciasEgresoDto(EpisodioTipoEgreso? TipoEgreso, string? DestinoEgreso, DateTimeOffset? FechaFin, string? Nota,
     UrgenciasFallecimientoDto? Fallecimiento, IReadOnlyList<UrgenciasAvisoAutoridadDto> AvisosAutoridad,
     UrgenciasEvaluacionPsiquiatricaDto? EvaluacionPsiquiatrica, IReadOnlyList<string> Pendientes,
-    Guid? AutorizacionMenorDocumentoId, Guid? DocumentoResponsabilidadId);
+    Guid? AutorizacionMenorDocumentoId, Guid? DocumentoResponsabilidadId,
+    // R-fix O-R-7 (opcional al final): nombre visible de quien registro avisos, evaluacion, comunicacion y entrega.
+    IReadOnlyDictionary<Guid, string>? NombresUsuarios = null)
+{
+    public string? Nombre(Guid? usuarioId) => usuarioId is Guid u && NombresUsuarios is not null && NombresUsuarios.TryGetValue(u, out var n)
+        && !string.IsNullOrWhiteSpace(n) ? n : null;
+}
 
 /// <summary>Ola 6B: consentimiento cerrado de una HC del paciente, para elegir el documento del egreso (Q6). DelEpisodio = la HC es de este episodio.</summary>
 public sealed record UrgenciasDocumentoFirmadoDto(Guid Id, long Consecutivo, string Formato, DateTimeOffset? FechaCierre, bool DelEpisodio);
@@ -95,4 +128,13 @@ public sealed record UrgenciasDocumentoFirmadoDto(Guid Id, long Consecutivo, str
 public sealed record UrgenciasBoxObservacionDto(Guid BoxId, string Codigo, string UnidadNombre, LocationEstado Estado);
 
 /// <summary>D41: episodio anterior cerrado en las ultimas 72 h; MismaCausa la marca el medico (null = sin marcar).</summary>
-public sealed record UrgenciasReconsultaDto(Guid EpisodioId, string Numero, DateTimeOffset CerradoEn, Guid SucursalId, bool? MismaCausa);
+public sealed record UrgenciasReconsultaDto(Guid EpisodioId, string Numero, DateTimeOffset CerradoEn, Guid SucursalId, bool? MismaCausa,
+    // R-fix O-R-8 (opcionales al final): nota, quien y cuando de la marca "misma causa".
+    string? MismaCausaNota = null, Guid? MismaCausaPor = null, DateTimeOffset? MismaCausaEn = null, string? MismaCausaPorNombre = null,
+    // R-fix H-R-13: resumen de solo lectura del episodio anterior (datos que ya existen; ni HC ni diagnosticos).
+    UrgenciasResumenAnteriorDto? Resumen = null);
+
+/// <summary>R-fix H-R-13 (USUARIO 2026-12-07): resumen del episodio anterior para la reconsulta. Solo lectura.</summary>
+public sealed record UrgenciasResumenAnteriorDto(DateTimeOffset? LlegadaEn, DateTimeOffset? EgresoEn, int? NivelFinal, string? NivelNombre,
+    string? NivelColor, string? MotivoConsulta, EpisodioTipoEgreso? TipoEgreso, string? DestinoEgreso, string? MedicoTratanteAlEgreso,
+    IReadOnlyList<string> CodigosActivados, string? SedeNombre);

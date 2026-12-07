@@ -187,6 +187,25 @@ internal sealed class UrgenciasOperacionTestKit
     public Task<UrgenciasPolicyDto> PoliticaAsync(Guid? sucursalId, Func<UrgenciasPolicyDto, UrgenciasPolicyDto> cambio) =>
         Politicas.SaveAsync(cambio(UrgenciasPolicyDto.Defaults(sucursalId)));
 
+    /// <summary>
+    /// R-fix H-R-7: un tipo de profesional certificante en la politica de la sede, asignado a los profesionales dados
+    /// (sin tipos configurados el fallecimiento se rechaza, fail-closed).
+    /// </summary>
+    public async Task<Guid> CertificantesAsync(Guid sucursalId, params Guid[] profesionales)
+    {
+        Guid tipo;
+        using (var db = Nuevo())
+        {
+            var t = new TipoProfesional { TenantId = Tenant.TenantId!.Value, Nombre = "MEDICO " + Guid.NewGuid().ToString("N")[..4] };
+            db.TiposProfesional.Add(t);
+            foreach (var id in profesionales) db.Profesionales.Single(p => p.Id == id).TipoProfesionalId = t.Id;
+            db.SaveChanges();
+            tipo = t.Id;
+        }
+        await PoliticaAsync(sucursalId, d => d with { CertificantesTiposJson = System.Text.Json.JsonSerializer.Serialize(new[] { tipo }) });
+        return tipo;
+    }
+
     /// <summary>Paciente llegado (Arrived) en la unidad.</summary>
     public async Task<Guid> LlegadoAsync(Guid sucursalId, Guid unidadId, string doc = "1000")
     {

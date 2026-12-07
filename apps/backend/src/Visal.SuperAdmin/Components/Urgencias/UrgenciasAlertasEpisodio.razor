@@ -4,12 +4,14 @@
 @using Visal.Domain.Entities
 @using Visal.Domain.Urgencias
 @inject IAlertaClinicaService AlertasSvc
+@inject IUrgenciasEpisodioService Urg
 @inject ITenantContext Tenant
 
 @*
     Capa 8 Ola 4B (wireframe M3.7): alertas del episodio, todas las de su historia (abiertas primero). Acuse con nota
     (urgencias.alertas). NotificacionObligatoria: titulo y detalle neutros para todos; la causa (PayloadJson.causa)
     solo con urgencias.ver_casos_sensibles (D33, C9).
+    R-fix H-R-9 (Q-RF-2 a): responsable ("Para: [rol]" o la unidad) y quien acuso (nombre resuelto por lote en el servicio).
 *@
 
 <div data-testid="urg-alertas-episodio">
@@ -30,7 +32,7 @@
             <div class="urg-alerta urg-alerta-@((int)a.Severidad) @(viva ? "" : "urg-alerta-off")" data-testid="urg-alerta">
                 <div class="urg-alerta-h">
                     <span><b>@a.Titulo</b> <span class="urg-chip">@UrgenciasUi.Severidad(a.Severidad)</span> <span class="urg-chip">@UrgenciasUi.EstadoAlerta(a.Estado)</span>
-                        @if (UrgenciasUi.RolDestino(a) is { } rolDestino) { <span class="urg-chip" data-testid="urg-alerta-para">Para: @rolDestino</span> }</span>
+                        <span class="urg-chip" data-testid="urg-alerta-para">Para: @UrgenciasUi.Para(a)</span></span>
                     <small class="text-muted">@UrgenciasUi.FechaHora(a.CreadaEn)</small>
                 </div>
                 @if (!string.IsNullOrWhiteSpace(a.Detalle) && a.Detalle != a.Titulo) { <div>@a.Detalle</div> }
@@ -40,7 +42,7 @@
                 }
                 <small class="text-muted">
                     @if (a.EscaladaEn is not null) { <span>Escalada a @a.EscaladaA @UrgenciasUi.FechaHora(a.EscaladaEn). </span> }
-                    @if (a.AcusadaEn is not null) { <span>Acusada @UrgenciasUi.FechaHora(a.AcusadaEn)@(string.IsNullOrWhiteSpace(a.AcuseNota) ? "" : ": " + a.AcuseNota). </span> }
+                    @if (a.AcusadaEn is not null) { <span data-testid="urg-alerta-acusada">Acusada @UrgenciasUi.FechaHora(a.AcusadaEn)@UrgenciasUi.Por(a.AcusadaPorUsuarioId is Guid ac ? _nombres.GetValueOrDefault(ac) : null)@(string.IsNullOrWhiteSpace(a.AcuseNota) ? "" : ": " + a.AcuseNota). </span> }
                     @if (a.CerradaEn is not null) { <span>Cerrada @UrgenciasUi.FechaHora(a.CerradaEn)@(string.IsNullOrWhiteSpace(a.CerradaMotivo) ? "" : ": " + a.CerradaMotivo).</span> }
                 </small>
                 @if (viva && Permisos.Alertas)
@@ -62,6 +64,7 @@
     [Parameter] public EventCallback OnCambio { get; set; }
 
     private IReadOnlyList<AlertaClinicaDto>? _alertas;
+    private IReadOnlyDictionary<Guid, string> _nombres = new Dictionary<Guid, string>();
     private readonly Dictionary<Guid, string?> _notas = new();
     private bool _ocupado;
     private string? _error;
@@ -81,6 +84,7 @@
             _alertas = (await AlertasSvc.ListarPorEpisodioAsync(EpisodioId))
                 .OrderBy(a => a.Estado is AlertaEstado.Abierta or AlertaEstado.Escalada ? 0 : 1)
                 .ThenByDescending(a => a.Severidad).ThenByDescending(a => a.CreadaEn).ToList();
+            _nombres = await Urg.NombresAcuseAlertasAsync(EpisodioId);   // R-fix H-R-9
         }
         catch (InvalidOperationException ex) { _error = ex.Message; _alertas = []; }
     }

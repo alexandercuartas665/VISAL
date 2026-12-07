@@ -50,7 +50,7 @@
                     @if (_d.ReconsultaDe is not null) { <span class="urg-chip urg-chip-alerta" data-testid="urg-ep-chip-reconsulta">Reconsulta 72 h</span> }
                 </h3>
                 <small>
-                    <span data-testid="urg-ep-estado">@UrgenciasUi.Estado(_d.Episodio.Estado)</span>
+                    <span data-testid="urg-ep-estado">@UrgenciasUi.EstadoDe(_d)</span>
                     @if (_d.Episodio.Estado == EpisodioEstado.Finished) { <span data-testid="urg-ep-egreso">(@UrgenciasUi.TipoEgreso(_d.Episodio.TipoEgreso))</span> }
                     @if (!Terminal) { <text>- @(_d.BoxCodigo is null ? (_d.Episodio.Estado == EpisodioEstado.Planned ? "sin llegar" : "en sala de espera") : "box " + _d.BoxCodigo)</text> }
                     - duracion @UrgenciasUi.Duracion(_d.Duracion)
@@ -229,6 +229,16 @@
                         {
                             <label class="urg-check"><input type="checkbox" @bind="_f.Violencia" data-testid="urg-ep-f-violencia" /> Sospecha de violencia</label>
                             <label class="urg-check"><input type="checkbox" @bind="_f.Suicida" data-testid="urg-ep-f-suicida" /> Conducta suicida</label>
+                            @if (_f.Violencia)
+                            {
+                                @* R-fix H-R-12: solo con la sospecha marcada y urgencias.ver_casos_sensibles. *@
+                                <label>Tipo de violencia
+                                    <select class="form-select form-select-sm" @bind="_f.ViolenciaTipo" data-testid="urg-ep-f-violencia-tipo">
+                                        <option value="">(sin especificar)</option>
+                                        @foreach (var t in UrgenciasUi.TiposViolencia) { <option value="@t">@UrgenciasUi.TipoViolencia(t)</option> }
+                                    </select>
+                                </label>
+                            }
                         }
                         <label>Entidad de custodia<input class="form-control form-control-sm" @bind="_f.Custodia" maxlength="100" /></label>
                         <label style="grid-column: 1 / -1">Observaciones<textarea class="form-control form-control-sm" rows="2" @bind="_f.Observaciones" maxlength="2000"></textarea></label>
@@ -268,7 +278,7 @@
                                     <span class="urg-chip urg-chip-alerta" data-testid="urg-ep-notificacion">Notificacion obligatoria</span>
                                     @if (Permisos.VerCasosSensibles)
                                     {
-                                        <small class="text-muted">(@string.Join(" y ", new[] { _d.Ingreso.SospechaViolencia ? "sospecha de violencia" : null, _d.Ingreso.ConductaSuicida ? "conducta suicida" : null }.Where(x => x is not null)))</small>
+                                        <small class="text-muted" data-testid="urg-ep-notificacion-causa">(@string.Join(" y ", new[] { _d.Ingreso.SospechaViolencia ? "sospecha de violencia" + (_d.Ingreso.ViolenciaTipo is ViolenciaTipo vt ? ": " + UrgenciasUi.TipoViolencia(vt) : "") : null, _d.Ingreso.ConductaSuicida ? "conducta suicida" : null }.Where(x => x is not null)))</small>
                                     }
                                 }
                             </dd>
@@ -278,7 +288,7 @@
                 }
             </div>
 
-            <UrgenciasReconsultaSeccion Episodio="_d" Permisos="Permisos" OnCambio="CambioHijoAsync" />
+            <UrgenciasReconsultaSeccion Episodio="_d" Permisos="Permisos" OnCambio="CambioHijoAsync" OnAbrirEpisodio="OnAbrirEpisodio" />
 
             @if (MuestraReconciliacion)
             {
@@ -365,7 +375,7 @@
 @if (_motivoAccion is not null && _d is not null)
 {
     <UrgenciasMotivoModal Titulo="@(_motivoAccion == AccionCancelar ? "Cancelar episodio" : "Cancelar solicitud de reconciliacion")"
-                          Texto="@($"{_d.Episodio.Numero} - {_d.PacienteNombre}")" Boton="Confirmar" Error="_errorMotivo" Ocupado="_ocupado"
+                          Texto="@($"{_d.Episodio.Numero} - {_d.PacienteNombre}")" Boton="Confirmar" Error="@_errorMotivo" Ocupado="_ocupado"
                           OnCerrar="() => { _motivoAccion = null; _errorMotivo = null; }" OnConfirmar="ConfirmarMotivoAsync" />
 }
 
@@ -374,6 +384,8 @@
     [Parameter, EditorRequired] public UrgenciasPermisos Permisos { get; set; } = default!;
     [Parameter] public EventCallback OnCerrar { get; set; }
     [Parameter] public EventCallback OnCambio { get; set; }
+    /// <summary>R-fix H-R-13: abre otro episodio en el mismo modal (el enlace al episodio anterior de la reconsulta).</summary>
+    [Parameter] public EventCallback<Guid> OnAbrirEpisodio { get; set; }
     /// <summary>Ola 4B: sede de la unidad (politica para el override en la UI), profesional del usuario y tab inicial (E5: [Triar]).</summary>
     [Parameter] public Guid? SedeId { get; set; }
     [Parameter] public Guid? ProfesionalId { get; set; }
@@ -431,7 +443,7 @@
         _cargando = true;
         try
         {
-            _d = await Urg.GetAsync(EpisodioId);
+            _d = await Urg.GetAsync(EpisodioId, Permisos);   // R-fix H-R-12 / C-RF-3 / C-RF-5: datos sensibles segun permisos
             var unidadBoxes = _d is { EnObservacion: true } ? UnidadUrgenciasId : _d?.Episodio.UnidadActualId;
             _libres = unidadBoxes is Guid u && !Terminal
                 ? (await Locations.ListarOcupablesDisponiblesAsync(u, null, _d!.Sexo)).ToList()
@@ -538,7 +550,7 @@
             Institucion = i.InstitucionRemitente, Remision = i.NumeroRemision, AcompNombre = i.AcompananteNombre,
             AcompParentesco = i.AcompananteParentesco, AcompTelefono = i.AcompananteTelefono, MenorSolo = i.MenorSinAcompanante,
             Privado = i.PacientePrivadoLibertad, Custodia = i.CustodiaEntidad, Observaciones = i.Observaciones,
-            Violencia = i.SospechaViolencia, Suicida = i.ConductaSuicida,
+            Violencia = i.SospechaViolencia, Suicida = i.ConductaSuicida, ViolenciaTipo = i.ViolenciaTipo?.ToString() ?? "",
         };
         _editando = true;
     }
@@ -551,7 +563,9 @@
             UrgenciasUi.Vacio(_f.AcompNombre), UrgenciasUi.Vacio(_f.AcompParentesco), UrgenciasUi.Vacio(_f.AcompTelefono), _f.MenorSolo, _f.Privado,
             UrgenciasUi.Vacio(_f.Custodia), UrgenciasUi.Vacio(_f.Observaciones), _f.Nota!.Trim(),
             // O3/Q1: sin ver_casos_sensibles se manda null (no se pisan); el servicio exige el permiso si vienen con valor.
-            PuedeCasosSensibles ? _f.Violencia : null, PuedeCasosSensibles ? _f.Suicida : null, PuedeCasosSensibles)), "Datos actualizados.");
+            PuedeCasosSensibles ? _f.Violencia : null, PuedeCasosSensibles ? _f.Suicida : null, PuedeCasosSensibles,
+            // R-fix H-R-12: el tipo solo viaja con la sospecha marcada (desmarcarla lo limpia en el servicio).
+            PuedeCasosSensibles && _f.Violencia ? UrgenciasUi.TipoViolenciaDe(_f.ViolenciaTipo) : null)), "Datos actualizados.");
         if (_error is null) { _editando = false; }
     }
 
@@ -560,5 +574,6 @@
         public string? Motivo, AmbEmpresa, AmbPlaca, Institucion, Remision, AcompNombre, AcompParentesco, AcompTelefono, Custodia, Observaciones, Nota;
         public MecanismoLlegada Mecanismo;
         public bool MenorSolo, Privado, Violencia, Suicida;
+        public string ViolenciaTipo = "";
     }
 }

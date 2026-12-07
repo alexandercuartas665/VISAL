@@ -4,6 +4,8 @@
 @*
     Capa 8 Ola 6B (D41, Q10, G11): el episodio es una reconsulta de menos de 72 h. El medico marca si es por la misma
     causa (urgencias.atender, nota obligatoria); la marca queda auditada sin la nota. Solo se pinta si hay ReconsultaDe.
+    R-fix H-R-13: el numero abre el episodio anterior en el mismo modal (misma lectura y permisos que hoy) y se muestra el
+    resumen de solo lectura del anterior (sin HC ni diagnosticos). O-R-8: la marca dice quien, cuando y la nota.
 *@
 
 @if (Episodio.ReconsultaDe is { } r)
@@ -11,11 +13,24 @@
     <div class="urg-sec" data-testid="urg-ep-reconsulta">
         <div class="urg-sec-t"><span>Reconsulta en menos de 72 h</span></div>
         <div class="urg-txt">
-            Episodio anterior <b>@r.Numero</b>, egreso @UrgenciasUi.FechaHora(r.CerradoEn)@(r.SucursalId == Episodio.Episodio.SucursalId ? "" : " (otra sede)").
+            Episodio anterior <button class="btn btn-link btn-sm p-0 align-baseline" @onclick="() => OnAbrirEpisodio.InvokeAsync(r.EpisodioId)"
+                                      data-testid="urg-ep-reconsulta-abrir"><b>@r.Numero</b></button>, egreso @UrgenciasUi.FechaHora(r.CerradoEn)@(r.SucursalId == Episodio.Episodio.SucursalId ? "" : " (otra sede)").
             <span data-testid="urg-ep-reconsulta-marca">
-                @(r.MismaCausa switch { true => "Marcada: misma causa.", false => "Marcada: otra causa.", null => "Sin marcar por el medico." })
+                @(r.MismaCausa switch { true => "Marcada: misma causa", false => "Marcada: otra causa", null => "Sin marcar por el medico." })@(r.MismaCausa is null ? "" : Marca(r))
             </span>
         </div>
+        @if (r.Resumen is { } res)
+        {
+            <dl class="urg-dl" style="margin-top:6px" data-testid="urg-ep-reconsulta-resumen">
+                <dt>Llegada</dt><dd>@UrgenciasUi.FechaHora(res.LlegadaEn)</dd>
+                <dt>Egreso</dt><dd>@UrgenciasUi.FechaHora(res.EgresoEn) - @UrgenciasUi.TipoEgreso(res.TipoEgreso)@(string.IsNullOrWhiteSpace(res.DestinoEgreso) ? "" : " - " + res.DestinoEgreso)</dd>
+                <dt>Triaje final</dt><dd>@(res.NivelFinal is null ? "Sin triaje" : UrgenciasUi.Nivel(res.NivelFinal, res.NivelNombre))</dd>
+                <dt>Motivo de consulta</dt><dd>@(res.MotivoConsulta ?? "-")</dd>
+                <dt>Medico tratante (al egreso)</dt><dd>@(res.MedicoTratanteAlEgreso ?? "Sin asignar")</dd>
+                <dt>Codigos activados</dt><dd>@(res.CodigosActivados.Count == 0 ? "Ninguno" : string.Join(", ", res.CodigosActivados))</dd>
+                <dt>Sede</dt><dd>@(res.SedeNombre ?? "-")</dd>
+            </dl>
+        }
         @if (Permisos.Atender)
         {
             <div class="urg-grid" style="margin-top:6px">
@@ -40,6 +55,12 @@
     [Parameter, EditorRequired] public UrgenciasEpisodioDto Episodio { get; set; } = default!;
     [Parameter, EditorRequired] public UrgenciasPermisos Permisos { get; set; } = default!;
     [Parameter] public EventCallback OnCambio { get; set; }
+    [Parameter] public EventCallback<Guid> OnAbrirEpisodio { get; set; }
+
+    /// <summary>R-fix O-R-8: " - [nombre] [hora]: [nota]".</summary>
+    private static string Marca(UrgenciasReconsultaDto r) =>
+        (r.MismaCausaPorNombre is null ? "" : " - " + r.MismaCausaPorNombre) + (r.MismaCausaEn is null ? "" : " " + UrgenciasUi.FechaHora(r.MismaCausaEn))
+        + (string.IsNullOrWhiteSpace(r.MismaCausaNota) ? "." : ": " + r.MismaCausaNota);
 
     private string _misma = "";
     private string? _nota, _error;

@@ -20,8 +20,8 @@
 <div class="urg-sec" data-testid="urg-ep-atencion">
     <div class="urg-sec-t"><span>Atencion medica</span></div>
     <dl class="urg-dl">
-        <dt>Estado</dt><dd>@UrgenciasUi.Estado(Episodio.Episodio.Estado)</dd>
-        <dt>Medico tratante</dt><dd data-testid="urg-ep-tratante">@(Episodio.MedicoTratanteNombre ?? "Sin asignar")</dd>
+        <dt>Estado</dt><dd>@UrgenciasUi.EstadoDe(Episodio)</dd>
+        <dt>@(Terminal ? "Medico tratante (al egreso)" : "Medico tratante")</dt><dd data-testid="urg-ep-tratante">@(Episodio.MedicoTratanteNombre ?? "Sin asignar")</dd>
         <dt>Historia clinica</dt><dd data-testid="urg-ep-hc">@(Episodio.HistoriaAbiertaId is null ? "Sin historia abierta del episodio" : "Hay una historia abierta del episodio")</dd>
     </dl>
     <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:10px; align-items:center">
@@ -72,6 +72,16 @@
         <div class="urg-grid">
             <label class="urg-check"><input type="checkbox" @bind="_violencia" data-testid="urg-ep-at-violencia" /> Sospecha de violencia</label>
             <label class="urg-check"><input type="checkbox" @bind="_suicida" data-testid="urg-ep-at-suicida" /> Conducta suicida</label>
+            @if (_violencia)
+            {
+                @* R-fix H-R-12: tipo de violencia, solo con la sospecha marcada. *@
+                <label>Tipo de violencia
+                    <select class="form-select form-select-sm" @bind="_violenciaTipo" data-testid="urg-ep-at-violencia-tipo">
+                        <option value="">(sin especificar)</option>
+                        @foreach (var t in UrgenciasUi.TiposViolencia) { <option value="@t">@UrgenciasUi.TipoViolencia(t)</option> }
+                    </select>
+                </label>
+            }
             <label style="grid-column: 1 / -1"><span class="urg-req">Nota del cambio</span>
                 <input class="form-control form-control-sm" @bind="_notaSensibles" maxlength="500" placeholder="Por que se marca o desmarca (queda en la auditoria)" data-testid="urg-ep-at-nota" />
             </label>
@@ -93,16 +103,18 @@
     private bool _ocupado;
     private string? _error, _ok;
     private bool _violencia, _suicida;
+    private string _violenciaTipo = "";
     private List<FormDefinitionDto> _formatos = [];
     private string _formato = "";
     private string? _notaSensibles;
-    private (Guid, bool, bool) _cargadoDe;
+    private (Guid, bool, ViolenciaTipo?, bool) _cargadoDe;
 
     private bool Terminal => Episodio.Episodio.Estado is EpisodioEstado.Finished or EpisodioEstado.Cancelled or EpisodioEstado.EnteredInError;
     private bool PuedeIniciar => Permisos.Atender && ProfesionalId is not null
         && Episodio.Episodio.Estado is EpisodioEstado.Arrived or EpisodioEstado.Triaged;
     private bool PuedeSensibles => Permisos.Atender && Permisos.VerCasosSensibles && !Terminal && Episodio.Episodio.Estado != EpisodioEstado.Planned;
-    private bool SensiblesCambiaron => _violencia != Episodio.Ingreso.SospechaViolencia || _suicida != Episodio.Ingreso.ConductaSuicida;
+    private bool SensiblesCambiaron => _violencia != Episodio.Ingreso.SospechaViolencia || _suicida != Episodio.Ingreso.ConductaSuicida
+        || (_violencia && UrgenciasUi.TipoViolenciaDe(_violenciaTipo) != Episodio.Ingreso.ViolenciaTipo);
 
     /// <summary>F2: por que no se puede abrir la HC (null = se puede). El servicio lo vuelve a validar al crear.</summary>
     private string? MotivoSinHc => Episodio.Episodio.Estado == EpisodioEstado.Planned
@@ -122,10 +134,11 @@
     protected override void OnParametersSet()
     {
         // Las casillas se reinician solo cuando cambia el episodio o lo guardado (no pisa lo que el usuario esta marcando).
-        var marca = (Episodio.Episodio.Id, Episodio.Ingreso.SospechaViolencia, Episodio.Ingreso.ConductaSuicida);
+        var marca = (Episodio.Episodio.Id, Episodio.Ingreso.SospechaViolencia, Episodio.Ingreso.ViolenciaTipo, Episodio.Ingreso.ConductaSuicida);
         if (marca == _cargadoDe) { return; }
         _cargadoDe = marca;
         _violencia = Episodio.Ingreso.SospechaViolencia;
+        _violenciaTipo = Episodio.Ingreso.ViolenciaTipo?.ToString() ?? "";
         _suicida = Episodio.Ingreso.ConductaSuicida;
     }
 
@@ -167,7 +180,8 @@
             await Urg.ActualizarDatosIngresoAsync(new DatosIngresoCmd(Episodio.Episodio.Id, i.MotivoConsulta, i.MecanismoLlegada,
                 i.AmbulanciaEmpresa, i.AmbulanciaPlaca, i.InstitucionRemitente, i.NumeroRemision, i.AcompananteNombre, i.AcompananteParentesco,
                 i.AcompananteTelefono, i.MenorSinAcompanante, i.PacientePrivadoLibertad, i.CustodiaEntidad, i.Observaciones,
-                _notaSensibles!.Trim(), _violencia, _suicida, Permisos.VerCasosSensibles));
+                _notaSensibles!.Trim(), _violencia, _suicida, Permisos.VerCasosSensibles,
+                _violencia ? UrgenciasUi.TipoViolenciaDe(_violenciaTipo) : null));
             _notaSensibles = null;
             _ok = "Casillas guardadas.";
             await OnCambio.InvokeAsync();

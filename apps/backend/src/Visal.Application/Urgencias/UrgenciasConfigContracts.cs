@@ -75,7 +75,9 @@ public sealed record UrgenciasPolicyDto(
     string? HospitalesDesvioJson = null,
     // Ola 8D (U8, U9, U14, U15; opcionales al final): null = como antes de la 8D.
     int? ReservaTraumaMin = null, Guid? RolTrabajoSocialId = null, Guid? RolPsiquiatriaId = null, Guid? RolCalidadId = null,
-    string? CodigosWhatsAppDestinatariosJson = null, string? SaturacionChecklistJson = null)
+    string? CodigosWhatsAppDestinatariosJson = null, string? SaturacionChecklistJson = null,
+    // R-fix H-R-7 (Q-RF-1, opcional al final): tipos de profesional que certifican un fallecimiento en la sede.
+    string? CertificantesTiposJson = null)
 {
     /// <summary>Defaults del doc 3 seccion 9 (los de la entidad), sin fila.</summary>
     public static UrgenciasPolicyDto Defaults(Guid? sucursalId = null) => Desde(new UrgenciasPolicy { Id = Guid.Empty, SucursalId = sucursalId }, null, UrgenciasPolicyOrigen.Defaults);
@@ -87,7 +89,7 @@ public sealed record UrgenciasPolicyDto(
         p.NnProlongadoHoras, p.PrealertaSinLlegadaMin, p.SeguirReevaluandoEnAtencion, p.SaturacionAmarillaPct, p.SaturacionRojaPct,
         p.SaturacionNegraPct, p.SaturacionAutomatica, p.WorkerIntervaloSeg, p.NotificarCodigosWhatsApp, p.CodigosChecklistJson, p.TableroRefrescoSeg,
         p.HospitalesDesvioJson, p.ReservaTraumaMin, p.RolTrabajoSocialId, p.RolPsiquiatriaId, p.RolCalidadId,
-        p.CodigosWhatsAppDestinatariosJson, p.SaturacionChecklistJson);
+        p.CodigosWhatsAppDestinatariosJson, p.SaturacionChecklistJson, p.CertificantesTiposJson);
 
     /// <summary>Ola 8D (U9): rol destino configurado para un destino de alerta (TrabajoSocial, Psiquiatria, Calidad); null = unidad.</summary>
     public Guid? RolDestino(string para) => para switch
@@ -104,6 +106,10 @@ public sealed record UrgenciasPolicyDto(
         && m.TryGetValue(nivel.ToString(), out var items)
             ? items.Where(i => !string.IsNullOrWhiteSpace(i)).Select(i => i.Trim()).ToList()
             : [];
+
+    /// <summary>R-fix H-R-7: tipos de profesional certificantes (vacia si no hay o el JSON no es una lista de ids).</summary>
+    public IReadOnlyList<Guid> CertificantesTipos =>
+        Visal.Domain.Urgencias.UrgenciasPolicyValidator.LeerCertificantesTipos(CertificantesTiposJson) ?? [];
 
     /// <summary>Ola 8B-2: nombres de la lista de desvio (vacia si no hay o el JSON no es una lista).</summary>
     public IReadOnlyList<string> HospitalesDesvio => LeerHospitales(HospitalesDesvioJson);

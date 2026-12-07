@@ -13,6 +13,8 @@
     - Aviso a la autoridad (D37/D25) y evaluacion psiquiatrica (D26) solo con urgencias.ver_casos_sensibles; el aviso
       tambien con el episodio cerrado (Q8).
     - Cerrado: resumen del egreso en solo lectura (G18).
+    - R-fix R07.5 y D50 (cerrado por fallecimiento): comunicacion a la familia y entrega del cuerpo (urgencias.atender);
+      nombres y documentos de quien recibe solo con ese permiso (llegan null en el DTO sin el). O-R-7: quien registro.
     Los mensajes de los servicios se muestran tal cual.
 *@
 
@@ -32,7 +34,7 @@ else if (cerrado)
         <div class="urg-sec-t"><span>Egreso</span></div>
         @if (Episodio.Episodio.Estado != EpisodioEstado.Finished)
         {
-            <div class="text-muted">Episodio @UrgenciasUi.Estado(Episodio.Episodio.Estado).ToLowerInvariant(): no tiene egreso.</div>
+            <div class="text-muted">Episodio @UrgenciasUi.EstadoDe(Episodio).ToLowerInvariant(): no tiene egreso.</div>
         }
         else
         {
@@ -52,6 +54,79 @@ else if (cerrado)
                 @if (eg?.AutorizacionMenorDocumentoId is not null) { <dt>Autorizacion del menor</dt><dd>Documento firmado registrado</dd> }
                 @if (eg?.DocumentoResponsabilidadId is not null) { <dt>Responsabilidad</dt><dd>Documento firmado registrado</dd> }
             </dl>
+        }
+    </div>
+}
+
+@if (cerrado && Episodio.Episodio.Estado == EpisodioEstado.Finished && eg?.Fallecimiento is { } fall)
+{
+    @* R-fix R07.5 (doc 2 12.4): comunicacion formal a la familia; se puede corregir (la auditoria guarda la anterior). *@
+    <div class="urg-sec" data-testid="urg-destino-comunicacion">
+        <div class="urg-sec-t"><span>Comunicacion a la familia</span></div>
+        @if (fall.ComunicacionFamilia is { } cf)
+        {
+            <div class="urg-txt" data-testid="urg-destino-comunicacion-hecha">
+                @UrgenciasUi.FechaHora(cf.Hora) - @(cf.ReceptorNombre is null ? "" : cf.ReceptorNombre + " ")(@cf.ReceptorParentesco) - comunico @(cf.ComunicadoPorNombre ?? "-")@(string.IsNullOrWhiteSpace(cf.Nota) ? "" : " - " + cf.Nota)
+                <small class="text-muted">(registrada@(UrgenciasUi.Por(eg.Nombre(cf.RegistradoPor))) @UrgenciasUi.FechaHora(cf.RegistradoEn))</small>
+            </div>
+        }
+        else
+        {
+            <div class="text-muted" data-testid="urg-destino-comunicacion-pendiente">Pendiente</div>
+        }
+        @if (Permisos.Atender)
+        {
+            <div class="urg-grid" style="margin-top:6px">
+                <label><span class="urg-req">Hora de la comunicacion</span><input type="datetime-local" class="form-control form-control-sm" value="@_cfHora" @onchange="e => _cfHora = e.Value?.ToString()" data-testid="urg-destino-cf-hora" /></label>
+                <label><span class="urg-req">Quien recibe</span><input class="form-control form-control-sm" @bind="_cfReceptor" maxlength="150" data-testid="urg-destino-cf-receptor" /></label>
+                <label><span class="urg-req">Parentesco</span><input class="form-control form-control-sm" @bind="_cfParentesco" maxlength="50" data-testid="urg-destino-cf-parentesco" /></label>
+                <label><span class="urg-req">Comunico</span>
+                    <select class="form-select form-select-sm" @bind="_cfProfesional" data-testid="urg-destino-cf-profesional">
+                        <option value="">Elige el profesional...</option>
+                        @foreach (var p in _profesSede) { <option value="@p.Id">@p.NombreCompleto</option> }
+                    </select>
+                    @if (_profesSede.Count == 0) { <small class="text-muted">No hay profesionales vinculados a la sede del episodio (Profesionales &gt; Sedes).</small> }
+                </label>
+                <label style="grid-column: 1 / -1">Nota<input class="form-control form-control-sm" @bind="_cfNota" maxlength="500" data-testid="urg-destino-cf-nota" /></label>
+            </div>
+            <div style="display:flex; justify-content:flex-end; margin-top:8px">
+                <button class="btn btn-outline-primary btn-sm" disabled="@_ocupado" @onclick="ComunicacionAsync" data-testid="urg-destino-cf-guardar">@(fall.ComunicacionFamilia is null ? "Registrar comunicacion" : "Corregir comunicacion")</button>
+            </div>
+        }
+    </div>
+
+    @* R-fix D50: el box queda ocupado hasta la entrega del cuerpo; la entrega lo pasa a Limpieza. Una sola vez. *@
+    <div class="urg-sec" data-testid="urg-destino-entrega">
+        <div class="urg-sec-t"><span>Entrega del cuerpo</span></div>
+        @if (fall.EntregaCuerpo is { } ec)
+        {
+            <div class="urg-txt" data-testid="urg-destino-entrega-hecha">
+                @UrgenciasUi.FechaHora(ec.Hora) - recibe @(ec.RecibeNombre ?? "")@(ec.RecibeDocumento is null ? "" : " (" + ec.RecibeDocumento + ")") - @UrgenciasUi.CalidadEntrega(ec.RecibeCalidad)@(ec.AutorizacionJudicial is null ? "" : " - autorizacion judicial " + ec.AutorizacionJudicial)@(string.IsNullOrWhiteSpace(ec.Nota) ? "" : " - " + ec.Nota)
+                <small class="text-muted">(registrada@(UrgenciasUi.Por(eg.Nombre(ec.RegistradoPor))) @UrgenciasUi.FechaHora(ec.RegistradoEn))</small>
+            </div>
+        }
+        else
+        {
+            <div class="text-muted" data-testid="urg-destino-entrega-pendiente">Pendiente@(Episodio.BoxCodigo is null ? "" : $": el box {Episodio.BoxCodigo} sigue ocupado hasta la entrega")</div>
+            @if (Permisos.Atender)
+            {
+                <div class="urg-grid" style="margin-top:6px">
+                    <label><span class="urg-req">Hora de la entrega</span><input type="datetime-local" class="form-control form-control-sm" value="@_ecHora" @onchange="e => _ecHora = e.Value?.ToString()" data-testid="urg-destino-ec-hora" /></label>
+                    <label><span class="urg-req">Quien recibe</span><input class="form-control form-control-sm" @bind="_ecRecibe" maxlength="150" data-testid="urg-destino-ec-recibe" /></label>
+                    <label>Documento de quien recibe<input class="form-control form-control-sm" @bind="_ecDocumento" maxlength="30" data-testid="urg-destino-ec-documento" /></label>
+                    <label><span class="urg-req">Calidad</span>
+                        <select class="form-select form-select-sm" @bind="_ecCalidad" data-testid="urg-destino-ec-calidad">
+                            @foreach (var c in UrgenciasUi.CalidadesEntrega) { <option value="@c">@UrgenciasUi.CalidadEntrega(c)</option> }
+                        </select>
+                    </label>
+                    <label><span class="@(fall.CausaSospechosa ? "urg-req" : "")">Autorizacion judicial (numero u oficio)</span><input class="form-control form-control-sm" @bind="_ecAutorizacion" maxlength="100" data-testid="urg-destino-ec-autorizacion" /></label>
+                    <label style="grid-column: 1 / -1">Nota<input class="form-control form-control-sm" @bind="_ecNota" maxlength="500" data-testid="urg-destino-ec-nota" /></label>
+                </div>
+                @if (fall.CausaSospechosa) { <small class="text-muted">Causa violenta o sospechosa: la autorizacion judicial es obligatoria.</small> }
+                <div style="display:flex; justify-content:flex-end; margin-top:8px">
+                    <button class="btn btn-primary btn-sm" disabled="@_ocupado" @onclick="EntregaAsync" data-testid="urg-destino-ec-guardar">Registrar entrega</button>
+                </div>
+            }
         }
     </div>
 }
@@ -140,7 +215,7 @@ else if (cerrado)
                             <option value="">Elige...</option>
                             @foreach (var p in _profesionales) { <option value="@p.Id">@p.NombreCompleto @(string.IsNullOrWhiteSpace(p.TipoProfesional) ? "" : "(" + p.TipoProfesional + ")")</option> }
                         </select>
-                        @if (_profesionales.Count == 0) { <small class="text-muted" data-testid="urg-destino-sin-certificantes">No hay profesionales vinculados a la sede del episodio (Profesionales &gt; Sedes).</small> }
+                        @if (_profesionales.Count == 0) { <small class="text-danger" data-testid="urg-destino-sin-certificantes">No hay profesionales que puedan certificar en esta sede: revisa los tipos de profesional certificantes en Configuracion &gt; Urgencias y que el profesional este vinculado a la sede (Profesionales &gt; Sedes). Sin certificante no se registra el fallecimiento.</small> }
                     </label>
                     <label>Numero del certificado de defuncion<input class="form-control form-control-sm" @bind="_dane" maxlength="40" data-testid="urg-destino-dane" /></label>
                     <label class="urg-check" style="grid-column: 1 / -1"><input type="checkbox" @bind="_sospechosa" data-testid="urg-destino-sospechosa" /> Causa violenta o sospechosa (no liberar el cuerpo sin autorizacion judicial)</label>
@@ -167,7 +242,12 @@ else if (cerrado)
                 {
                     <small class="text-muted" style="grid-column: 1 / -1">El paciente no tiene consentimientos cerrados en su historia clinica: se firman en la HC (tab Atencion).</small>
                 }
-                @if (Episodio.BoxCodigo is not null && Permisos.SaltarLimpieza)
+                @if (Episodio.BoxCodigo is not null && Tipo == EpisodioTipoEgreso.Fallecimiento)
+                {
+                    @* R-fix D50: el box queda ocupado hasta la entrega del cuerpo (Destino del episodio cerrado). *@
+                    <small class="text-muted" style="grid-column: 1 / -1" data-testid="urg-destino-box-retenido">El box @Episodio.BoxCodigo queda ocupado hasta registrar la entrega del cuerpo.</small>
+                }
+                else if (Episodio.BoxCodigo is not null && Permisos.SaltarLimpieza)
                 {
                     <label class="urg-check" style="grid-column: 1 / -1"><input type="checkbox" @bind="_saltarLimpieza" data-testid="urg-destino-saltar" /> Dejar el box @Episodio.BoxCodigo disponible sin pasar por limpieza (excepcional)</label>
                 }
@@ -175,7 +255,10 @@ else if (cerrado)
                     <textarea class="form-control form-control-sm" rows="2" @bind="_nota" maxlength="2000" data-testid="urg-destino-nota"></textarea>
                 </label>
             </div>
-            <small class="text-muted">El traspaso a hospitalizacion con episodio propio aun no esta disponible; para observar al paciente usa "Pasar a observacion" (mismo episodio).</small>
+            @* R-fix O-R-3: solo se remite a observacion si la sede tiene unidad de observacion. *@
+            <small class="text-muted" data-testid="urg-destino-sin-hijo">@(_boxesObs.Count > 0
+                ? "El traspaso a hospitalizacion con episodio propio aun no esta disponible; para observar al paciente usa \"Pasar a observacion\" (mismo episodio)."
+                : "El traspaso a hospitalizacion con episodio propio aun no esta disponible.")</small>
             @if (!_confirmando)
             {
                 <div style="display:flex; justify-content:flex-end; margin-top:8px">
@@ -227,7 +310,7 @@ else if (cerrado)
 {
     <div class="urg-sec" data-testid="urg-destino-eval-hecha">
         <div class="urg-sec-t"><span>Evaluacion psiquiatrica</span></div>
-        <div class="urg-txt">Registrada @UrgenciasUi.FechaHora(ev.En)@(string.IsNullOrWhiteSpace(ev.Nota) ? "" : " - " + ev.Nota)@(ev.HistoriaClinicaId is null ? "" : " (con historia clinica)")</div>
+        <div class="urg-txt">Registrada @UrgenciasUi.FechaHora(ev.En)@UrgenciasUi.Por(eg.Nombre(ev.PorUsuarioId))@(string.IsNullOrWhiteSpace(ev.Nota) ? "" : " - " + ev.Nota)@(ev.HistoriaClinicaId is null ? "" : " (con historia clinica)")</div>
     </div>
 }
 
@@ -243,7 +326,7 @@ else if (cerrado)
         {
             @foreach (var a in eg?.AvisosAutoridad ?? [])
             {
-                <div class="urg-txt" data-testid="urg-destino-aviso-item">@UrgenciasUi.MotivoAviso(a.Motivo): @a.Canal - radicado @a.Radicado - @UrgenciasUi.FechaHora(a.Hora)@(string.IsNullOrWhiteSpace(a.Nota) ? "" : " - " + a.Nota)</div>
+                <div class="urg-txt" data-testid="urg-destino-aviso-item">@UrgenciasUi.MotivoAviso(a.Motivo): @a.Canal - radicado @a.Radicado - @UrgenciasUi.FechaHora(a.Hora)@UrgenciasUi.Por(eg?.Nombre(a.PorUsuarioId))@(string.IsNullOrWhiteSpace(a.Nota) ? "" : " - " + a.Nota)</div>
             }
             <div class="urg-grid" style="margin-top:6px">
                 <label><span class="urg-req">Motivo</span>
@@ -283,7 +366,12 @@ else if (cerrado)
     private List<ProfesionalDto> _profesionales = [];
     private List<UrgenciasDocumentoFirmadoDto> _documentos = [];
     private List<UrgenciasBoxObservacionDto> _boxesObs = [];
-    private Guid _cargadoDe;
+    private (Guid, bool) _cargadoDe;
+    // R-fix R07.5 y D50.
+    private List<ProfesionalDto> _profesSede = [];
+    private string? _cfHora, _cfReceptor, _cfParentesco, _cfNota, _ecHora, _ecRecibe, _ecDocumento, _ecAutorizacion, _ecNota;
+    private string _cfProfesional = "";
+    private EntregaCuerpoCalidad _ecCalidad = EntregaCuerpoCalidad.Familiar;
 
     private bool Terminal => Episodio.Episodio.Estado is EpisodioEstado.Finished or EpisodioEstado.Cancelled or EpisodioEstado.EnteredInError;
     private EpisodioTipoEgreso? Tipo => Enum.TryParse<EpisodioTipoEgreso>(_tipoTxt, out var t) ? t : null;
@@ -298,19 +386,32 @@ else if (cerrado)
 
     protected override async Task OnParametersSetAsync()
     {
-        if (_cargadoDe == Episodio.Episodio.Id) { AjustarMotivo(); return; }
-        _cargadoDe = Episodio.Episodio.Id;
+        // R-fix: la clave incluye el estado terminal para recargar al cerrar (comunicacion y entrega del fallecimiento).
+        if (_cargadoDe == (Episodio.Episodio.Id, Terminal)) { AjustarMotivo(); return; }
+        _cargadoDe = (Episodio.Episodio.Id, Terminal);
         AjustarMotivo();
-        if (Terminal) { return; }
+        if (Terminal)
+        {
+            try
+            {
+                if (Permisos.Atender && Episodio.Egreso?.Fallecimiento is not null)
+                {
+                    _profesSede = (await Urg.ListarProfesionalesSedeAsync(Episodio.Episodio.Id)).ToList();
+                }
+            }
+            catch (InvalidOperationException ex) { _error = ex.Message; }
+            return;
+        }
         try
         {
             if (Permisos.Cerrar)
             {
-                // Ola 8A (item 12, O1 6B): solo los profesionales vinculados a la sede del episodio; el cierre valida lo mismo.
+                // Ola 8A (item 12, O1 6B) + R-fix H-R-7: vinculados a la sede y de un tipo certificante de la politica; el cierre valida lo mismo.
                 _profesionales = (await Urg.ListarCertificantesAsync(Episodio.Episodio.Id)).ToList();
                 _documentos = (await Urg.ListarDocumentosFirmadosAsync(Episodio.Episodio.Id)).ToList();
             }
-            if (Permisos.Ubicar && Episodio.Episodio.Estado == EpisodioEstado.InProgress && !Episodio.EnObservacion)
+            // R-fix O-R-3: se consulta siempre (sin permiso extra) para saber si la sede tiene observacion; pasar sigue con urgencias.ubicar.
+            if (!Episodio.EnObservacion)
             {
                 _boxesObs = (await Urg.ListarBoxesObservacionAsync(Episodio.Episodio.Id)).ToList();
             }
@@ -365,7 +466,7 @@ else if (cerrado)
             AutorizacionMenorDocumentoId: Episodio.Ingreso.MenorSinAcompanante && Permisos.EgresoMenor ? Id(_docMenor) : null,
             DocumentoResponsabilidadId: tipo == EpisodioTipoEgreso.AltaVoluntaria ? Id(_docResp) : null,
             CausaSospechosa: fall && _sospechosa, CertificadoDane: fall ? UrgenciasUi.Vacio(_dane) : null,
-            SaltarLimpieza: _saltarLimpieza && Permisos.SaltarLimpieza);
+            SaltarLimpieza: !fall && _saltarLimpieza && Permisos.SaltarLimpieza);
         await Urg.CerrarAsync(cmd, Permisos.Cerrar, Permisos.SaltarLimpieza, Permisos.EgresoMenor);
         _confirmando = false;
     }, "Egreso registrado: el episodio quedo cerrado.");
@@ -383,6 +484,23 @@ else if (cerrado)
             Permisos.Atender, Permisos.VerCasosSensibles);
         _notaEval = null;
     }, "Evaluacion psiquiatrica registrada.");
+
+    private Task ComunicacionAsync() => Ejecutar(async () =>
+    {
+        var hora = UrgenciasUi.DeInput(_cfHora)?.ToUniversalTime() ?? throw new InvalidOperationException("Indica la hora de la comunicacion.");
+        await Urg.RegistrarComunicacionFamiliaAsync(new RegistrarComunicacionFamiliaCmd(Episodio.Episodio.Id, hora, _cfReceptor ?? "", _cfParentesco ?? "",
+            Id(_cfProfesional) ?? Guid.Empty, UrgenciasUi.Vacio(_cfNota)), Permisos.Atender);
+        _cfHora = _cfReceptor = _cfParentesco = _cfNota = null;
+        _cfProfesional = "";
+    }, "Comunicacion a la familia registrada.");
+
+    private Task EntregaAsync() => Ejecutar(async () =>
+    {
+        var hora = UrgenciasUi.DeInput(_ecHora)?.ToUniversalTime() ?? throw new InvalidOperationException("Indica la hora de la entrega.");
+        await Urg.RegistrarEntregaCuerpoAsync(new RegistrarEntregaCuerpoCmd(Episodio.Episodio.Id, hora, _ecRecibe ?? "", UrgenciasUi.Vacio(_ecDocumento),
+            _ecCalidad, UrgenciasUi.Vacio(_ecAutorizacion), UrgenciasUi.Vacio(_ecNota)), Permisos.Atender);
+        _ecHora = _ecRecibe = _ecDocumento = _ecAutorizacion = _ecNota = null;
+    }, "Entrega del cuerpo registrada: el box paso a limpieza.");
 
     private Task AvisoAsync() => Ejecutar(async () =>
     {

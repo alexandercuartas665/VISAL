@@ -178,6 +178,58 @@ public class EpisodioServiceTests
         Assert.Single(await k.Episodios.ListarParticipantesAsync(e.Id, soloActivos: false));
     }
 
+    // ---------- R-fix D50 (IMP-100): tercera excepcion declarada de la 8.1 ----------
+
+    [Fact]
+    public async Task ConservarUbicacion_solo_retiene_el_box_cuando_se_pide()
+    {
+        var k = Kit();
+        var suc = k.Sucursal();
+        var a = await k.ArbolAsync(suc);
+        var prof = k.Profesional();
+        var conservado = await k.Episodios.AbrirAsync(new AbrirEpisodioCmd(k.Paciente().Id, EpisodioTipo.Urgencias, suc.Id, EpisodioEstado.Arrived,
+            EpisodioPrioridad.Urgente, null, EpisodioTipoIngreso.Urgencias, null, null, false, null, a.Boxes[0], prof.Id));
+        await EnAtencionAsync(k, conservado);
+        await k.Episodios.CerrarAsync(new CerrarEpisodioCmd(conservado.Id, EpisodioTipoEgreso.Fallecimiento, null, null, null, false,
+            ConservarUbicacion: true), false);
+
+        // El box sigue ocupado con la ubicacion abierta; los participantes si se cierran; la auditoria del cierre lo dice.
+        Assert.Equal(LocationEstado.Ocupada, k.Location(a.Boxes[0]).Estado);
+        using (var db = k.Nuevo())
+        {
+            Assert.Single(db.EpisodioUbicaciones.Where(u => u.EpisodioId == conservado.Id && u.Hasta == null && u.LocationId == a.Boxes[0]));
+            var audit = db.SuperAdminAuditLogs.Where(x => x.ActionName == "episodio.cerrar" && x.EntityId == conservado.Id).Select(x => x.NewValue).Single();
+            Assert.Contains("onservaUbicacion\":true", audit);   // camelCase o PascalCase segun el serializador de auditoria
+            Assert.Contains(a.Boxes[0].ToString(), audit);
+        }
+        Assert.Empty(await k.Episodios.ListarParticipantesAsync(conservado.Id, soloActivos: true));
+
+        // Sin pedirlo, el mismo egreso libera el box a limpieza como siempre.
+        var normal = await k.Episodios.AbrirAsync(new AbrirEpisodioCmd(k.Paciente("2000").Id, EpisodioTipo.Urgencias, suc.Id, EpisodioEstado.Arrived,
+            EpisodioPrioridad.Urgente, null, EpisodioTipoIngreso.Urgencias, null, null, false, null, a.Boxes[1], prof.Id));
+        await EnAtencionAsync(k, normal);
+        await k.Episodios.CerrarAsync(new CerrarEpisodioCmd(normal.Id, EpisodioTipoEgreso.Fallecimiento, null, null, null, false), false);
+        Assert.Equal(LocationEstado.Limpieza, k.Location(a.Boxes[1]).Estado);
+    }
+
+    [Fact]
+    public async Task ConservarUbicacion_con_otro_egreso_o_sin_limpieza_se_rechaza_y_no_cierra()
+    {
+        var k = Kit();
+        var suc = k.Sucursal();
+        var a = await k.ArbolAsync(suc);
+        var e = await k.Episodios.AbrirAsync(new AbrirEpisodioCmd(k.Paciente().Id, EpisodioTipo.Urgencias, suc.Id, EpisodioEstado.Arrived,
+            EpisodioPrioridad.Urgente, null, EpisodioTipoIngreso.Urgencias, null, null, false, null, a.Boxes[0], k.Profesional().Id));
+        await EnAtencionAsync(k, e);
+
+        Assert.Equal(EpisodioService.MsgConservarUbicacionSoloFallecimiento, (await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            k.Episodios.CerrarAsync(new CerrarEpisodioCmd(e.Id, EpisodioTipoEgreso.AltaMedica, null, null, null, false, ConservarUbicacion: true), false))).Message);
+        Assert.Equal(EpisodioService.MsgConservarUbicacionSinLimpieza, (await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            k.Episodios.CerrarAsync(new CerrarEpisodioCmd(e.Id, EpisodioTipoEgreso.Fallecimiento, null, null, null, true, ConservarUbicacion: true), true))).Message);
+        Assert.Equal(EpisodioEstado.InProgress, (await k.Episodios.GetAsync(e.Id))!.Estado);
+        Assert.Equal(LocationEstado.Ocupada, k.Location(a.Boxes[0]).Estado);
+    }
+
     [Fact]
     public async Task Reabrir_sin_permiso_falla_y_con_permiso_vuelve_a_en_atencion()
     {

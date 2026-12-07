@@ -98,8 +98,9 @@ else
     @if (_tablero is { HabilitadoProduccion: false })
     {
         <div class="urg-banner-rojo" data-testid="urg-banner-no-produccion">
-            Urgencias no esta habilitado para produccion en esta sede: la politica de la sede no esta aprobada para operar.
-            Los registros quedan guardados, pero el triaje y las alertas automaticas no estan activos.
+            @* R-fix H-R-10: el triaje y las alertas si funcionan; lo que falta es la aprobacion de la politica. *@
+            Urgencias opera en modo de prueba en esta sede: la politica de la sede no esta aprobada.
+            Todo queda registrado (triaje, alertas y tiempos), pero la sede no esta habilitada para produccion.
             @if (_perm.CfgUrgencias) { <a href="config/urgencias">Ir a la politica</a> }
         </div>
     }
@@ -173,7 +174,7 @@ else
 @if (_episodioId is Guid eid && _perm is not null)
 {
     <UrgenciasEpisodioModal EpisodioId="eid" Permisos="_perm" SedeId="_sedeId" ProfesionalId="_admisorId" TabInicial="@_episodioTab" NombresCodigo="_nombresCodigo" UnidadUrgenciasId="_unidadId"
-                            OnCerrar="() => _episodioId = null" OnCambio="RecargarAsync" />
+                            OnCerrar="() => _episodioId = null" OnCambio="RecargarAsync" OnAbrirEpisodio="AbrirEpisodio" />
 }
 
 <style>

@@ -46,6 +46,11 @@ public interface IUrgenciasEpisodioService
     Task<UrgenciasEpisodioDto> CancelarSolicitudReconciliacionAsync(Guid episodioId, string motivo, bool tienePermiso, CancellationToken ct = default);
 
     Task<UrgenciasEpisodioDto?> GetAsync(Guid episodioId, CancellationToken ct = default);
+    /// <summary>
+    /// R-fix (fail-closed en el DTO): el tipo de violencia solo viaja con urgencias.ver_casos_sensibles (H-R-12, C-RF-5) y
+    /// los nombres y documentos de quien recibe la comunicacion o el cuerpo solo con urgencias.atender (R07.5, D50, C-RF-3).
+    /// </summary>
+    Task<UrgenciasEpisodioDto?> GetAsync(Guid episodioId, UrgenciasPermisos? permisos, CancellationToken ct = default);
     Task<PaginaDto<UrgenciasEpisodioDto>> ListarAsync(UrgenciasFiltro filtro, CancellationToken ct = default);
 
     // ---------- Ola 6A (alcance aprobado por nivel4 con G1-G18) ----------
@@ -73,6 +78,22 @@ public interface IUrgenciasEpisodioService
     /// <summary>Q7 (D26): urgencias.atender + urgencias.ver_casos_sensibles; HC opcional del mismo paciente.</summary>
     Task<UrgenciasEpisodioDto> RegistrarEvaluacionPsiquiatricaAsync(Guid episodioId, Guid? historiaClinicaId, string? nota, bool tienePermisoAtender,
         bool tienePermisoCasosSensibles, CancellationToken ct = default);
+    /// <summary>
+    /// R-fix R07.5: comunicacion formal a la familia de un episodio cerrado por fallecimiento (urgencias.atender). Se puede
+    /// corregir: el nuevo registro reemplaza al anterior y la auditoria urgencias.comunicacion_familia guarda el anterior
+    /// sin el nombre del receptor. No bloquea nada ni crea alertas (Q-RF-6).
+    /// </summary>
+    Task<UrgenciasEpisodioDto> RegistrarComunicacionFamiliaAsync(RegistrarComunicacionFamiliaCmd cmd, bool tienePermisoAtender, CancellationToken ct = default);
+    /// <summary>
+    /// R-fix D50: entrega del cuerpo de un episodio cerrado por fallecimiento (urgencias.atender), una sola vez. En la misma
+    /// transaccion libera el box retenido (8.1 LiberarAsync, a Limpieza) y cierra la alerta de causa sospechosa con el
+    /// motivo "Cuerpo entregado con autorizacion judicial" (Q-RF-5). Auditoria urgencias.entrega_cuerpo sin nombre ni documento.
+    /// </summary>
+    Task<UrgenciasEpisodioDto> RegistrarEntregaCuerpoAsync(RegistrarEntregaCuerpoCmd cmd, bool tienePermisoAtender, CancellationToken ct = default);
+    /// <summary>R-fix H-R-9: nombre visible de quien acuso cada alerta del episodio (ids tomados de las alertas del tenant).</summary>
+    Task<IReadOnlyDictionary<Guid, string>> NombresAcuseAlertasAsync(Guid episodioId, CancellationToken ct = default);
+    /// <summary>R-fix R07.5: profesionales de la sede del episodio que pueden figurar como quien comunico (Profesionales > Sedes).</summary>
+    Task<IReadOnlyList<Visal.Application.Tenancy.ProfesionalDto>> ListarProfesionalesSedeAsync(Guid episodioId, CancellationToken ct = default);
     /// <summary>Q10 (D41): el medico marca si la reconsulta es por la misma causa (urgencias.atender, nota obligatoria).</summary>
     Task<UrgenciasEpisodioDto> MarcarReconsultaMismaCausaAsync(Guid episodioId, bool mismaCausa, string nota, bool tienePermisoAtender,
         CancellationToken ct = default);
@@ -101,17 +122,21 @@ public sealed record LlegadaCmd(Guid? EpisodioPrealertaId, Guid SucursalId, Guid
     string MotivoConsulta, MecanismoLlegada Mecanismo, DateTimeOffset? LlegadaEn, string? AcompananteNombre, string? AcompananteParentesco,
     string? AcompananteTelefono, bool MenorSinAcompanante, bool PacientePrivadoLibertad, Guid? AdmisorProfesionalId,
     string? CustodiaEntidad = null, string? AmbulanciaEmpresa = null, string? AmbulanciaPlaca = null, string? InstitucionRemitente = null,
-    string? NumeroRemision = null, bool? SospechaViolencia = null, bool? ConductaSuicida = null, bool PermisoCasosSensibles = false);
+    string? NumeroRemision = null, bool? SospechaViolencia = null, bool? ConductaSuicida = null, bool PermisoCasosSensibles = false,
+    ViolenciaTipo? ViolenciaTipo = null);
 
 /// <summary>
 /// P7: solo campos de UrgenciasIngreso + el motivo de consulta del episodio. La aseguradora se corrige en la ficha.
 /// Ola 4B (O3, Q1): SospechaViolencia / ConductaSuicida null = no cambia (quien no ve casos sensibles no los pisa);
 /// con valor exigen PermisoCasosSensibles (urgencias.ver_casos_sensibles, D33), fail-closed. Igual en LlegadaCmd.
+/// R-fix H-R-12: ViolenciaTipo solo con SospechaViolencia = true en el mismo comando y con el permiso; desmarcar la
+/// sospecha limpia el tipo.
 /// </summary>
 public sealed record DatosIngresoCmd(Guid EpisodioId, string? MotivoConsulta, MecanismoLlegada MecanismoLlegada, string? AmbulanciaEmpresa,
     string? AmbulanciaPlaca, string? InstitucionRemitente, string? NumeroRemision, string? AcompananteNombre, string? AcompananteParentesco,
     string? AcompananteTelefono, bool MenorSinAcompanante, bool PacientePrivadoLibertad, string? CustodiaEntidad, string? Observaciones,
-    string Nota, bool? SospechaViolencia = null, bool? ConductaSuicida = null, bool PermisoCasosSensibles = false);
+    string Nota, bool? SospechaViolencia = null, bool? ConductaSuicida = null, bool PermisoCasosSensibles = false,
+    ViolenciaTipo? ViolenciaTipo = null);
 
 public sealed record UbicarCmd(Guid EpisodioId, Guid BoxLocationId, string? Nota);
 public sealed record MoverBoxCmd(Guid EpisodioId, Guid BoxDestinoId, UbicacionMotivo Motivo, string? Nota);

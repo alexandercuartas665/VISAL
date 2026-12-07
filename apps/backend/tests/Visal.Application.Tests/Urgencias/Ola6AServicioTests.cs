@@ -180,6 +180,7 @@ public sealed class Ola6AServicioTests
     public async Task G5_fallecimiento_exige_causa_cie11_y_certificante_y_audita_sin_phi()
     {
         var m = await MontarAsync();
+        await m.K.CertificantesAsync(m.Suc.Id, m.Medico);   // R-fix H-R-7
         var ep = await EnAtencionAsync(m, await LlegarAsync(m));
         var baseCmd = Cmd(ep, EpisodioTipoEgreso.Fallecimiento);
 
@@ -214,6 +215,7 @@ public sealed class Ola6AServicioTests
     public async Task G5_arrived_solo_admite_fallecimiento_y_marca_fallecido_al_llegar()
     {
         var m = await MontarAsync();
+        await m.K.CertificantesAsync(m.Suc.Id, m.Medico);   // R-fix H-R-7
         var ep = await LlegarAsync(m);
         await Assert.ThrowsAsync<InvalidOperationException>(() => CerrarAsync(m, Cmd(ep, EpisodioTipoEgreso.AltaMedica)));
 
@@ -230,6 +232,7 @@ public sealed class Ola6AServicioTests
     public async Task G12_causa_sospechosa_crea_alerta_critica_neutra_para_calidad_que_sobrevive_al_cierre_y_al_worker()
     {
         var m = await MontarAsync();
+        await m.K.CertificantesAsync(m.Suc.Id, m.Medico);   // R-fix H-R-7
         var ep = await EnAtencionAsync(m, await LlegarAsync(m));
 
         await CerrarAsync(m, Cmd(ep, EpisodioTipoEgreso.Fallecimiento) with
@@ -683,6 +686,8 @@ public sealed class Ola6AServicioTests
         var pasto = m.K.Profesional("MEDICO PASTO", "PASTO");
         var sinSede = m.K.Profesional("MEDICO SIN SEDE", null);
         var caliMinusculas = m.K.Profesional("MEDICO CALI DOS", "  santiago de cali ");
+        // R-fix H-R-7: todos con el tipo permitido; la sede sigue filtrando por si sola.
+        await m.K.CertificantesAsync(m.Suc.Id, m.Medico, pasto.Id, sinSede.Id, caliMinusculas.Id);
         var ep = await EnAtencionAsync(m, await LlegarAsync(m));
 
         var lista = (await m.K.Urgencias.ListarCertificantesAsync(ep)).Select(p => p.Id).ToList();

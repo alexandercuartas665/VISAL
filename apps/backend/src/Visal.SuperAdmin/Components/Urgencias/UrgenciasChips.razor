@@ -5,13 +5,19 @@
     "Notificacion obligatoria" NEUTRO para todos (O3, D33: la causa no sale en el tablero).
     Ola 5B: codigos activos con el nombre del catalogo (D-5A-11) y "HC abierta".
     Ola 8B-2 (D39 parcial, N8): "Desastre" si la llegada quedo vinculada a un codigo Desastre de la unidad.
+    R-fix H-R-4: el chip del codigo lleva el tiempo desde la activacion; se recalcula en cada refresco del tablero.
 *@
 @if (Card.EsNn || Card.MenorSinAcompanante || Card.PacientePrivadoLibertad || Card.NotificacionObligatoria || Card.ReevaluacionVencida
     || (MostrarNivel && Card.NivelFinal is not null) || Card.CodigosActivos.Count > 0 || Card.HcAbierta || Card.EventoDesastre || Card.Abreviado is not null)
 {
     <div style="display:flex; gap:4px; flex-wrap:wrap; margin-top:3px">
         @if (Card.EventoDesastre) { <span class="urg-chip urg-chip-alerta" data-testid="urg-chip-desastre">Desastre</span> }
-        @foreach (var k in Card.CodigosActivos) { <span class="urg-chip urg-chip-codigo" data-testid="urg-chip-codigo">@UrgenciasUi.NombreCodigo(k, NombresCodigo)</span> }
+        @for (var idx = 0; idx < Card.CodigosActivos.Count; idx++)
+        {
+            var k = Card.CodigosActivos[idx];
+            DateTimeOffset? desde = Card.CodigosActivosDesde is { } d && idx < d.Count ? d[idx] : null;
+            <span class="urg-chip urg-chip-codigo" data-testid="urg-chip-codigo">@UrgenciasUi.NombreCodigo(k, NombresCodigo)@(desde is null ? "" : " " + UrgenciasUi.Transcurrido(desde, DateTimeOffset.UtcNow))</span>
+        }
         @if (Card.Abreviado is not null)
         {
             @* 8G (V3): el color del abreviado manda tambien dentro del grupo del nivel *@

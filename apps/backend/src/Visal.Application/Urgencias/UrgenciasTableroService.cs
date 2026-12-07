@@ -117,7 +117,12 @@ public sealed class UrgenciasTableroService(
         var porBox = episodios.Where(e => e.UbicacionActualId != null).GroupBy(e => e.UbicacionActualId!.Value)
             .ToDictionary(g => g.Key, g => g.First());
         // R-fix D50: boxes retenidos por un fallecido pendiente de entrega (episodio cerrado, ubicacion abierta), de esta sede.
-        var cuerpos = await CuerposPendientesAsync(db, ocupables.Concat(ocupablesObs).ToList(), sede, ct);
+        // R-fix-perf (H-RF-1): la consulta solo corre si hay algun box Ocupada (o en Aislamiento) sin un episodio abierto que lo
+        // ocupe; el box retenido sigue Ocupada (la 8.1 no lo libera), asi que ningun cuerpo pendiente queda fuera.
+        var conOcupanteVivo = todos.Where(e => e.UbicacionActualId != null).Select(e => e.UbicacionActualId!.Value).ToHashSet();
+        var sinOcupante = ocupables.Concat(ocupablesObs)
+            .Where(l => l.Estado is LocationEstado.Ocupada or LocationEstado.Aislamiento && !conOcupanteVivo.Contains(l.Id)).ToList();
+        var cuerpos = await CuerposPendientesAsync(db, sinOcupante, sede, ct);
         var boxes = ocupables.Select(l => new UrgenciasTableroBoxDto(l.Id, l.Codigo ?? l.Nombre, l.Estado, l.EstadoDesde, l.EstadoMotivo,
             porBox.TryGetValue(l.Id, out var ocupante) ? Card(ocupante) : null, cuerpos.GetValueOrDefault(l.Id))).ToList();
         var cuerposObs = ocupablesObs.Where(l => cuerpos.ContainsKey(l.Id)).Select(l => cuerpos[l.Id]).ToList();

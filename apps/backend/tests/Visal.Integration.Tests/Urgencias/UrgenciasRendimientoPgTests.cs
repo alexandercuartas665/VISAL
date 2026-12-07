@@ -118,7 +118,13 @@ public sealed class UrgenciasRendimientoPgTests(EpisodiosPgFixture fx, ITestOutp
         }
         tiempos.Sort();
         var p50 = tiempos[tiempos.Count / 2];
-        informe.AppendLine(Inv($"GetTableroAsync: p50 {p50:F1} ms, min {tiempos[0]:F1} ms, max {tiempos[^1]:F1} ms (21 corridas)"));
+        // R-fix-perf (H-RF-1): consultas de un refresco del tablero (se cuentan aparte de las 21 corridas medidas).
+        captura.Capturando = true;
+        await tablero.GetTableroAsync(unidad);
+        captura.Capturando = false;
+        var consultasTablero = captura.Comandos.Count;
+        captura.Comandos.Clear();
+        informe.AppendLine(Inv($"GetTableroAsync: p50 {p50:F1} ms, min {tiempos[0]:F1} ms, max {tiempos[^1]:F1} ms (21 corridas), {consultasTablero} consultas por refresco"));
 
         // Lista 90 dias (primera pagina) y resumen 93 dias sin cache: tiempo + EXPLAIN de cada SELECT.
         var swLista = Stopwatch.StartNew();

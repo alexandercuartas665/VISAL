@@ -318,6 +318,7 @@
 
     private void MarcarCertificante(Guid id, bool marcado)
     {
+        if (_f is null) { return; }   // O-RF-1
         if (marcado) { _f.CertificantesTipos.Add(id); } else { _f.CertificantesTipos.Remove(id); }
     }
     private List<string> _codigos = [];

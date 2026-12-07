@@ -1,0 +1,174 @@
+@page "/admin/reportes-plantillas"
+@attribute [Authorize]
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@using System.Security.Claims
+@using Visal.Application.Tenancy.Reportes
+@inject IReportePlantillaPlataformaService PlantillasSvc
+@inject AuthenticationStateProvider AuthProvider
+@inject Microsoft.JSInterop.IJSRuntime JS
+
+<PageTitle>Plantillas del Constructor - Visal</PageTitle>
+
+@* IMP-103: plantillas del Constructor de Reportes administradas por la PLATAFORMA. El Super Admin
+   las planta en las agencias; el tenant ya no las crea desde su constructor. *@
+@if (!_esPlataforma)
+{
+    <div class="rp-noauth">Esta seccion es exclusiva del operador de plataforma (Super Admin).</div>
+}
+else
+{
+    <div class="rp-page">
+        <div class="rp-head">
+            <div>
+                <div class="rp-eyebrow">Plataforma - Super Admin</div>
+                <h1 class="rp-title">Plantillas del Constructor de Reportes</h1>
+                <div class="rp-sub">Reportes multi-hoja predefinidos por la plataforma. Elige las agencias y planta la plantilla:
+                    aparece en su Constructor de Reportes. Si la agencia ya la tiene, se actualiza con la versi&oacute;n actual
+                    (se reemplazan sus hojas).</div>
+            </div>
+        </div>
+
+        @if (!string.IsNullOrEmpty(_msg))
+        {
+            <div class="rp-msg @(_error ? "rp-msg-err" : "rp-msg-ok")">@_msg</div>
+        }
+
+        <div class="rp-cards">
+            @foreach (var p in _catalogo)
+            {
+                <div class="rp-card">
+                    <div class="rp-card-title">@p.Nombre</div>
+                    <div class="rp-card-desc">@p.Descripcion</div>
+                    <div class="rp-card-meta">@p.Hojas hoja(s) &middot; en @_agencias.Count(a => a.Plantillas.Any(x => x.Clave == p.Clave && x.PlantadaEn is not null)) agencia(s)</div>
+                    <button class="btn-primary" disabled="@(_trabajando || _sel.Count == 0)" @onclick="() => PlantarAsync(p)">
+                        Plantar en @_sel.Count agencia(s) seleccionada(s)
+                    </button>
+                </div>
+            }
+        </div>
+
+        <table class="rp-tabla">
+            <thead>
+                <tr>
+                    <th class="rp-chk"><input type="checkbox" checked="@(_agencias.Count > 0 && _sel.Count == _agencias.Count)" @onchange="ToggleTodas" title="Seleccionar todas" /></th>
+                    <th>Agencia</th>
+                    <th>Estado</th>
+                    @foreach (var p in _catalogo)
+                    {
+                        <th>@p.Nombre</th>
+                    }
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var a in _agencias)
+                {
+                    var id = a.TenantId;
+                    <tr>
+                        <td class="rp-chk"><input type="checkbox" checked="@_sel.Contains(id)" @onchange="() => Toggle(id)" /></td>
+                        <td><b>@a.Nombre</b></td>
+                        <td>@a.Estado</td>
+                        @foreach (var p in _catalogo)
+                        {
+                            var est = a.Plantillas.FirstOrDefault(x => x.Clave == p.Clave)?.PlantadaEn;
+                            <td>
+                                @if (est is DateTimeOffset f)
+                                {
+                                    <span class="rp-si">Plantada @f.ToOffset(TimeSpan.FromHours(-5)).ToString("dd/MM/yyyy HH:mm")</span>
+                                }
+                                else
+                                {
+                                    <span class="rp-no">No</span>
+                                }
+                            </td>
+                        }
+                    </tr>
+                }
+                @if (_agencias.Count == 0)
+                {
+                    <tr><td colspan="@(3 + _catalogo.Count)" class="rp-vacio">Sin agencias.</td></tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+<style>
+.rp-noauth { padding:2rem; text-align:center; color:#b91c1c; }
+.rp-page { padding: 1rem 1.25rem; }
+.rp-head { margin-bottom:.85rem; }
+.rp-eyebrow { color:#7c3aed; font-size:.78rem; text-transform:uppercase; letter-spacing:.06em; font-weight:600; }
+.rp-title { margin:.15rem 0 0 0; font-size:1.5rem; color:#0f172a; }
+.rp-sub { color:#64748b; font-size:.85rem; margin-top:.35rem; max-width:820px; }
+.rp-cards { display:grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap:.85rem; margin-bottom:1rem; }
+.rp-card { background:#fff; border:1px solid #e5e7eb; border-radius:10px; padding:.9rem 1rem; display:flex; flex-direction:column; gap:.35rem; }
+.rp-card-title { font-weight:600; color:#0f172a; }
+.rp-card-desc { color:#64748b; font-size:.82rem; }
+.rp-card-meta { color:#475569; font-size:.78rem; margin-bottom:.35rem; }
+.rp-tabla { width:100%; border-collapse:collapse; font-size:.88rem; background:#fff; }
+.rp-tabla thead th { text-align:left; padding:.55rem .65rem; background:#f1f5f9; border-bottom:1px solid #cbd5e1; color:#334155; }
+.rp-tabla tbody td { padding:.5rem .65rem; border-bottom:1px solid #f1f5f9; color:#0f172a; }
+.rp-chk { width:2rem; text-align:center; }
+.rp-si { color:#15803d; font-size:.8rem; }
+.rp-no { color:#94a3b8; font-size:.8rem; }
+.rp-vacio { color:#94a3b8; text-align:center; padding:1.5rem 0; }
+.rp-msg { padding:.5rem .75rem; border-radius:6px; margin-bottom:.75rem; font-size:.85rem; }
+.rp-msg-ok { background:#f0fdf4; color:#15803d; border:1px solid #bbf7d0; }
+.rp-msg-err { background:#fef2f2; color:#b91c1c; border:1px solid #fecaca; }
+.btn-primary { background:#7c3aed; color:#fff; border:none; padding:.45rem .95rem; border-radius:6px; cursor:pointer; }
+.btn-primary:disabled { opacity:.5; cursor:not-allowed; }
+</style>
+
+@code {
+    private bool _esPlataforma;
+    private Guid _actorId;
+    private IReadOnlyList<PlantillaPlataformaDto> _catalogo = [];
+    private IReadOnlyList<AgenciaPlantillasDto> _agencias = [];
+    private readonly HashSet<Guid> _sel = new();
+    private bool _trabajando;
+    private string _msg = "";
+    private bool _error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var state = await AuthProvider.GetAuthenticationStateAsync();
+        _esPlataforma = state.User.FindFirst("platform_role") is not null;
+        Guid.TryParse(state.User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out _actorId);
+        if (_esPlataforma) { await RecargarAsync(); }
+    }
+
+    private async Task RecargarAsync()
+    {
+        _catalogo = PlantillasSvc.Catalogo();
+        _agencias = await PlantillasSvc.AgenciasAsync();
+        _sel.RemoveWhere(id => _agencias.All(a => a.TenantId != id));
+    }
+
+    private void Toggle(Guid id)
+    {
+        if (!_sel.Remove(id)) { _sel.Add(id); }
+    }
+
+    private void ToggleTodas(ChangeEventArgs e)
+    {
+        _sel.Clear();
+        if (e.Value is true) { foreach (var a in _agencias) { _sel.Add(a.TenantId); } }
+    }
+
+    private async Task PlantarAsync(PlantillaPlataformaDto p)
+    {
+        _msg = ""; _error = false;
+        if (!_esPlataforma || _sel.Count == 0) { return; }
+        var nombres = string.Join(", ", _agencias.Where(a => _sel.Contains(a.TenantId)).Select(a => a.Nombre));
+        if (!await JS.InvokeAsync<bool>("confirm",
+                $"Plantar \"{p.Nombre}\" en: {nombres}?\n\nSi la agencia ya lo tiene, se reemplazan sus hojas por la version actual.")) { return; }
+        _trabajando = true;
+        try
+        {
+            var r = await PlantillasSvc.PlantarAsync(p.Clave, _sel.ToList(), _actorId);
+            await RecargarAsync();
+            _msg = $"\"{p.Nombre}\": {r.Creadas} creada(s), {r.Reemplazadas} actualizada(s).";
+        }
+        catch (Exception ex) { _msg = ex.Message; _error = true; }
+        finally { _trabajando = false; }
+    }
+}

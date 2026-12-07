@@ -24,7 +24,8 @@ else
             <div class="rc-sub">Arma reportes de varias hojas (tipo CENSO) eligiendo datos, campos y filtros. Sin SQL.</div>
         </div>
         <div class="rc-head-actions">
-            <button class="btn-ghost" disabled="@_trabajando" @onclick="NuevoCenso">Plantilla CENSO 2026</button>
+            @* IMP-103: las plantillas de plataforma (CENSO 2026, Atenciones) las planta el Super Admin
+               desde /admin/reportes-plantillas; el tenant ya no las crea aqui. *@
             <label class="btn-ghost rc-importbtn">
                 Importar JSON
                 <InputFile OnChange="ImportarArchivoAsync" accept=".json" disabled="@_trabajando" />
@@ -43,7 +44,49 @@ else
         <div class="rc-ok">@_importMsg</div>
     }
 
-    @if (_plantillas.Count == 0)
+    @* IMP-102: pestanas Reportes / Archivados. Eliminar ya no borra: archiva con doble confirmacion. *@
+    <div class="rc-tabs">
+        <button class="rc-tab @(_tab == "activos" ? "rc-tab-on" : "")" @onclick='() => _tab = "activos"'>Reportes (@_plantillas.Count)</button>
+        <button class="rc-tab @(_tab == "archivados" ? "rc-tab-on" : "")" @onclick='() => _tab = "archivados"'>Archivados (@_archivados.Count)</button>
+    </div>
+
+    @if (_tab == "archivados")
+    {
+        @if (_archivados.Count == 0)
+        {
+            <div class="rc-empty">No hay reportes archivados.</div>
+        }
+        else
+        {
+            <div class="rc-hint">Los reportes archivados no aparecen en la lista ni se pueden descargar. Recupera uno para volver a usarlo.</div>
+            <table class="rc-table">
+                <thead>
+                    <tr>
+                        <th>Reporte</th>
+                        <th>Categor&iacute;a</th>
+                        <th class="rc-num">Hojas</th>
+                        <th>Archivado por</th>
+                        <th>Fecha de archivado</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var a in _archivados)
+                    {
+                        <tr>
+                            <td class="rc-strong">@a.Nombre</td>
+                            <td>@(string.IsNullOrWhiteSpace(a.Categoria) ? "-" : a.Categoria)</td>
+                            <td class="rc-num">@a.Hojas</td>
+                            <td>@(string.IsNullOrWhiteSpace(a.ArchivadoPor) ? "-" : a.ArchivadoPor)</td>
+                            <td>@a.ArchivadoEn.ToOffset(TimeSpan.FromHours(-5)).ToString("dd/MM/yyyy HH:mm")</td>
+                            <td><button class="btn-ghost" disabled="@_trabajando" @onclick="() => RecuperarAsync(a)">Recuperar</button></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+    }
+    else if (_plantillas.Count == 0)
     {
         <div class="rc-empty">Aun no hay reportes. Crea el primero con "Crear nuevo reporte".</div>
     }
@@ -65,8 +108,19 @@ else
                             <button class="btn-export" disabled="@_trabajando" @onclick="() => DescargarAsync(p.Id)">Descargar Excel</button>
                             <button class="btn-ghost" disabled="@_trabajando" @onclick="() => ExportarAsync(p.Id)">Exportar JSON</button>
                             <button class="btn-ghost" @onclick="() => EditarAsync(p.Id)">Editar</button>
-                            <button class="btn-ghost btn-danger" @onclick="() => EliminarAsync(p.Id)">Eliminar</button>
+                            <button class="btn-ghost btn-danger" disabled="@_trabajando" @onclick="() => _confirmarArchivoId = p.Id">Eliminar</button>
                         </div>
+                        @if (_confirmarArchivoId == p.Id)
+                        {
+                            @* Paso 1 de la doble confirmacion (inline). Paso 2 = confirm() del navegador. *@
+                            <div class="rc-confirm">
+                                <div>&iquest;Eliminar el reporte <b>@p.Nombre</b>? Se archivar&aacute; (no se borra) y podr&aacute;s recuperarlo en <b>Archivados</b>.</div>
+                                <div class="rc-confirm-actions">
+                                    <button class="btn-ghost btn-danger" disabled="@_trabajando" @onclick="() => ArchivarAsync(p)">S&iacute;, eliminar</button>
+                                    <button class="btn-ghost" @onclick="() => _confirmarArchivoId = null">Cancelar</button>
+                                </div>
+                            </div>
+                        }
                     </div>
                 }
             </div>
@@ -238,7 +292,10 @@ else
                                 <label>Modo</label>
                                 <select @bind="hoja.Modo">
                                     <option value="Detalle">Detalle</option>
-                                    <option value="Agregado">Agregado</option>
+                                    @if (!EsAtenciones(hoja.EntidadKey))
+                                    {
+                                        <option value="Agregado">Agregado</option>
+                                    }
                                 </select>
                             </div>
                             <button class="btn-ghost btn-danger rc-sheet-del" @onclick="() => QuitarHoja(idx)">Quitar hoja</button>
@@ -247,6 +304,14 @@ else
                         @if (!string.IsNullOrEmpty(hoja.EntidadKey))
                         {
                             var campos = CamposDe(hoja.EntidadKey);
+                            @if (EsAtenciones(hoja.EntidadKey))
+                            {
+                                <div class="rc-hint">
+                                    Una fila por historia cl&iacute;nica cerrada, de cualquier EPS, con las mismas columnas y valores del Snapshot.
+                                    El periodo se toma del filtro <b>Fecha de atencion (periodo)</b> (Entre / Mayor o igual / Menor o igual); sin ese filtro sale el mes en curso.
+                                    Para filtrar por sede usa <b>Sede (ID, para parametro de sedes)</b> con un par&aacute;metro de lista de sedes; por EPS o profesional, filtra sus columnas (EPS, NomProf, DocumentoProf).
+                                </div>
+                            }
 
                             @if (hoja.Modo == "Detalle")
                             {
@@ -611,6 +676,17 @@ else
 .rc-ok { background:#f0fdf4; border:1px solid #bbf7d0; color:#15803d; padding:.6rem .85rem; border-radius:6px; margin-bottom:.75rem; }
 .rc-empty { padding:2rem; text-align:center; color:#94a3b8; }
 
+.rc-tabs { display:flex; gap:.25rem; border-bottom:1px solid #e5e7eb; margin-bottom:.85rem; }
+.rc-tab { background:transparent; border:none; border-bottom:2px solid transparent; padding:.5rem .9rem; color:#64748b; cursor:pointer; font-weight:500; }
+.rc-tab-on { color:#1e3a8a; border-bottom-color:#1e3a8a; }
+.rc-table { width:100%; border-collapse:collapse; background:#fff; border:1px solid #e5e7eb; border-radius:10px; overflow:hidden; font-size:.85rem; }
+.rc-table th { text-align:left; background:#f8fafc; color:#475569; font-weight:600; padding:.55rem .75rem; border-bottom:1px solid #e5e7eb; }
+.rc-table td { padding:.5rem .75rem; border-bottom:1px solid #f1f5f9; color:#0f172a; }
+.rc-table .rc-num { text-align:right; }
+.rc-table .rc-strong { font-weight:600; }
+.rc-confirm { margin-top:.6rem; padding:.6rem .75rem; background:#fef2f2; border:1px solid #fecaca; border-radius:8px; font-size:.82rem; color:#7f1d1d; }
+.rc-confirm-actions { display:flex; gap:.4rem; margin-top:.45rem; }
+
 .rc-cards { display:grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap:.85rem; }
 .rc-card { display:flex; flex-direction:column; justify-content:space-between; background:#fff; border:1px solid #e5e7eb; border-radius:10px; padding:.9rem 1rem; }
 .rc-card-title { font-weight:600; color:#0f172a; }
@@ -714,6 +790,10 @@ else
     private bool _puede;
 
     private List<ReportePlantillaDto> _plantillas = new();
+    // IMP-102: archivados + estado de la pestana y de la confirmacion inline.
+    private List<ReporteArchivadoDto> _archivados = new();
+    private string _tab = "activos";
+    private Guid? _confirmarArchivoId;
     private IReadOnlyList<EntidadReportableDto> _entidades = new List<EntidadReportableDto>();
     private bool _editando;
     private bool _trabajando;
@@ -816,6 +896,7 @@ else
     private async Task RecargarAsync()
     {
         _plantillas = (await Builder.ListarAsync()).ToList();
+        _archivados = (await Builder.ListarArchivadosAsync()).ToList();
     }
 
     private void NuevoReporte()
@@ -833,20 +914,6 @@ else
         _preview = null; _previewHoja = -1;
         _error = "";
         _editando = true;
-    }
-
-    private async Task NuevoCenso()
-    {
-        _error = "";
-        _trabajando = true;
-        try
-        {
-            var id = await Builder.CrearCensoAsync();
-            await RecargarAsync();
-            await EditarAsync(id);
-        }
-        catch (Exception ex) { _error = ex.Message; }
-        finally { _trabajando = false; }
     }
 
     private async Task EditarAsync(Guid id)
@@ -894,6 +961,8 @@ else
     private void CambiarEntidad(HojaEdit hoja, ChangeEventArgs e)
     {
         hoja.EntidadKey = e.Value?.ToString() ?? "";
+        // IMP-101: el conjunto de atenciones (motor del Snapshot) solo admite Detalle.
+        if (EsAtenciones(hoja.EntidadKey)) { hoja.Modo = "Detalle"; }
         hoja.Columnas.Clear();
         hoja.GroupBy.Clear();
         hoja.Agregados.Clear();
@@ -901,6 +970,9 @@ else
         hoja.OrdenRef = "";
         _preview = null; _previewHoja = -1;
     }
+
+    private static bool EsAtenciones(string? entidadKey) =>
+        string.Equals(entidadKey, ReporteAtenciones.EntidadKey, StringComparison.OrdinalIgnoreCase);
 
     private static void ToggleCol(List<ColSel> lista, string reff)
     {
@@ -1121,15 +1193,39 @@ else
         finally { _trabajando = false; }
     }
 
-    private async Task EliminarAsync(Guid id)
+    // IMP-102: paso 2 de la confirmacion (confirm del navegador) y luego ARCHIVA, no borra.
+    private async Task ArchivarAsync(ReportePlantillaDto p)
     {
-        _error = "";
+        _error = ""; _importMsg = "";
+        var ok = await JS.InvokeAsync<bool>("confirm",
+            $"Ultima confirmacion: el reporte \"{p.Nombre}\" saldra de la lista y quedara en Archivados. Continuar?");
+        if (!ok) { return; }
+        _trabajando = true;
         try
         {
-            await Builder.EliminarAsync(id);
+            await Builder.ArchivarAsync(p.Id);
+            _confirmarArchivoId = null;
             await RecargarAsync();
+            _importMsg = $"Reporte \"{p.Nombre}\" archivado. Puedes recuperarlo en la pestana Archivados.";
         }
         catch (Exception ex) { _error = ex.Message; }
+        finally { _trabajando = false; }
+    }
+
+    private async Task RecuperarAsync(ReporteArchivadoDto a)
+    {
+        _error = ""; _importMsg = "";
+        if (!await JS.InvokeAsync<bool>("confirm", $"Recuperar el reporte \"{a.Nombre}\"? Volvera a la lista de reportes.")) { return; }
+        _trabajando = true;
+        try
+        {
+            await Builder.RecuperarAsync(a.Id);
+            await RecargarAsync();
+            _tab = "activos";
+            _importMsg = $"Reporte \"{a.Nombre}\" recuperado.";
+        }
+        catch (Exception ex) { _error = ex.Message; }
+        finally { _trabajando = false; }
     }
 
     private async Task DescargarAsync(Guid id)

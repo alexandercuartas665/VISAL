@@ -107,6 +107,11 @@ public static class ModuloCatalogo
         new("plataforma.auditoria_lectura", "Plataforma - Consultar y exportar auditoria de lectura de HC", "Infraestructura & IA"),
         // Capa 20 Ola 2 recortada: revisar/revocar accesos de emergencia. Owner/Admin y SuperAdmin implicito.
         new("plataforma.accesos_emergencia.revisar", "Plataforma - Revisar accesos de emergencia (break-the-glass)", "Infraestructura & IA"),
+        // IMP-104: opciones del menu que no tenian casilla en Roles (solo Owner/Admin por bypass).
+        new("whatsapp.lineas", "Lineas WhatsApp", "Infraestructura & IA"),
+        new("whatsapp.plantillas", "Plantillas WhatsApp", "Infraestructura & IA"),
+        new("agentes-ia", "Agentes IA", "Infraestructura & IA"),
+        new("cfg-voz", "Voz IA (llamadas)", "Infraestructura & IA"),
         new("cfg-aseguradoras", "Entidades Aseguradoras", "Configuracion del Sistema"),
         new("cfg-profesionales", "Profesionales (catalogo)", "Configuracion del Sistema"),
         new("cfg-servicios", "Servicios", "Configuracion del Sistema"),
@@ -122,8 +127,23 @@ public static class ModuloCatalogo
         new("cfg-agendas-prof", "Agendas de profesionales", "Configuracion del Sistema"),
         new("cfg-calendario", "Calendario", "Configuracion del Sistema"),
         new("cfg-novedades", "Novedades de profesionales", "Configuracion del Sistema"),
+        // IMP-104: opciones del menu que no tenian casilla en Roles (solo Owner/Admin por bypass).
+        new("cfg-tipos-profesional", "Tipos de Profesional", "Configuracion del Sistema"),
+        new("cfg-subcategorias", "Subcategorias", "Configuracion del Sistema"),
+        new("cfg-paquetes", "Paquetes", "Configuracion del Sistema"),
+        new("cfg-cuotas-copagos", "Cuotas / Copagos", "Configuracion del Sistema"),
+        new("medicamentos", "Base de datos Medicamentos", "Configuracion del Sistema"),
+        new("diagnosticos", "Base de datos Diagnosticos", "Configuracion del Sistema"),
+        new("catalogo.rx", "Catalogo RX Imagenologia", "Configuracion del Sistema"),
+        new("catalogo.laboratorios", "Catalogo Laboratorios", "Configuracion del Sistema"),
+        new("catalogo.servicios", "Catalogo Servicios", "Configuracion del Sistema"),
+        new("catalogo.insumos", "Catalogo Insumos", "Configuracion del Sistema"),
+        new("relaciones-formularios", "Relaciones de formularios", "Configuracion del Sistema"),
+        new("cfg-tipos-servicio", "Tipos de servicio", "Configuracion del Sistema"),
+        new("cfg-menu-hc", "Menu HC por servicio", "Configuracion del Sistema"),
+        new("cfg-alertas", "Alertas", "Configuracion del Sistema"),
         new("cfg-empresa", "Configuracion de Empresa", "Configuracion de la Entidad"),
-        new("cfg-interoperabilidad", "Interoperabilidad", "Configuracion de la Entidad"),
+        new("cfg-interoperabilidad", "Configuracion de Interoperabilidad", "Configuracion de la Entidad"),
         new("cfg-roles", "Roles y Permisos", "Configuracion de la Entidad"),
         new("cfg-usuarios", "Administracion de Usuarios", "Configuracion de la Entidad"),
         // Capa 20 Ola 1: politica de acceso clinico (/config/acceso-clinico). Owner/Admin y SuperAdmin implicito.
@@ -131,6 +151,8 @@ public static class ModuloCatalogo
         // Menu lateral configurable por tenant: crear grupos, mover/ocultar opciones,
         // enlaces externos e iconos. Owner/Admin del tenant lo tienen implicito.
         new("cfg-menu-lateral", "Menu lateral (personalizar)", "Configuracion de la Entidad"),
+        // IMP-104: la pagina solo deja EDITAR la politica a Owner/SuperAdmin; con la casilla el rol la consulta.
+        new("cfg-revision-policy", "Politica de Revision Clinica", "Configuracion de la Entidad"),
         // Copias de seguridad: ver el inventario de respaldos del servidor + export de los
         // datos de la agencia. El slug DEBE coincidir con el Permission del item en
         // NavMenuCatalog. Owner/Admin y SuperAdmin lo tienen implicito. Descargar/borrar
@@ -138,6 +160,10 @@ public static class ModuloCatalogo
         new("copias-seguridad", "Copias de seguridad", "Configuracion de la Entidad"),
         // Facturacion (Capa 07): snapshots transaccionales para radicacion EPS.
         // Permite generar, ver y descargar. Owner/Admin y SuperAdmin lo tienen implicito.
+        // IMP-104: Consola RDA. El slug DEBE coincidir con el Permission del item en NavMenuCatalog
+        // ("interoperabilidad.rda"); sin esta entrada no habia casilla en Roles y la consola solo la
+        // veian Owner/Admin por bypass.
+        new("interoperabilidad.rda", "Consola RDA", "Interoperabilidad"),
         new("facturacion.snapshots", "Facturacion - Snapshots Transaccionales", "Facturacion"),
         // Permite archivar snapshots con motivo obligatorio. Requiere adicional a
         // "facturacion.snapshots". Por defecto solo Owner + Admin del tenant.

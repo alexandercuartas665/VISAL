@@ -128,6 +128,7 @@ public static class NavMenuCatalog
         new("cfg-reportes", "Galeria de Reportes", "config/reportes", "grafico", null, "Configuracion del Sistema"),
         new("correos-pqr", "Correos -> PQR", "config/correos-pqr", "correo", null, "Configuracion del Sistema"),
         new("admin-reportes-catalogo", "Catalogo de Reportes", "admin/reportes-catalogo", "tabla", null, "Configuracion del Sistema", Gate: NavGate.Platform),
+        new("admin-reportes-plantillas", "Plantillas del Constructor", "admin/reportes-plantillas", "tabla", null, "Configuracion del Sistema", Gate: NavGate.Platform),
         new("cfg-tipologia-archivos", "Tipologia Archivos", "cfg-tipologia-archivos", "carpeta", "cfg-tipologia-archivos", "Configuracion del Sistema"),
         new("sql-console", "Consola SQL", "admin/sql-console", "terminal", "admin.sql-console", "Configuracion del Sistema"),
 

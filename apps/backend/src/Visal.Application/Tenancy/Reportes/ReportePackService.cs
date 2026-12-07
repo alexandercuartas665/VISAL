@@ -25,7 +25,10 @@ public sealed class ReportePackService(
     IApplicationDbContextFactory dbFactory,
     ITenantContext tenant,
     IReporteSqlGenerator generador,
-    IReporteCamposDinamicos dinamicos) : IReportePackService
+    IReporteCamposDinamicos dinamicos,
+    // IMP-101: hojas del conjunto virtual "Atenciones (columnas del Snapshot)". Opcional para
+    // los hosts/tests que solo usan el modelo semantico.
+    IReporteAtencionesFuente? atenciones = null) : IReportePackService
 {
     // Tope de lectura por hoja (ademas del LIMIT que ya pone el generador).
     private const int MaxFilasPorHoja = 50000;
@@ -58,6 +61,17 @@ public sealed class ReportePackService(
         var hojas = new List<ReporteHojaResultado>(pack.Hojas.Count);
         foreach (var hoja in pack.Hojas)
         {
+            // IMP-101: el conjunto de atenciones no es SQL; lo arma el motor del Snapshot.
+            if (string.Equals(hoja.EntidadKey, ReporteAtenciones.EntidadKey, StringComparison.OrdinalIgnoreCase))
+            {
+                if (atenciones is null)
+                {
+                    throw new InvalidOperationException("El conjunto de atenciones no esta disponible en este entorno.");
+                }
+                var resAt = await atenciones.EjecutarAsync(hoja, MaxFilasPorHoja, ct);
+                hojas.Add(resAt with { Formatos = hoja.Columnas.Select(c => FormatoExcel(c.Formato)).ToList() });
+                continue;
+            }
             var consulta = generador.Generar(hoja);
             var resultado = await EjecutarHojaAsync(conn, hoja.Nombre, consulta, tid, ct);
             // Matriz fiel de encuesta (hoja 5 del Censo): reshape dedicado sobre las filas crudas.

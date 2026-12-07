@@ -51,14 +51,28 @@ public sealed class RelacionFacturasSelector(IApplicationDbContextFactory dbFact
         using var db = dbFactory.Create();
 
         // 1) Aseguradora + sus contratos.
-        var aseguradora = await db.Aseguradoras.AsNoTracking()
-            .FirstOrDefaultAsync(a => a.Id == filtros.AseguradoraId, ct);
-        if (aseguradora is null) { return Array.Empty<RelacionFacturasHecho>(); }
+        //    IMP-101 ModoAtenciones: TODAS las aseguradoras y contratos del tenant (la EPS de cada
+        //    HC se resuelve en el paso 5); se ignoran AseguradoraId y ContratoIds.
+        Aseguradora? aseguradora = null;
+        Dictionary<Guid, Aseguradora> aseguradoraPorId;
+        List<ContratoAseguradora> contratos;
+        if (filtros.ModoAtenciones)
+        {
+            aseguradoraPorId = await db.Aseguradoras.AsNoTracking().ToDictionaryAsync(a => a.Id, ct);
+            contratos = await db.ContratosAseguradora.AsNoTracking().ToListAsync(ct);
+        }
+        else
+        {
+            aseguradora = await db.Aseguradoras.AsNoTracking()
+                .FirstOrDefaultAsync(a => a.Id == filtros.AseguradoraId, ct);
+            if (aseguradora is null) { return Array.Empty<RelacionFacturasHecho>(); }
+            aseguradoraPorId = new Dictionary<Guid, Aseguradora> { [aseguradora.Id] = aseguradora };
 
-        var contratos = await db.ContratosAseguradora.AsNoTracking()
-            .Where(c => c.AseguradoraId == filtros.AseguradoraId)
-            .ToListAsync(ct);
-        if (contratos.Count == 0) { return Array.Empty<RelacionFacturasHecho>(); }
+            contratos = await db.ContratosAseguradora.AsNoTracking()
+                .Where(c => c.AseguradoraId == filtros.AseguradoraId)
+                .ToListAsync(ct);
+            if (contratos.Count == 0) { return Array.Empty<RelacionFacturasHecho>(); }
+        }
         var contratoPorId = contratos.ToDictionary(c => c.Id);
         var contratoIdsSet = contratos.Select(c => c.Id).ToHashSet();
 
@@ -67,7 +81,7 @@ public sealed class RelacionFacturasSelector(IApplicationDbContextFactory dbFact
         // ninguno de los pasados es de esta EPS, no acotamos (= todos los contratos de la
         // aseguradora). ResolverContratoDelPaciente usa contratoIdsSet como whitelist, asi
         // que esto descarta las HC cuyo contrato resuelto quede fuera del set.
-        if (filtros.ContratoIds is { Count: > 0 })
+        if (!filtros.ModoAtenciones && filtros.ContratoIds is { Count: > 0 })
         {
             var interseccion = contratoIdsSet.Where(id => filtros.ContratoIds.Contains(id)).ToHashSet();
             if (interseccion.Count > 0) { contratoIdsSet = interseccion; }
@@ -157,7 +171,7 @@ public sealed class RelacionFacturasSelector(IApplicationDbContextFactory dbFact
             .Select(s => s.Id)
             .ToHashSet();
         HashSet<Guid> hcsRevisadasSet = new();
-        if (sedesExigenRevision.Count > 0)
+        if (!filtros.ModoAtenciones && sedesExigenRevision.Count > 0)
         {
             var hcIds = hcs.Select(h => h.Id).ToList();
             var revisadas = await db.RevisionesClinica.AsNoTracking()
@@ -195,21 +209,44 @@ public sealed class RelacionFacturasSelector(IApplicationDbContextFactory dbFact
             var cod = (c.CodigoContrato ?? "").Trim();
             if (cod.Length > 0) { contratoPorCodigo.TryAdd(cod, c); }
         }
-        var nombreAseguradoraNorm = NormalizarParaBusqueda(aseguradora.Nombre);
+        var nombreAseguradoraNorm = NormalizarParaBusqueda(aseguradora?.Nombre);
+
+        // IMP-101 ModoAtenciones: indices de TODAS las EPS para resolver la EPS/contrato de cada HC.
+        var asegIdPorNombreNorm = new Dictionary<string, Guid>(StringComparer.Ordinal);
+        var contratoPorAsegCodigo = new Dictionary<(Guid, string), ContratoAseguradora>();
+        if (filtros.ModoAtenciones)
+        {
+            foreach (var a in aseguradoraPorId.Values.OrderBy(a => a.CreatedAt))
+            {
+                var n = NormalizarParaBusqueda(a.Nombre);
+                if (n.Length > 0) { asegIdPorNombreNorm.TryAdd(n, a.Id); }
+            }
+            foreach (var c in contratos.OrderBy(c => c.CreatedAt))
+            {
+                var cod = (c.CodigoContrato ?? "").Trim().ToUpperInvariant();
+                if (cod.Length > 0) { contratoPorAsegCodigo.TryAdd((c.AseguradoraId, cod), c); }
+            }
+        }
 
         // 5) Prefiltro: HC valida (paciente conocido) + EPS/contrato de la asignacion (o del
         //    paciente si no hay asignacion) coincide + sucursal filtrada + gate revision.
-        var hechosPrefiltrados = new List<(HistoriaClinica Hc, Paciente Paciente, ContratoAseguradora Contrato, Sucursal? Sucursal)>();
+        var hechosPrefiltrados = new List<(HistoriaClinica Hc, Paciente Paciente, ContratoAseguradora? Contrato, Sucursal? Sucursal)>();
         foreach (var hc in hcs)
         {
             if (!pacientePorId.TryGetValue(hc.PacienteId, out var paciente)) { continue; }
 
             // EPS y contrato: manda la ASIGNACION con que se presto el servicio (IMP-69). No se
             // le factura a una EPS un servicio que no se presto con su contrato.
-            var contratoId = ResolverContratoDeLaHc(
-                asignacionPorHc.GetValueOrDefault(hc.Id), nombreAseguradoraNorm, contratoPorCodigo,
-                paciente.Id, pacContratosOrdenados, contratoIdsSet);
-            if (contratoId is not Guid cid || !contratoPorId.TryGetValue(cid, out var contrato)) { continue; }
+            // IMP-101 ModoAtenciones: la HC entra aunque no tenga contrato (columnas de EPS vacias).
+            var contratoId = filtros.ModoAtenciones
+                ? ResolverContratoAtencion(
+                    asignacionPorHc.GetValueOrDefault(hc.Id), asegIdPorNombreNorm, contratoPorAsegCodigo,
+                    contratoPorId, paciente.Id, pacContratosOrdenados)
+                : ResolverContratoDeLaHc(
+                    asignacionPorHc.GetValueOrDefault(hc.Id), nombreAseguradoraNorm, contratoPorCodigo,
+                    paciente.Id, pacContratosOrdenados, contratoIdsSet);
+            ContratoAseguradora? contrato = contratoId is Guid cid && contratoPorId.TryGetValue(cid, out var c0) ? c0 : null;
+            if (contrato is null && !filtros.ModoAtenciones) { continue; }
 
             // Sucursal del paciente.
             Sucursal? sucursal = null;
@@ -222,8 +259,9 @@ public sealed class RelacionFacturasSelector(IApplicationDbContextFactory dbFact
                 if (sucursal is null || !filtros.SucursalIds.Contains(sucursal.Id)) { continue; }
             }
 
-            // Gate HC-revisada-por-sede (exclusion silenciosa).
-            if (sedesExigenRevision.Count > 0
+            // Gate HC-revisada-por-sede (exclusion silenciosa). No aplica en ModoAtenciones.
+            if (!filtros.ModoAtenciones
+                && sedesExigenRevision.Count > 0
                 && sucursal is not null
                 && sedesExigenRevision.Contains(sucursal.Id)
                 && !hcsRevisadasSet.Contains(hc.Id))
@@ -460,7 +498,7 @@ public sealed class RelacionFacturasSelector(IApplicationDbContextFactory dbFact
             {
                 var fechaCierre = hc.FechaCierre?.LocalDateTime ?? hc.UpdatedAt?.LocalDateTime ?? hc.CreatedAt.LocalDateTime;
                 asigRelevante = listaAsig
-                    .Where(a => a.ContratoCodigo == contrato.CodigoContrato)
+                    .Where(a => contrato is not null && a.ContratoCodigo == contrato.CodigoContrato)
                     .OrderByDescending(a => TienePagoConValor(a.TipoPago))
                     .ThenBy(a => Math.Abs((a.FechaInicio.ToDateTime(TimeOnly.MinValue) - fechaCierre).TotalDays))
                     .FirstOrDefault()
@@ -472,7 +510,8 @@ public sealed class RelacionFacturasSelector(IApplicationDbContextFactory dbFact
 
             // Folio: si la asignacion de la HC esta marcada como folio, el servicio NO
             // se factura por este snapshot -> se excluye de RelacionFacturas (Snapshots).
-            if (asigRelevante?.EsFolio == true) { continue; }
+            // IMP-101: en ModoAtenciones el folio SI entra (es una atencion realizada).
+            if (!filtros.ModoAtenciones && asigRelevante?.EsFolio == true) { continue; }
 
             // TipoArchivoRips desde el modulo de la asignacion via catalogo.
             string? tipoArchivoRips = null;
@@ -570,7 +609,9 @@ public sealed class RelacionFacturasSelector(IApplicationDbContextFactory dbFact
             }
 
             hechos.Add(new RelacionFacturasHecho(
-                hc, paciente, contrato, aseguradora, sucursal, profesional,
+                hc, paciente, contrato,
+                contrato is null ? null : aseguradoraPorId.GetValueOrDefault(contrato.AseguradoraId),
+                sucursal, profesional,
                 cupsCodigo, cupsDescripcion,
                 deptoNombre, munNombre, nacNombre,
                 codHabResuelto, tipoArchivoRips, codigoAutorizacion,
@@ -613,6 +654,9 @@ public sealed class RelacionFacturasSelector(IApplicationDbContextFactory dbFact
         // Cantidad = 1, Valor = pactado (una vez por grupo). El resto de campos se clona de la
         // PRIMERA HC del grupo; las HC de detalle conservan su propio Cod. Asignacion (AS por
         // servicio).
+        // IMP-101 ModoAtenciones: una fila por HC, sin cabecera de paquete.
+        if (filtros.ModoAtenciones) { return hechos; }
+
         var paquetesHechos = hechos
             .Where(h => h.PaqueteInstanciaId is Guid && h.AsignacionLoteId is Guid)
             .ToList();
@@ -764,6 +808,48 @@ public sealed class RelacionFacturasSelector(IApplicationDbContextFactory dbFact
             return contratoIdsPermitidos.Contains(contratoAsig.Id) ? contratoAsig.Id : null;
         }
         return ResolverContratoDelPaciente(pacienteId, pacContratosOrdenados, contratoIdsPermitidos);
+    }
+
+    /// <summary>
+    /// IMP-101 (ModoAtenciones): contrato con que se presto la HC, buscando entre TODAS las EPS.
+    /// Mismo criterio de IMP-69 (manda la asignacion) pero sin EPS fija:
+    /// - Asignacion con EPS por nombre conocida: el contrato de su codigo en esa EPS; si el codigo
+    ///   no resuelve, el primer contrato del paciente con esa EPS (si no tiene, null: no se atribuye a otra).
+    /// - Asignacion sin EPS determinable: su codigo de contrato en cualquier EPS.
+    /// - Sin asignacion (o nada de lo anterior): el primer contrato del paciente (cualquier EPS).
+    /// Null si no se puede resolver: la HC igual entra al informe, con columnas de EPS vacias.
+    /// </summary>
+    internal static Guid? ResolverContratoAtencion(
+        Asignacion? asig,
+        IReadOnlyDictionary<string, Guid> asegIdPorNombreNorm,
+        IReadOnlyDictionary<(Guid, string), ContratoAseguradora> contratoPorAsegCodigo,
+        IReadOnlyDictionary<Guid, ContratoAseguradora> contratoPorId,
+        Guid pacienteId,
+        IReadOnlyDictionary<Guid, List<Guid>> pacContratosOrdenados)
+    {
+        pacContratosOrdenados.TryGetValue(pacienteId, out var delPaciente);
+        if (asig is not null)
+        {
+            var codigo = (asig.ContratoCodigo ?? "").Trim().ToUpperInvariant();
+            var nombreAsig = NormalizarParaBusqueda(asig.AseguradoraNombre);
+            if (nombreAsig.Length > 0 && asegIdPorNombreNorm.TryGetValue(nombreAsig, out var asegId))
+            {
+                if (codigo.Length > 0 && contratoPorAsegCodigo.TryGetValue((asegId, codigo), out var c)) { return c.Id; }
+                var dePac = delPaciente?.FirstOrDefault(cid => contratoPorId.TryGetValue(cid, out var pc) && pc.AseguradoraId == asegId);
+                // La EPS de la asignacion es conocida pero no hay contrato suyo: no se atribuye a otra EPS.
+                return dePac is Guid g && g != Guid.Empty ? g : null;
+            }
+            else if (codigo.Length > 0)
+            {
+                var porCodigo = contratoPorAsegCodigo
+                    .Where(kv => kv.Key.Item2 == codigo)
+                    .Select(kv => kv.Value)
+                    .OrderBy(x => x.CreatedAt)
+                    .FirstOrDefault();
+                if (porCodigo is not null) { return porCodigo.Id; }
+            }
+        }
+        return delPaciente?.FirstOrDefault(cid => contratoPorId.ContainsKey(cid)) is Guid p && p != Guid.Empty ? p : null;
     }
 
     /// <summary>

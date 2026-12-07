@@ -49,7 +49,7 @@ public sealed class ReporteBuilderService(
             return lista;
         }
 
-        return semantic.Entities.Select(e => new EntidadReportableDto(
+        var entidades = semantic.Entities.Select(e => new EntidadReportableDto(
             e.Key,
             e.Label,
             CamposDe(e),
@@ -60,6 +60,14 @@ public sealed class ReporteBuilderService(
                 return new RelacionReportableDto(r.Key, r.Label, r.TargetEntityKey, target?.Label ?? r.TargetEntityKey, campos);
             }).ToList()
         )).ToList();
+
+        // IMP-101: conjunto virtual de atenciones (motor del Snapshot, no SQL). Solo modo Detalle.
+        entidades.Add(new EntidadReportableDto(
+            ReporteAtenciones.EntidadKey,
+            ReporteAtenciones.EntidadLabel,
+            ReporteAtenciones.Campos.Select(c => new CampoReportableDto(c.Key, c.Label, c.Kind.ToString())).ToList(),
+            []));
+        return entidades;
     }
 
     // ==================== CRUD plantillas ====================
@@ -68,6 +76,7 @@ public sealed class ReporteBuilderService(
     {
         using var db = dbFactory.Create();
         return await db.ReportePlantillas.AsNoTracking()
+            .Where(p => p.ArchivadoEn == null) // IMP-102: los archivados van en su propio tab
             .OrderBy(p => p.Orden).ThenBy(p => p.Nombre)
             .Select(p => new ReportePlantillaDto(
                 p.Id, p.Nombre, p.Descripcion, p.Categoria, p.Orden, p.Activo,
@@ -92,90 +101,68 @@ public sealed class ReporteBuilderService(
             p.MostrarEncabezado, p.Codigo, p.Version, p.Subtitulo, DeserializarParametros(p.ParametrosJson));
     }
 
-    public async Task<Guid> CrearCensoAsync(CancellationToken ct = default)
-    {
-        using var db = dbFactory.Create();
-        var req = CensoBlueprint.Crear();
-        // Upsert por nombre: si el tenant ya tiene el CENSO, se REGENERA en vez de duplicarlo
-        // (GuardarAsync con el id reemplaza sus hojas por las del blueprint actual). Antes se
-        // devolvia el id sin tocar las hojas, por lo que los cambios del blueprint (columnas o
-        // cruces nuevos) nunca aparecian al volver a pulsar "Plantilla CENSO 2026". El query
-        // filter de tenant ya limita la busqueda al tenant actual.
-        var existente = await db.ReportePlantillas.AsNoTracking()
-            .Where(p => p.Nombre == req.Nombre)
-            .Select(p => (Guid?)p.Id)
-            .FirstOrDefaultAsync(ct);
-        return await GuardarAsync(existente, req, ct);
-    }
-
     public async Task<Guid> GuardarAsync(Guid? id, GuardarPlantillaRequest req, CancellationToken ct = default)
     {
-        using var db = dbFactory.Create();
         if (tenant.TenantId is not Guid tid)
         {
             throw new InvalidOperationException("Sin tenant activo.");
         }
-        if (string.IsNullOrWhiteSpace(req.Nombre))
-        {
-            throw new InvalidOperationException("El reporte necesita un nombre.");
-        }
-
-        ReportePlantilla plantilla;
-        if (id is Guid pid)
-        {
-            plantilla = await db.ReportePlantillas.FirstOrDefaultAsync(x => x.Id == pid, ct)
-                ?? throw new InvalidOperationException("Reporte no encontrado.");
-            // Reemplaza las hojas existentes (upsert simple del pack completo).
-            var viejas = await db.ReporteHojas.Where(h => h.ReportePlantillaId == pid).ToListAsync(ct);
-            db.ReporteHojas.RemoveRange(viejas);
-        }
-        else
-        {
-            plantilla = new ReportePlantilla { TenantId = tid };
-            db.ReportePlantillas.Add(plantilla);
-        }
-
-        plantilla.Nombre = req.Nombre.Trim();
-        plantilla.Descripcion = Limpio(req.Descripcion);
-        plantilla.Categoria = Limpio(req.Categoria);
-        plantilla.Orden = req.Orden;
-        plantilla.Activo = req.Activo;
-        plantilla.MostrarEncabezado = req.MostrarEncabezado;
-        plantilla.Codigo = Limpio(req.Codigo);
-        plantilla.Version = Limpio(req.Version);
-        plantilla.Subtitulo = Limpio(req.Subtitulo);
-        plantilla.ParametrosJson = (req.Parametros is { Count: > 0 })
-            ? JsonSerializer.Serialize(req.Parametros, Json)
-            : null;
-
-        var orden = 0;
-        foreach (var hoja in req.Hojas)
-        {
-            db.ReporteHojas.Add(new ReporteHoja
-            {
-                TenantId = tid,
-                ReportePlantillaId = plantilla.Id,
-                Orden = orden++,
-                Nombre = string.IsNullOrWhiteSpace(hoja.Nombre) ? $"Hoja {orden}" : hoja.Nombre.Trim(),
-                EntidadKey = hoja.EntidadKey,
-                Modo = hoja.Modo.ToString(),
-                DefinicionJson = JsonSerializer.Serialize(hoja, Json),
-            });
-        }
-
-        await db.SaveChangesAsync(ct);
-        return plantilla.Id;
+        using var db = dbFactory.Create();
+        return await ReportePlantillaWriter.GuardarAsync(db, tid, id, req, ct);
     }
 
-    public async Task<bool> EliminarAsync(Guid id, CancellationToken ct = default)
+    // IMP-102: "Eliminar" ARCHIVA (antes borraba en duro con las hojas en cascada, sin confirmar).
+    public async Task<bool> ArchivarAsync(Guid id, CancellationToken ct = default)
     {
         using var db = dbFactory.Create();
         var p = await db.ReportePlantillas.FirstOrDefaultAsync(x => x.Id == id, ct);
         if (p is null) { return false; }
-        // Las hojas caen por FK cascade.
-        db.ReportePlantillas.Remove(p);
+        if (p.ArchivadoEn is null)
+        {
+            p.ArchivadoEn = DateTimeOffset.UtcNow;
+            p.ArchivadoPor = await NombreUsuarioActualAsync(db, ct);
+            await db.SaveChangesAsync(ct);
+        }
+        return true;
+    }
+
+    public async Task<IReadOnlyList<ReporteArchivadoDto>> ListarArchivadosAsync(CancellationToken ct = default)
+    {
+        using var db = dbFactory.Create();
+        return await db.ReportePlantillas.AsNoTracking()
+            .Where(p => p.ArchivadoEn != null)
+            .OrderByDescending(p => p.ArchivadoEn)
+            .Select(p => new ReporteArchivadoDto(
+                p.Id, p.Nombre, p.Categoria,
+                db.ReporteHojas.Count(h => h.ReportePlantillaId == p.Id),
+                p.ArchivadoEn!.Value, p.ArchivadoPor))
+            .ToListAsync(ct);
+    }
+
+    public async Task<bool> RecuperarAsync(Guid id, CancellationToken ct = default)
+    {
+        using var db = dbFactory.Create();
+        var p = await db.ReportePlantillas.FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (p is null) { return false; }
+        p.ArchivadoEn = null;
+        p.ArchivadoPor = null;
         await db.SaveChangesAsync(ct);
         return true;
+    }
+
+    // Nombre visible del usuario actual (platform_user, catalogo global): DisplayName -> nombres -> Username -> Email.
+    private async Task<string?> NombreUsuarioActualAsync(IApplicationDbContext db, CancellationToken ct)
+    {
+        if (tenant.UserId is not Guid uid) { return null; }
+        var u = await db.PlatformUsers.AsNoTracking().IgnoreQueryFilters()
+            .Where(x => x.Id == uid)
+            .Select(x => new { x.DisplayName, x.PrimerNombre, x.PrimerApellido, x.Username, x.Email })
+            .FirstOrDefaultAsync(ct);
+        if (u is null) { return null; }
+        if (!string.IsNullOrWhiteSpace(u.DisplayName)) { return u.DisplayName.Trim(); }
+        var full = string.Join(" ", new[] { u.PrimerNombre, u.PrimerApellido }.Where(x => !string.IsNullOrWhiteSpace(x)));
+        if (!string.IsNullOrWhiteSpace(full)) { return full; }
+        return !string.IsNullOrWhiteSpace(u.Username) ? u.Username : u.Email;
     }
 
     // ==================== preview / export ====================
@@ -193,8 +180,8 @@ public sealed class ReporteBuilderService(
         CancellationToken ct = default)
     {
         using var db = dbFactory.Create();
-        var p = await db.ReportePlantillas.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct)
-            ?? throw new InvalidOperationException("Reporte no encontrado.");
+        var p = await db.ReportePlantillas.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id && x.ArchivadoEn == null, ct)
+            ?? throw new InvalidOperationException("Reporte no encontrado (o esta archivado: recuperalo desde Archivados).");
         var hojas = await db.ReporteHojas.AsNoTracking()
             .Where(h => h.ReportePlantillaId == id)
             .OrderBy(h => h.Orden)
@@ -283,6 +270,7 @@ public sealed class ReporteBuilderService(
             foreach (var f in e.Fields) { conocidas.Add(f.Key); }
         }
         foreach (var f in await dinamicos.CargarAsync(ct)) { conocidas.Add(f.Key); }
+        foreach (var c in ReporteAtenciones.Campos) { conocidas.Add(c.Key); }
 
         var faltantes = ReferenciasNoResueltas(dto.Hojas, conocidas);
         if (faltantes.Count > 0)
@@ -300,7 +288,7 @@ public sealed class ReporteBuilderService(
         // Upsert por nombre (el query filter de tenant limita la busqueda al tenant actual).
         var nombre = dto.Nombre.Trim();
         var existente = await db.ReportePlantillas.AsNoTracking()
-            .Where(p => p.Nombre == nombre)
+            .Where(p => p.Nombre == nombre && p.ArchivadoEn == null)
             .Select(p => (Guid?)p.Id)
             .FirstOrDefaultAsync(ct);
 
@@ -378,5 +366,4 @@ public sealed class ReporteBuilderService(
         };
     }
 
-    private static string? Limpio(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
 }

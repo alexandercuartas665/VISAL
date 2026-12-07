@@ -1,5 +1,6 @@
 @page "/config/agendas"
 @attribute [Authorize]
+@attribute [PermisoMenu("cfg-agendas")]
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
 @using System.Security.Claims
 @using Visal.Application.Tenancy.Agendas

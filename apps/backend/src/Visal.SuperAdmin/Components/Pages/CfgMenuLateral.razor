@@ -1,5 +1,6 @@
 @page "/config/menu-lateral"
 @attribute [Authorize]
+@attribute [PermisoMenu("cfg-menu-lateral")]
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
 @using Visal.Application.Tenancy.Menu
 @using Visal.SuperAdmin.Menu

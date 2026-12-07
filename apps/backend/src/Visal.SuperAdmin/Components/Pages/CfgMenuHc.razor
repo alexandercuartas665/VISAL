@@ -1,5 +1,6 @@
 @page "/config/menu-hc"
 @attribute [Authorize]
+@attribute [PermisoMenu("cfg-menu-hc")]
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
 @using Visal.Application.Tenancy
 @inject IHcMenuConfigService Svc

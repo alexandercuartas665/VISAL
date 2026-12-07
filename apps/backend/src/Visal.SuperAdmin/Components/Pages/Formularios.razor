@@ -1,5 +1,6 @@
 @page "/formularios"
 @attribute [Authorize]
+@attribute [PermisoMenu("formularios")]
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
 @using System.IO
 @using System.Security.Claims

@@ -1,0 +1,10 @@
+@* IMP-99: aviso del gate de pagina del router. La pagina gateada no se instancia (cero consultas). *@
+<PageTitle>Sin permiso - Visal</PageTitle>
+
+<div class="ase-card" data-testid="sin-permiso-modulo">
+    <div class="ase-empty">@(Clave is null ? "No tienes permiso para este modulo. Pidelo al administrador de la entidad." : PermisoMenu.MensajeSinPermiso(Clave))</div>
+</div>
+
+@code {
+    [Parameter] public string? Clave { get; set; }
+}

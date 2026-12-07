@@ -1,0 +1,8 @@
+@* IMP-99: redireccion del gate de pagina (replace, sin cargar la pagina destino aqui). *@
+@inject NavigationManager Navigation
+
+@code {
+    [Parameter, EditorRequired] public string Destino { get; set; } = "/mi-perfil";
+
+    protected override void OnInitialized() => Navigation.NavigateTo(Destino, replace: true);
+}

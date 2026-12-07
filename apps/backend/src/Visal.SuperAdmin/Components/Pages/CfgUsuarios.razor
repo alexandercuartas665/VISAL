@@ -1,5 +1,6 @@
 @page "/cfg-usuarios"
 @attribute [Authorize]
+@attribute [PermisoMenu("cfg-usuarios")]
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
 @using System.Security.Claims
 @using Visal.Application.Tenancy

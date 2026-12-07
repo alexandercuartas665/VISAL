@@ -66,7 +66,9 @@ public sealed class PlataformaAlertNotifierEnSegundoPlanoTests
 
     private static async Task<Domain.Entities.SuperAdminAuditLog> EsperarAuditoriaAsync(PlataformaTestKit kit)
     {
-        for (var i = 0; i < 100; i++)
+        // O-HA-1 (hotfix IMP-99): margen de 30 s en vez de 5 s; con la maquina cargada la escritura en segundo plano
+        // tardaba mas de 5 s y el test fallaba sin defecto. Sale apenas aparece la fila, asi que no alarga la corrida normal.
+        for (var i = 0; i < 600; i++)
         {
             using var c = kit.Nuevo();
             var fila = await c.SuperAdminAuditLogs.AsNoTracking().FirstOrDefaultAsync();

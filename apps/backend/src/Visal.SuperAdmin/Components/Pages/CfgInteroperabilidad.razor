@@ -1,5 +1,6 @@
 @page "/cfg-interoperabilidad"
 @attribute [Authorize]
+@attribute [PermisoMenu("cfg-interoperabilidad")]
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
 @using System.Security.Claims
 @using Visal.Application.Tenancy

@@ -1,5 +1,6 @@
 @page "/lineas/plantillas"
 @attribute [Authorize]
+@attribute [PermisoMenu("whatsapp.plantillas")]
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
 @using Visal.Application.Admin
 @using Visal.Application.Tenancy

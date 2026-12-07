@@ -90,8 +90,8 @@ public sealed class SuperAdminFactory : WebApplicationFactory<Program>, IAsyncLi
     }
 
     /// <summary>Cliente autenticado con los claims del login real; perms separados por coma como en la cookie.</summary>
-    public HttpClient Cliente(Guid tenantId, Guid sucursalId, string perms, Guid? usuarioId = null) =>
-        ConClaims(SinSesion(), tenantId, sucursalId, perms, usuarioId);
+    public HttpClient Cliente(Guid tenantId, Guid sucursalId, string perms, Guid? usuarioId = null, string tenantRole = "Advisor") =>
+        ConClaims(SinSesion(), tenantId, sucursalId, perms, usuarioId, tenantRole);
 
     /// <summary>IMP-106: mismo host (misma base) con el interruptor de Urgencias apagado, como en PROD.</summary>
     public HttpClient ClienteUrgenciasApagado(Guid tenantId, Guid sucursalId, string perms)
@@ -102,18 +102,18 @@ public sealed class SuperAdminFactory : WebApplicationFactory<Program>, IAsyncLi
             s.AddSingleton<Visal.Application.Urgencias.IUrgenciasFeature>(new Visal.Application.Urgencias.UrgenciasFeature(false));
         }));
         return ConClaims(_apagado.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false }),
-            tenantId, sucursalId, perms, null);
+            tenantId, sucursalId, perms, null, "Advisor");
     }
 
     private WebApplicationFactory<Program>? _apagado;
 
-    private static HttpClient ConClaims(HttpClient c, Guid tenantId, Guid sucursalId, string perms, Guid? usuarioId)
+    private static HttpClient ConClaims(HttpClient c, Guid tenantId, Guid sucursalId, string perms, Guid? usuarioId, string tenantRole)
     {
         var claims = new Dictionary<string, string>
         {
             [ClaimTypes.NameIdentifier] = (usuarioId ?? Guid.CreateVersion7()).ToString(),
             ["tenant_id"] = tenantId.ToString(),
-            ["tenant_role"] = "Advisor",
+            ["tenant_role"] = tenantRole,
             ["sucursal_id"] = sucursalId.ToString(),
             ["perms"] = perms,
         };

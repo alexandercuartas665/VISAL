@@ -1,5 +1,6 @@
 @page "/config/alertas"
 @attribute [Authorize]
+@attribute [PermisoMenu("cfg-alertas")]
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
 @using Visal.Application.Admin
 @using Visal.Application.Tenancy

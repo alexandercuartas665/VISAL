@@ -1,5 +1,6 @@
 @page "/cfg-profesionales"
 @attribute [Authorize]
+@attribute [PermisoMenu("cfg-profesionales")]
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
 @using System.IO
 @using System.Security.Claims

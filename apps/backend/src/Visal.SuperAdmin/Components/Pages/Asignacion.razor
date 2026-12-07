@@ -1,5 +1,6 @@
 @page "/asignacion"
 @attribute [Authorize]
+@attribute [PermisoMenu("asignacion")]
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
 @using System.Security.Claims
 @using Visal.Application.Tenancy

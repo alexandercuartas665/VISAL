@@ -730,12 +730,7 @@
     /// <summary>True si el usuario puede ver el modulo indicado. Los admins de
     /// agencia (Owner/Admin) y el super admin de plataforma ven todo — no se
     /// filtran por permisos porque necesitan acceso operacional completo.</summary>
-    private bool Puede(string modulo)
-    {
-        if (_showAdmin || _esAdminAgencia) { return true; }
-        if (_perms is null) { return true; } // compat: sin claim = sin restriccion
-        return _perms.Contains(modulo);
-    }
+    private bool Puede(string modulo) => PermisoMenu.Puede(_showAdmin || _esAdminAgencia, _perms, modulo); // IMP-99: misma regla que el gate de pagina
 
     /// <summary>Arbol del menu lateral del tenant (config personalizada o default).
     /// Se carga en OnInitializedAsync desde un scope propio.</summary>
@@ -769,15 +764,11 @@
         _showAdmin = isPlatformOperator;
         _showTenant = isPlatformOperator || isTenantUser;
         _esProfesional = state.User.FindFirst("profesional_id") is not null;
-        var rol = state.User.FindFirst("tenant_role")?.Value ?? "";
         // rol_nombre viene del sistema nuevo de roles (task #22). Un usuario puede
         // estar registrado como Advisor en el legacy tenant_role pero tener rol
         // "Administrador" en el sistema nuevo — ambos casos son admins de agencia.
         var rolNombre = state.User.FindFirst("rol_nombre")?.Value ?? "";
-        _esAdminAgencia = isPlatformOperator
-            || rol.Equals("Owner", StringComparison.OrdinalIgnoreCase)
-            || rol.Equals("Admin", StringComparison.OrdinalIgnoreCase)
-            || rolNombre.Equals("Administrador", StringComparison.OrdinalIgnoreCase);
+        _esAdminAgencia = PermisoMenu.EsAdminAgencia(state.User); // IMP-99: misma regla que el gate de pagina
         _esAdminOperativo = rolNombre.Equals("Profesional Administrativo", StringComparison.OrdinalIgnoreCase);
 
         _userName = state.User.Identity?.Name;
@@ -786,10 +777,7 @@
         // Cargamos el claim "perms" (lista de modulos separada por coma) para
         // filtrar los NavLinks. Si no viene, dejamos _perms=null → Puede()
         // retorna true (compat con usuarios sin rol/permisos configurados).
-        var permsClaim = state.User.FindFirst("perms")?.Value;
-        _perms = string.IsNullOrWhiteSpace(permsClaim)
-            ? null
-            : new HashSet<string>(permsClaim.Split(',', StringSplitOptions.RemoveEmptyEntries), StringComparer.OrdinalIgnoreCase);
+        _perms = PermisoMenu.Perms(state.User);
 
         if (isPlatformOperator)
         {

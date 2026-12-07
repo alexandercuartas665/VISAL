@@ -1,5 +1,6 @@
 @page "/relaciones-formularios"
 @attribute [Authorize]
+@attribute [PermisoMenu("relaciones-formularios")]
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
 @using System.Security.Claims
 @using Visal.Application.Tenancy

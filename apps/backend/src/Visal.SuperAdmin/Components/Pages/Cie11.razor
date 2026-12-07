@@ -1,5 +1,6 @@
 @page "/cie11"
 @attribute [Authorize]
+@attribute [PermisoMenu("cie11")]
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
 @using System.Security.Claims
 @using Visal.Application.Tenancy

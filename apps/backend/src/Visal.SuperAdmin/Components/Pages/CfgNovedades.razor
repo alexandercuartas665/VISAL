@@ -1,5 +1,6 @@
 @page "/config/novedades"
 @attribute [Authorize]
+@attribute [PermisoMenu("cfg-novedades")]
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
 @using System.Security.Claims
 @using Visal.Application.Tenancy

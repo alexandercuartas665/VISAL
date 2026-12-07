@@ -167,7 +167,7 @@ public sealed class UrgenciasFeatureTests
             new PermisoDto("pacientes", true, false, false, false),
             new PermisoDto("ordenes", true, false, false, false),
             new PermisoDto("urgencias.triaje", true, false, false, false),
-        ], Guid.NewGuid());
+        ], Guid.NewGuid(), puedeGestionar: true);
 
         kit.Db.ChangeTracker.Clear();
         var filas = await kit.Db.RolPermisos.AsNoTracking().Where(p => p.RolId == rol.Id).ToListAsync();
@@ -179,7 +179,7 @@ public sealed class UrgenciasFeatureTests
         await new RolService(kit.Factory, kit.Tenant, new UrgenciasFeature(true)).SavePermisosAsync(rol.Id, [
             new PermisoDto("pacientes", true, false, false, false),
             new PermisoDto("urgencias.triaje", true, false, false, false),
-        ], Guid.NewGuid());
+        ], Guid.NewGuid(), puedeGestionar: true);
         kit.Db.ChangeTracker.Clear();
         Assert.Equal(["pacientes", "urgencias.triaje"],
             (await kit.Db.RolPermisos.AsNoTracking().Where(p => p.RolId == rol.Id).Select(p => p.Modulo).ToListAsync()).Order());

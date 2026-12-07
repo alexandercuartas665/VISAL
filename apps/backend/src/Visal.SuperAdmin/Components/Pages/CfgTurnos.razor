@@ -1,5 +1,6 @@
 @page "/cfg-turnos"
 @attribute [Authorize]
+@attribute [PermisoMenu("cfg-turnos")]
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
 @using System.Globalization
 @using System.Security.Claims

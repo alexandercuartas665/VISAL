@@ -1,5 +1,6 @@
 @page "/cfg-roles"
 @attribute [Authorize]
+@attribute [PermisoMenu("cfg-roles")]
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
 @using System.Security.Claims
 @using Visal.Application.Tenancy
@@ -155,8 +156,14 @@
         if (_id is not Guid id) { return; }
         _error = _ok = null;
         var lista = _perm.Select(kv => new PermisoDto(kv.Key, kv.Value.Ver, kv.Value.Crear, kv.Value.Editar, kv.Value.Eliminar)).ToList();
-        await Svc.SavePermisosAsync(id, lista, await Actor());
-        _ok = "Permisos guardados.";
+        // IMP-99: el permiso se calcula con la misma regla del menu y del gate de pagina (cfg-roles; Owner/Admin por bypass).
+        var puede = AuthState is not null && PermisoMenu.Puede((await AuthState).User, "cfg-roles");
+        try
+        {
+            await Svc.SavePermisosAsync(id, lista, await Actor(), puede);
+            _ok = "Permisos guardados.";
+        }
+        catch (UnauthorizedAccessException ex) { _error = ex.Message; }
     }
 
     private async Task<Guid> Actor()

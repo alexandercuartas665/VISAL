@@ -1,4 +1,7 @@
 @page "/catalogo/{TipoSlug}"
+@attribute [Authorize]
+@* IMP-99: la clave sale del catalogo del menu para la ruta pedida (catalogo.rx, catalogo.laboratorios, ...). *@
+@attribute [PermisoMenu(PorRuta = true)]
 @rendermode InteractiveServer
 @using Visal.Application.Tenancy
 @using Visal.Domain.Enums

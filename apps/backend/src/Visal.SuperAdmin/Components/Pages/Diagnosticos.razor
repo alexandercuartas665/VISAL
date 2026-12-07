@@ -1,5 +1,6 @@
 @page "/diagnosticos"
 @attribute [Authorize]
+@attribute [PermisoMenu("diagnosticos")]
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
 @using System.IO
 @using System.Security.Claims

@@ -1,5 +1,6 @@
 @page "/cfg-aseguradoras"
 @attribute [Authorize]
+@attribute [PermisoMenu("cfg-aseguradoras")]
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
 @using System.Globalization
 @using System.Security.Claims

@@ -1,5 +1,6 @@
 @page "/config/voz-ia"
 @attribute [Authorize]
+@attribute [PermisoMenu("cfg-voz")]
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
 @using Visal.Application.Voz
 @inject ITenantVozConfigService Svc

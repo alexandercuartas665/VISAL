@@ -1,5 +1,6 @@
 @page "/documentos"
 @attribute [Authorize]
+@attribute [PermisoMenu("pacientes")]
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
 @using Visal.Application.Tenancy
 @inject INotaMedicaService NotaSvc

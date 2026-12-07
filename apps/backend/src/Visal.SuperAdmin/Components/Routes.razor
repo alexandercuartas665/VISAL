@@ -1,4 +1,5 @@
 @inject Visal.Application.Urgencias.IUrgenciasFeature UrgenciasFeature
+@inject NavigationManager Navigation
 
 <Router AppAssembly="typeof(Program).Assembly">
     <Found Context="routeData">
@@ -16,6 +17,37 @@
                 </NotAuthorized>
             </AuthorizeView>
         }
+        else if (PermisoMenuAttribute.De(routeData.PageType) is { } gate)
+        {
+            @* IMP-99: gate de pagina con la MISMA clave y la MISMA regla del menu (PermisoMenu.Puede), antes de instanciar. *@
+            <AuthorizeView Context="auth">
+                <Authorized>
+                    @{ var clave = ClaveDe(gate); }
+                    @if (clave is null ? PermisoMenu.EsAdminAgencia(auth.User) : PermisoMenu.Puede(auth.User, clave))
+                    {
+                        <AuthorizeRouteView RouteData="routeData" DefaultLayout="typeof(Layout.MainLayout)">
+                            <NotAuthorized>
+                                <RedirectToLogin />
+                            </NotAuthorized>
+                        </AuthorizeRouteView>
+                        <FocusOnNavigate RouteData="routeData" Selector="h1" />
+                    }
+                    else if (gate.SinPermisoIrA is { } destino)
+                    {
+                        <IrA Destino="@destino" />
+                    }
+                    else
+                    {
+                        <LayoutView Layout="typeof(Layout.MainLayout)">
+                            <SinPermisoModulo Clave="@clave" />
+                        </LayoutView>
+                    }
+                </Authorized>
+                <NotAuthorized>
+                    <RedirectToLogin />
+                </NotAuthorized>
+            </AuthorizeView>
+        }
         else
         {
             <AuthorizeRouteView RouteData="routeData" DefaultLayout="typeof(Layout.MainLayout)">
@@ -27,3 +59,8 @@
         }
     </Found>
 </Router>
+
+@code {
+    private string? ClaveDe(PermisoMenuAttribute gate) =>
+        gate.PorRuta ? PermisoMenu.ClaveDelCatalogo(Navigation.ToBaseRelativePath(Navigation.Uri)) : gate.Clave;
+}

@@ -1,5 +1,6 @@
 @page "/automatizaciones"
 @attribute [Authorize]
+@attribute [PermisoMenu("automatizaciones")]
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
 @using Visal.Application.Tenancy
 @using Visal.Domain.Enums

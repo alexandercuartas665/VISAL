@@ -183,5 +183,8 @@ public interface IRolService
     Task<RolDetailDto?> GetAsync(Guid id, CancellationToken ct = default);
     Task<RolDto?> SaveAsync(Guid? id, string nombre, string? descripcion, bool activo, Guid actor, CancellationToken ct = default);
     Task<bool> DeleteAsync(Guid id, Guid actor, CancellationToken ct = default);
-    Task SavePermisosAsync(Guid rolId, IReadOnlyList<PermisoDto> permisos, Guid actor, CancellationToken ct = default);
+    /// <summary>IMP-99: guarda los permisos del rol. <paramref name="puedeGestionar"/> es obligatorio y fail-closed (D-4A-1):
+    /// la pagina lo calcula con la misma regla del menu (clave cfg-roles; Owner/Admin por bypass). Sin permiso lanza
+    /// <see cref="UnauthorizedAccessException"/> y no guarda ni audita. Con permiso, filas y auditoria van en una sola transaccion.</summary>
+    Task SavePermisosAsync(Guid rolId, IReadOnlyList<PermisoDto> permisos, Guid actor, bool puedeGestionar, CancellationToken ct = default);
 }

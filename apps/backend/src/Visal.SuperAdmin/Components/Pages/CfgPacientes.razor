@@ -1,5 +1,6 @@
 @page "/cfg-pacientes"
 @attribute [Authorize]
+@attribute [PermisoMenu("cfg-pacientes")]
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
 @using System.Security.Claims
 @using Visal.Application.Tenancy

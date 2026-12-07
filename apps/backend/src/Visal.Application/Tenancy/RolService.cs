@@ -71,25 +71,57 @@ public sealed class RolService : IRolService
         return true;
     }
 
-    public async Task SavePermisosAsync(Guid rolId, IReadOnlyList<PermisoDto> permisos, Guid actor, CancellationToken ct = default)
+    /// <summary>IMP-99: accion de auditoria del guardado de permisos de un rol.</summary>
+    public const string AccionGuardarPermisos = "cfg-roles.permisos.guardar";
+
+    /// <summary>IMP-99: texto del rechazo sin permiso (mismo formato del gate de pagina).</summary>
+    public const string MsgSinPermisoGestionar = "No tienes el permiso \"Roles y Permisos\" (cfg-roles). Pidelo al administrador de la entidad.";
+
+    public async Task SavePermisosAsync(Guid rolId, IReadOnlyList<PermisoDto> permisos, Guid actor, bool puedeGestionar, CancellationToken ct = default)
     {
+        // IMP-99 (H-C2-1, D-4A-1): fail-closed. Sin permiso no se lee ni se escribe nada.
+        if (!puedeGestionar) { throw new UnauthorizedAccessException(MsgSinPermisoGestionar); }
         using var db = _dbFactory.Create();
         var rol = await db.Roles.FirstOrDefaultAsync(x => x.Id == rolId, ct);
         if (rol is null) { return; }
         var tenant = rol.TenantId;
         var existing = await db.RolPermisos.Where(p => p.RolId == rolId).ToListAsync(ct);
+        var antes = Foto(existing);
         // IMP-106: con Urgencias apagado la pantalla no muestra sus casillas; las filas urgencias.* / ubicaciones.* que el
         // rol ya tenia se CONSERVAN tal cual (no se borran ni se reescriben) y lo que llegue con esas claves se ignora.
         List<RolPermiso> ocultas = _urgencias.Habilitado ? [] : existing.Where(p => UrgenciasFeature.EsClaveDeUrgencias(p.Modulo)).ToList();
+        // D-C23-2: se mantiene "borrar y recrear" las filas visibles del rol.
         db.RolPermisos.RemoveRange(existing.Except(ocultas));
+        var nuevas = new List<RolPermiso>();
         foreach (var p in permisos.Where(p => (p.Ver || p.Crear || p.Editar || p.Eliminar) && _urgencias.Muestra(p.Modulo)))
         {
-            db.RolPermisos.Add(new RolPermiso
+            var fila = new RolPermiso
             {
                 TenantId = tenant, RolId = rolId, Modulo = p.Modulo,
-                Ver = p.Ver, Crear = p.Crear, Editar = p.Editar, Eliminar = p.Eliminar
-            });
+                Ver = p.Ver, Crear = p.Crear, Editar = p.Editar, Eliminar = p.Eliminar,
+                CreatedBy = actor == Guid.Empty ? null : actor,
+            };
+            nuevas.Add(fila);
+            db.RolPermisos.Add(fila);
         }
+        // B2: la auditoria entra en el MISMO SaveChanges (una transaccion): si falla, no se guarda nada.
+        db.SuperAdminAuditLogs.Add(new SuperAdminAuditLog
+        {
+            ActorUserId = actor,
+            ActorType = Visal.Domain.Enums.AuditActorType.Human,
+            ActionName = AccionGuardarPermisos,
+            EntityName = "Rol",
+            EntityId = rolId,
+            TenantId = tenant,
+            PreviousValue = System.Text.Json.JsonSerializer.Serialize(new { rol = rol.Nombre, modulos = antes }),
+            NewValue = System.Text.Json.JsonSerializer.Serialize(new { rol = rol.Nombre, modulos = Foto(ocultas.Concat(nuevas)) }),
+        });
         await db.SaveChangesAsync(ct);
     }
+
+    /// <summary>Modulos del rol ordenados con sus cuatro casillas, para el antes/despues de la auditoria.</summary>
+    private static List<PermisoDto> Foto(IEnumerable<RolPermiso> filas) => filas
+        .OrderBy(p => p.Modulo, StringComparer.Ordinal)
+        .Select(p => new PermisoDto(p.Modulo, p.Ver, p.Crear, p.Editar, p.Eliminar))
+        .ToList();
 }

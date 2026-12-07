@@ -1,5 +1,6 @@
 @page "/agentes"
 @attribute [Authorize]
+@attribute [PermisoMenu("agentes-ia")]
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
 @using Visal.Application.Tenancy
 @using Visal.Application.Admin

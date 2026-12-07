@@ -1,5 +1,6 @@
 @page "/cfg-cuotas-copagos"
 @attribute [Authorize]
+@attribute [PermisoMenu("cfg-cuotas-copagos")]
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
 @using Visal.Application.Tenancy
 @inject ICuotaCopagoService Svc

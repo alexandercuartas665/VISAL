@@ -55,6 +55,15 @@ public sealed record GuardarPlantillaRequest(
     string? Subtitulo = null,
     IReadOnlyList<ReporteParametroDef>? Parametros = null);
 
+/// <summary>IMP-102: reporte archivado (tab Archivados del constructor).</summary>
+public sealed record ReporteArchivadoDto(
+    Guid Id,
+    string Nombre,
+    string? Categoria,
+    int Hojas,
+    DateTimeOffset ArchivadoEn,
+    string? ArchivadoPor);
+
 /// <summary>Opcion de sede para poblar un parametro de ejecucion tipo lista de sedes.</summary>
 public sealed record SedeOpcionDto(Guid Id, string Nombre);
 
@@ -98,13 +107,18 @@ public interface IReporteBuilderService
     Task<IReadOnlyList<ReportePlantillaDto>> ListarAsync(CancellationToken ct = default);
     Task<ReportePlantillaDetalleDto?> ObtenerAsync(Guid id, CancellationToken ct = default);
 
-    /// <summary>
-    /// Materializa la plantilla CENSO 2026 (Ola 4) para el tenant actual. Idempotente por
-    /// nombre: si ya existe una plantilla "Censo 2026" devuelve su id sin duplicar.
-    /// </summary>
-    Task<Guid> CrearCensoAsync(CancellationToken ct = default);
     Task<Guid> GuardarAsync(Guid? id, GuardarPlantillaRequest req, CancellationToken ct = default);
-    Task<bool> EliminarAsync(Guid id, CancellationToken ct = default);
+    /// <summary>
+    /// IMP-102: ARCHIVA el reporte (no lo borra): sale de la lista y de las descargas, y queda en
+    /// <see cref="ListarArchivadosAsync"/> con quien y cuando lo archivo. False si no existe.
+    /// </summary>
+    Task<bool> ArchivarAsync(Guid id, CancellationToken ct = default);
+
+    /// <summary>IMP-102: reportes archivados del tenant, el mas reciente primero.</summary>
+    Task<IReadOnlyList<ReporteArchivadoDto>> ListarArchivadosAsync(CancellationToken ct = default);
+
+    /// <summary>IMP-102: devuelve un reporte archivado a la lista. False si no existe.</summary>
+    Task<bool> RecuperarAsync(Guid id, CancellationToken ct = default);
 
     /// <summary>Ejecuta UNA hoja con un limite pequeno, para la vista previa del asistente.</summary>
     Task<ReporteHojaResultado> PreviewAsync(ReporteHojaDef hoja, int limite = 50, CancellationToken ct = default);

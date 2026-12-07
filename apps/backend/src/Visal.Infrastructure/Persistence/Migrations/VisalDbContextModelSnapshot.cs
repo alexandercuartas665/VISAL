@@ -9655,6 +9655,14 @@ namespace Visal.Infrastructure.Persistence.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("activo");
 
+                    b.Property<DateTimeOffset?>("ArchivadoEn")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("archivado_en");
+
+                    b.Property<string>("ArchivadoPor")
+                        .HasColumnType("text")
+                        .HasColumnName("archivado_por");
+
                     b.Property<string>("Categoria")
                         .HasColumnType("text")
                         .HasColumnName("categoria");

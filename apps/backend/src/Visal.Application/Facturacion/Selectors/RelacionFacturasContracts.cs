@@ -24,7 +24,13 @@ public sealed record RelacionFacturasFiltros(
     // filtrada. Si trae alguno de esta EPS, solo entran las HC cuyo contrato resuelto
     // este en la lista; vacio/null o ninguno de esta EPS => no acota (= todos los
     // contratos de la aseguradora). Pensado para el selector de contrato del modal.
-    IReadOnlyList<Guid>? ContratoIds = null);
+    IReadOnlyList<Guid>? ContratoIds = null,
+    // IMP-101: modo "atenciones" (informe del Constructor de Reportes). Con true el selector
+    // devuelve TODAS las HC cerradas del periodo, de cualquier EPS: ignora AseguradoraId y
+    // ContratoIds, no aplica el gate de revision por sede, no excluye folios y no arma la linea
+    // de cabecera de paquete (una fila por HC). Las HC sin contrato resoluble salen con
+    // Contrato/Aseguradora null. Default false => comportamiento del Snapshot sin cambios.
+    bool ModoAtenciones = false);
 
 /// <summary>
 /// "Hecho facturable" resuelto por el selector — todo lo que el builder de
@@ -42,8 +48,9 @@ public sealed record RelacionFacturasFiltros(
 public sealed record RelacionFacturasHecho(
     HistoriaClinica Hc,
     Paciente Paciente,
-    ContratoAseguradora Contrato,
-    Aseguradora Aseguradora,
+    // IMP-101: null solo en ModoAtenciones (HC sin contrato resoluble). El Snapshot siempre los trae.
+    ContratoAseguradora? Contrato,
+    Aseguradora? Aseguradora,
     Sucursal? Sucursal,
     Profesional? Profesional,
     /// <summary>CUPS a mostrar en la fila. Puede venir del contrato o del

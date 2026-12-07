@@ -28,7 +28,10 @@ public sealed class SnapshotRelacionFacturasBuilder(
     // Orden EXACTO del template EPS "RELACION FACTURAS VISAL RT final v0.xlsx".
     // NO reformatear los espacios ni las tildes — cualquier cambio rompe la
     // validacion de la EPS al radicar.
-    public IReadOnlyList<string> Columnas { get; } = new[]
+    public IReadOnlyList<string> Columnas => ColumnasPlantilla;
+
+    /// <summary>Las columnas del snapshot como lista estatica (IMP-101: las reusa el Constructor de Reportes).</summary>
+    public static IReadOnlyList<string> ColumnasPlantilla { get; } = new[]
     {
         "Consecutivo Factura",                        //  1
         "Orden",                                      //  2
@@ -164,7 +167,8 @@ public sealed class SnapshotRelacionFacturasBuilder(
         }
     }
 
-    private static Dictionary<string, object?> Mapear(RelacionFacturasHecho h, bool usarDatosPaciente, string? correoDefaultPaciente)
+    // IMP-101: internal para que el Constructor de Reportes arme las mismas celdas que el Snapshot.
+    internal static Dictionary<string, object?> Mapear(RelacionFacturasHecho h, bool usarDatosPaciente, string? correoDefaultPaciente)
     {
         // v3: la HC es la unidad base. Los campos de asignacion/turno/sesion/
         // servicio ya no aplican (prod no genera esos registros). Los dejamos
@@ -181,7 +185,7 @@ public sealed class SnapshotRelacionFacturasBuilder(
         {
             ["Consecutivo Factura"] = null,                                    //  1  — proceso posterior
             ["Orden"] = null,                                                  //  2  — vacio por ahora
-            ["Contrato"] = h.Contrato.CodigoContrato,                          //  3  — codigo del contrato de la EPS
+            ["Contrato"] = h.Contrato?.CodigoContrato,                         //  3  - codigo del contrato de la EPS
             ["codigo habilitacion "] = h.CodigoHabilitacionResuelto,           //  4  — credencial interop x sede (fallback Sucursal.CodigoHabilitacion)
             ["Sede"] = h.Sucursal?.Nombre,                                     //  5  — nombre de la sede que atendio
             // 6 — "Tipo Usuario" de Admision (catalogo, primer tab), NO el campo Regimen (texto libre).

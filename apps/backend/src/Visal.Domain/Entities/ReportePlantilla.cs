@@ -39,6 +39,16 @@ public class ReportePlantilla : TenantEntity
     /// </summary>
     public string? ParametrosJson { get; set; }
 
+    /// <summary>
+    /// IMP-102: fecha en que se ARCHIVO el reporte (el boton Eliminar ya no borra). Null = activo.
+    /// Un reporte archivado no sale en la lista ni se puede descargar; se recupera desde el tab
+    /// Archivados del constructor.
+    /// </summary>
+    public DateTimeOffset? ArchivadoEn { get; set; }
+
+    /// <summary>IMP-102: nombre del usuario que archivo el reporte (desnormalizado).</summary>
+    public string? ArchivadoPor { get; set; }
+
     public List<ReporteHoja> Hojas { get; set; } = new();
 }
 

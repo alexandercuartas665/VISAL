@@ -91,6 +91,7 @@ else
             <div class="at-fbar-sort">
                 <span class="at-fbar-sort-lbl">Ordenar:</span>
                 <select @bind="_sortBy">
+                    <option value="sesion">Numero de sesion</option>
                     <option value="recent">Mas recientes primero</option>
                     <option value="oldest">Mas antiguos primero</option>
                     <option value="paciente">Paciente (A-Z)</option>
@@ -753,7 +754,8 @@ else
     // Estado del toolbar de filtros (portado del pipeline CUBOT). Solo vive en
     // memoria de la sesion; si el usuario recarga la pagina, se pierde.
     private bool _filtrosOpen;
-    private string _sortBy = "recent";
+    // IMP-105: por defecto, cada servicio con sus sesiones en orden 1, 2, 3...
+    private string _sortBy = AtencionListaOrden.PorSesion;
     // Paginacion en cliente: con miles de servicios asignados renderizar toda la
     // tabla vuelve pesada la pagina. Solo pintamos la pagina actual. _filtroSig
     // detecta cambios de filtro/orden/busqueda para volver a la pagina 1.
@@ -886,6 +888,7 @@ else
 
             q = _sortBy switch
             {
+                AtencionListaOrden.PorSesion => AtencionListaOrden.OrdenarPorSesion(q),
                 "oldest"      => q.OrderBy(s => s.FechaAsignacion).ThenBy(s => s.NombrePaciente),
                 "paciente"    => q.OrderBy(s => s.NombrePaciente, StringComparer.OrdinalIgnoreCase),
                 "servicio"    => q.OrderBy(s => s.NombreServicio, StringComparer.OrdinalIgnoreCase),

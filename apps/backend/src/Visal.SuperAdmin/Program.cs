@@ -94,6 +94,10 @@ builder.Services.AddAuthorizationBuilder()
     // Miembro de una agencia: tiene claim tenant_id.
     .AddPolicy("TenantMember", p => p.RequireClaim("tenant_id"));
 
+// IMP-106: interruptor de Urgencias por entorno. Encendido con VISAL_URGENCIAS_HABILITADO=true o en Development; en
+// Production sin la variable queda APAGADO (menu, rutas, CSV, worker y filtros de Roles/Autorizaciones).
+builder.Services.AddSingleton<Visal.Application.Urgencias.IUrgenciasFeature>(
+    Visal.Application.Urgencias.UrgenciasFeature.DesdeEntorno(builder.Environment.IsDevelopment()));
 builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddApplication();
 builder.Services.AddScoped<ITenantContext, CookieUserContext>();
@@ -1774,6 +1778,7 @@ app.MapGet("/admin/plataforma/auditoria-lectura/export.csv", (
 // Streaming con BOM; la fila de Exportacion de la Capa 20 la escribe el servicio al terminar o si el cliente corta.
 app.MapGet(Visal.Application.Urgencias.UrgenciasExportHttp.Ruta, async (
     HttpContext http,
+    Visal.Application.Urgencias.IUrgenciasFeature urgFeature,
     Guid? sucursalId,
     Guid? unidadId,
     string? estado,
@@ -1787,6 +1792,7 @@ app.MapGet(Visal.Application.Urgencias.UrgenciasExportHttp.Ruta, async (
     TimeProvider clock,
     CancellationToken ct) =>
 {
+    if (!urgFeature.Habilitado) { return Results.NotFound(); } // IMP-106: Urgencias apagado en este entorno
     var consulta = new Visal.Application.Urgencias.UrgenciasExportConsulta(sucursalId, unidadId, estado, nivelMin, nivelMax, desde, hasta,
         soloAbiertos == true, soloDesastre == true);
     var ahora = clock.GetUtcNow();
@@ -1805,6 +1811,7 @@ app.MapGet(Visal.Application.Urgencias.UrgenciasExportHttp.Ruta, async (
 // Capa 8 Ola 8E (U13, R7): CSV agregado de indicadores. Plan puro (403 sin urgencias.kpis, 400 rango) ANTES de escribir.
 app.MapGet(Visal.Application.Urgencias.UrgenciasKpiExportHttp.Ruta, async (
     HttpContext http,
+    Visal.Application.Urgencias.IUrgenciasFeature urgFeature,
     Guid? unidadId,
     DateOnly? desde,
     DateOnly? hasta,
@@ -1812,6 +1819,7 @@ app.MapGet(Visal.Application.Urgencias.UrgenciasKpiExportHttp.Ruta, async (
     TimeProvider clock,
     CancellationToken ct) =>
 {
+    if (!urgFeature.Habilitado) { return Results.NotFound(); } // IMP-106: Urgencias apagado en este entorno
     var ahora = clock.GetUtcNow();
     var plan = Visal.Application.Urgencias.UrgenciasKpiExportHttp.Preparar(
         Visal.Application.Urgencias.UrgenciasPermisos.Desde(http.User),

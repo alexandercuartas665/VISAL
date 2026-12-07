@@ -4,6 +4,7 @@
 @using System.Security.Claims
 @using Visal.Application.Tenancy
 @inject IRolService Svc
+@inject Visal.Application.Urgencias.IUrgenciasFeature UrgFeature
 
 <PageTitle>Roles y Permisos - Visal</PageTitle>
 
@@ -60,13 +61,13 @@
                     <div class="ase-card-h">Permisos por modulo
                         <button class="btn btn-primary btn-sm ms-auto" @onclick="SavePermisos">Guardar permisos</button>
                     </div>
-                    @foreach (var grupo in ModuloCatalogo.Todos.Select(m => m.Grupo).Distinct())
+                    @foreach (var grupo in Catalogo.Select(m => m.Grupo).Distinct())
                     {
                         <div class="rol-grupo">@grupo</div>
                         <table class="table table-sm align-middle rol-table">
                             <thead><tr><th style="width:46%">Modulo</th><th>Ver</th><th>Crear</th><th>Editar</th><th>Eliminar</th></tr></thead>
                             <tbody>
-                                @foreach (var m in ModuloCatalogo.Todos.Where(x => x.Grupo == grupo))
+                                @foreach (var m in Catalogo.Where(x => x.Grupo == grupo))
                                 {
                                     var p = _perm[m.Key];
                                     <tr>
@@ -95,12 +96,16 @@
     private Dictionary<string, PermRow> _perm = new();
     private bool _busy; private string? _error, _ok;
 
+    // IMP-106: con Urgencias apagado en este entorno no se pintan sus casillas (urgencias.*, ubicaciones.* y sus items de
+    // configuracion). Solo pantalla: RolService conserva las filas que el rol ya tenia con esas claves.
+    private IEnumerable<ModuloInfo> Catalogo => ModuloCatalogo.Todos.Where(m => Visal.Application.Urgencias.UrgenciasFeatureExtensions.Muestra(UrgFeature, m.Key));
+
     protected override async Task OnInitializedAsync() => await Load();
     private async Task Load() => _roles = (await Svc.ListAsync()).ToList();
 
     private void ResetPerm(IReadOnlyList<PermisoDto>? from)
     {
-        _perm = ModuloCatalogo.Todos.ToDictionary(m => m.Key, m => new PermRow());
+        _perm = Catalogo.ToDictionary(m => m.Key, m => new PermRow());
         if (from is not null)
         {
             foreach (var p in from)

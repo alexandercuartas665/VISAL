@@ -285,7 +285,7 @@ public sealed class UrgenciasVencimientosTests
         using var sp = services.BuildServiceProvider();
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>()).Build();
         using var worker = new UrgenciasVencimientosWorker(sp.GetRequiredService<IServiceScopeFactory>(), config, new Kit.KitClock(Kit.Ahora),
-            NullLogger<UrgenciasVencimientosWorker>.Instance);
+            NullLogger<UrgenciasVencimientosWorker>.Instance, new UrgenciasFeature(true));
 
         Assert.Equal(1, await worker.EjecutarCicloAsync(CancellationToken.None));
         Assert.Equal(bueno, Assert.Single(procesadas).Item1);

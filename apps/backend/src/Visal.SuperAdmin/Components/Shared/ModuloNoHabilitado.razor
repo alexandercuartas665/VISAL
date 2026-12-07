@@ -1,0 +1,9 @@
+@*
+    IMP-106: aviso unico de un modulo apagado por entorno. Sin servicios inyectados ni consultas: lo pinta el Router en lugar
+    de la pagina (ver ModuloUrgenciasAttribute y Routes.razor). Mismo texto en todas las paginas del modulo.
+*@
+<PageTitle>Modulo no habilitado - Visal</PageTitle>
+
+<div class="ase-card" data-testid="modulo-no-habilitado">
+    <div class="ase-empty">@Visal.Application.Urgencias.UrgenciasFeature.MensajeNoHabilitado</div>
+</div>

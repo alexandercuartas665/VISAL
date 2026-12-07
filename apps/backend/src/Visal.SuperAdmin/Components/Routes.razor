@@ -1,10 +1,29 @@
+@inject Visal.Application.Urgencias.IUrgenciasFeature UrgenciasFeature
+
 <Router AppAssembly="typeof(Program).Assembly">
     <Found Context="routeData">
-        <AuthorizeRouteView RouteData="routeData" DefaultLayout="typeof(Layout.MainLayout)">
-            <NotAuthorized>
-                <RedirectToLogin />
-            </NotAuthorized>
-        </AuthorizeRouteView>
-        <FocusOnNavigate RouteData="routeData" Selector="h1" />
+        @if (!UrgenciasFeature.Habilitado && ModuloUrgenciasAttribute.Marca(routeData.PageType))
+        {
+            @* IMP-106: Urgencias apagado en este entorno. La pagina no se instancia (cero consultas); la sesion se exige igual. *@
+            <AuthorizeView>
+                <Authorized>
+                    <LayoutView Layout="typeof(Layout.MainLayout)">
+                        <ModuloNoHabilitado />
+                    </LayoutView>
+                </Authorized>
+                <NotAuthorized>
+                    <RedirectToLogin />
+                </NotAuthorized>
+            </AuthorizeView>
+        }
+        else
+        {
+            <AuthorizeRouteView RouteData="routeData" DefaultLayout="typeof(Layout.MainLayout)">
+                <NotAuthorized>
+                    <RedirectToLogin />
+                </NotAuthorized>
+            </AuthorizeRouteView>
+            <FocusOnNavigate RouteData="routeData" Selector="h1" />
+        }
     </Found>
 </Router>

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Visal.Application.Common;
+using Visal.Application.Urgencias;
 using Visal.Domain.Entities;
 
 namespace Visal.Application.Tenancy.Menu;
@@ -18,9 +19,14 @@ public sealed class NavMenuConfigService : INavMenuConfigService
     // en vez del IApplicationDbContext scoped. El menu se arma en CADA render de pagina (layout),
     // el punto de mayor solapamiento del circuito -> "second operation".
     private readonly IApplicationDbContextFactory _dbFactory;
+    private readonly IUrgenciasFeature _urgencias;
     private static readonly JsonSerializerOptions J = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
-    public NavMenuConfigService(IApplicationDbContextFactory dbFactory) => _dbFactory = dbFactory;
+    public NavMenuConfigService(IApplicationDbContextFactory dbFactory, IUrgenciasFeature urgencias)
+    {
+        _dbFactory = dbFactory;
+        _urgencias = urgencias;
+    }
 
     public Task<NavMenuTreeDto> GetEffectiveAsync(Guid? tenantId = null, CancellationToken ct = default) => BuildAsync(incluirOcultas: false, paraEditar: false, tenantId, ct);
     public Task<NavMenuTreeDto> GetForEditAsync(CancellationToken ct = default) => BuildAsync(incluirOcultas: true, paraEditar: true, null, ct);
@@ -40,6 +46,13 @@ public sealed class NavMenuConfigService : INavMenuConfigService
         var esPersonalizado = saved is not null && saved.Groups is { Count: > 0 };
         var tree = esPersonalizado ? Merge(saved!) : BuildDefault();
         tree.EsPersonalizado = esPersonalizado;
+
+        // IMP-106: con Urgencias apagado en este entorno sus items no salen ni en el menu efectivo ni en el editor del menu
+        // lateral, tambien cuando el tenant tiene menu personalizado con esos items guardados (no basta ocultar el grupo).
+        if (!_urgencias.Habilitado)
+        {
+            foreach (var g in tree.Groups) { g.Items = g.Items.Where(i => !UrgenciasFeature.ClavesMenu.Contains(i.Key)).ToList(); }
+        }
 
         if (!incluirOcultas)
         {

@@ -23,7 +23,7 @@ public sealed class UbicacionesMenuTests
     }
 
     private static NavMenuConfigService Svc(VisalDbContext ctx) =>
-        new(new TestDbContextFactory(ctx, new FakeTenantContext { TenantId = Tenant }));
+        new(new TestDbContextFactory(ctx, new FakeTenantContext { TenantId = Tenant }), new Visal.Application.Urgencias.UrgenciasFeature(true));
 
     private static VisalDbContext NewCtx() =>
         new(new DbContextOptionsBuilder<VisalDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options,

@@ -236,6 +236,29 @@ Luego `docker compose up -d`.
 
 ---
 
+### Modulos por entorno: interruptor de Urgencias (IMP-106)
+
+**PROD queda con Urgencias APAGADO por defecto; PRUEBAS lo enciende en el override.**
+
+- `VISAL_URGENCIAS_HABILITADO=true` enciende Urgencias (Capa 8) en ese servidor. Ausente o con otro valor (y fuera de
+  Development) = APAGADO: el menu no muestra Urgencias, Configuracion de urgencias, Ubicaciones fisicas ni Aprobadores
+  clinicos; esas paginas muestran "Modulo no habilitado en este entorno"; los CSV de Urgencias responden 404; el worker
+  de Urgencias no corre; Roles no muestra las casillas `urgencias.*` / `ubicaciones.*` y Autorizaciones no ofrece las
+  operaciones de Urgencias. Solo filtra pantalla: no borra datos ni permisos (las tablas de las migraciones quedan vacias).
+- El worker de vencimientos necesita ADEMAS `Urgencias__Worker__Habilitado=true` (solo en el host que lo debe correr).
+- Los scripts de deploy NO suben el `docker-compose.yml`: en el servidor la variable va en
+  `/opt/visal/docker-compose.override.yml`, dentro de `services: visal-app: environment:`. Ejemplo (PRUEBAS 10.0.0.3):
+
+```yaml
+services:
+  visal-app:
+    environment:
+      VISAL_URGENCIAS_HABILITADO: "true"
+      Urgencias__Worker__Habilitado: "true"
+```
+
+- En PROD (10.0.0.4) no se agrega nada: sin la variable, Urgencias queda apagado.
+
 ## 7. Backups de Postgres
 
 ### Importar tu BD de dev al primer arranque del server

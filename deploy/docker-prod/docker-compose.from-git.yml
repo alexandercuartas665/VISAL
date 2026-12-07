@@ -44,6 +44,9 @@ services:
       ASPNETCORE_HTTP_PORTS: 8080
       VISAL_DB_CONNECTION: "Host=postgres;Port=5432;Database=${POSTGRES_DB};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}"
       VISAL_RUN_MIGRATIONS: "true"
+      # IMP-106: interruptor de Urgencias (Capa 8) por entorno. APAGADO por defecto (PROD). PRUEBAS lo enciende en
+      # /opt/visal/docker-compose.override.yml (este compose no se sube al servidor). Ver README seccion 6.
+      VISAL_URGENCIAS_HABILITADO: "${VISAL_URGENCIAS_HABILITADO:-false}"
       ASPNETCORE_FORWARDEDHEADERS_ENABLED: "true"
       # Zona horaria del contenedor: sin esta variable Linux corre en UTC y
       # DateTime.Now / DateTimeOffset.Now devuelven UTC. Al setearla:

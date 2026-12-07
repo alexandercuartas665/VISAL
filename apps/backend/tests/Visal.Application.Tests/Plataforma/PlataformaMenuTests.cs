@@ -49,7 +49,7 @@ public sealed class PlataformaMenuTests
     public async Task Menu_guardado_antes_muestra_las_entradas_nuevas_sin_reordenar()
     {
         var kit = new PlataformaTestKit(PlataformaTestKit.TenantA, Guid.NewGuid().ToString());
-        var svc = new NavMenuConfigService(kit.Factory);
+        var svc = new NavMenuConfigService(kit.Factory, new Visal.Application.Urgencias.UrgenciasFeature(true));
         await svc.SaveAsync(new NavMenuTreeDto
         {
             Groups = new()

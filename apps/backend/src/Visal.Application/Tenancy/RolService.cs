@@ -1,5 +1,6 @@
 using Visal.Application.Common;
 using Visal.Domain.Entities;
+using Visal.Application.Urgencias;
 using Microsoft.EntityFrameworkCore;
 
 namespace Visal.Application.Tenancy;
@@ -11,11 +12,13 @@ public sealed class RolService : IRolService
     // de menu, puntos donde se solapaba con otras lecturas -> "second operation".
     private readonly IApplicationDbContextFactory _dbFactory;
     private readonly ITenantContext _tenant;
+    private readonly IUrgenciasFeature _urgencias;
 
-    public RolService(IApplicationDbContextFactory dbFactory, ITenantContext tenant)
+    public RolService(IApplicationDbContextFactory dbFactory, ITenantContext tenant, IUrgenciasFeature urgencias)
     {
         _dbFactory = dbFactory;
         _tenant = tenant;
+        _urgencias = urgencias;
     }
 
     public async Task<IReadOnlyList<RolDto>> ListAsync(CancellationToken ct = default)
@@ -75,8 +78,11 @@ public sealed class RolService : IRolService
         if (rol is null) { return; }
         var tenant = rol.TenantId;
         var existing = await db.RolPermisos.Where(p => p.RolId == rolId).ToListAsync(ct);
-        db.RolPermisos.RemoveRange(existing);
-        foreach (var p in permisos.Where(p => p.Ver || p.Crear || p.Editar || p.Eliminar))
+        // IMP-106: con Urgencias apagado la pantalla no muestra sus casillas; las filas urgencias.* / ubicaciones.* que el
+        // rol ya tenia se CONSERVAN tal cual (no se borran ni se reescriben) y lo que llegue con esas claves se ignora.
+        List<RolPermiso> ocultas = _urgencias.Habilitado ? [] : existing.Where(p => UrgenciasFeature.EsClaveDeUrgencias(p.Modulo)).ToList();
+        db.RolPermisos.RemoveRange(existing.Except(ocultas));
+        foreach (var p in permisos.Where(p => (p.Ver || p.Crear || p.Editar || p.Eliminar) && _urgencias.Muestra(p.Modulo)))
         {
             db.RolPermisos.Add(new RolPermiso
             {

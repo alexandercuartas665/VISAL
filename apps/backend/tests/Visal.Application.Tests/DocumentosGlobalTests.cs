@@ -197,7 +197,7 @@ public sealed class DocumentosGlobalTests
     public async Task Menu_guardado_ubica_Documentos_justo_debajo_de_Admision()
     {
         await using var ctx = NewCtx();
-        var svc = new NavMenuConfigService(new TestDbContextFactory(ctx, new FakeTenantContext { TenantId = Tenant }));
+        var svc = new NavMenuConfigService(new TestDbContextFactory(ctx, new FakeTenantContext { TenantId = Tenant }), new Visal.Application.Urgencias.UrgenciasFeature(true));
         // Menu personalizado guardado ANTES de existir el modulo "documentos".
         await svc.SaveAsync(new NavMenuTreeDto
         {

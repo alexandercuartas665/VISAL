@@ -9,6 +9,8 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 
 namespace Visal.Infrastructure;
 
@@ -124,6 +126,10 @@ public static class DependencyInjection
         // Capa 8 Ola 4A (doc 4 seccion 4, C2): vencimientos de urgencias. Apagado por defecto (opt-in) porque
         // AddInfrastructure corre en Api, SuperAdmin y Workers: se enciende con Urgencias:Worker:Habilitado = true en UN host.
         services.AddHostedService<Urgencias.UrgenciasVencimientosWorker>();
+        // IMP-106: interruptor de Urgencias por entorno (VISAL_URGENCIAS_HABILITADO o Development). El host SuperAdmin lo
+        // registra en Program.cs; TryAdd cubre a Api y Workers, que tambien corren AddInfrastructure.
+        services.TryAddSingleton<Visal.Application.Urgencias.IUrgenciasFeature>(sp =>
+            Visal.Application.Urgencias.UrgenciasFeature.DesdeEntorno(sp.GetRequiredService<IHostEnvironment>().IsDevelopment()));
 
         return services;
     }

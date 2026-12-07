@@ -4,8 +4,10 @@
 @using System.Security.Claims
 @using Visal.Application.Tenancy
 @using Visal.Domain.Entities
+@using Visal.Application.Urgencias
 @inject IAutorizacionTokenService Svc
 @inject IJSRuntime JS
+@inject Visal.Application.Urgencias.IUrgenciasFeature UrgFeature
 @implements IDisposable
 
 <PageTitle>Autorizaciones - Visal</PageTitle>
@@ -497,7 +499,8 @@ else
                    || string.Equals(platformRole, "SuperAdmin", StringComparison.OrdinalIgnoreCase);
         var perms = st.User.FindFirst("perms")?.Value;
         _perms = (perms ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        _operaciones = AutorizacionOperaciones.Permitidas(_perms);
+        // IMP-106: con Urgencias apagado en este entorno no se ofrecen sus operaciones (solo pantalla).
+        _operaciones = AutorizacionOperaciones.Permitidas(_perms).Where(o => UrgFeature.Muestra(o.PermisoGenerador)).ToList();
         var tienePermiso = !string.IsNullOrEmpty(perms)
             && perms.Split(',', StringSplitOptions.RemoveEmptyEntries)
                     .Any(p => string.Equals(p.Trim(), "autorizaciones", StringComparison.OrdinalIgnoreCase));

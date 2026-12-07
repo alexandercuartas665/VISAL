@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -42,6 +43,10 @@ public sealed class SuperAdminFactory : WebApplicationFactory<Program>, IAsyncLi
             foreach (var d in services.Where(d => d.ServiceType == typeof(IHostedService)
                          && (d.ImplementationType?.Namespace?.StartsWith("Visal", StringComparison.Ordinal) ?? false)).ToList())
                 services.Remove(d);
+            // IMP-106: en Testing el interruptor de Urgencias quedaria apagado (fail-closed); este host prueba el modulo
+            // encendido. El apagado se prueba con ConUrgenciasApagado().
+            services.RemoveAll<Visal.Application.Urgencias.IUrgenciasFeature>();
+            services.AddSingleton<Visal.Application.Urgencias.IUrgenciasFeature>(new Visal.Application.Urgencias.UrgenciasFeature(true));
             services.AddAuthentication().AddScheme<AuthenticationSchemeOptions, CabeceraAuthHandler>(Esquema, null);
             services.PostConfigure<AuthenticationOptions>(o => o.DefaultAuthenticateScheme = Esquema);
         });
@@ -57,6 +62,7 @@ public sealed class SuperAdminFactory : WebApplicationFactory<Program>, IAsyncLi
 
     public new async Task DisposeAsync()
     {
+        if (_apagado is not null) await _apagado.DisposeAsync();
         await base.DisposeAsync();
         await _db.DisposeAsync();
     }
@@ -84,9 +90,25 @@ public sealed class SuperAdminFactory : WebApplicationFactory<Program>, IAsyncLi
     }
 
     /// <summary>Cliente autenticado con los claims del login real; perms separados por coma como en la cookie.</summary>
-    public HttpClient Cliente(Guid tenantId, Guid sucursalId, string perms, Guid? usuarioId = null)
+    public HttpClient Cliente(Guid tenantId, Guid sucursalId, string perms, Guid? usuarioId = null) =>
+        ConClaims(SinSesion(), tenantId, sucursalId, perms, usuarioId);
+
+    /// <summary>IMP-106: mismo host (misma base) con el interruptor de Urgencias apagado, como en PROD.</summary>
+    public HttpClient ClienteUrgenciasApagado(Guid tenantId, Guid sucursalId, string perms)
     {
-        var c = SinSesion();
+        _apagado ??= WithWebHostBuilder(b => b.ConfigureTestServices(s =>
+        {
+            s.RemoveAll<Visal.Application.Urgencias.IUrgenciasFeature>();
+            s.AddSingleton<Visal.Application.Urgencias.IUrgenciasFeature>(new Visal.Application.Urgencias.UrgenciasFeature(false));
+        }));
+        return ConClaims(_apagado.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false }),
+            tenantId, sucursalId, perms, null);
+    }
+
+    private WebApplicationFactory<Program>? _apagado;
+
+    private static HttpClient ConClaims(HttpClient c, Guid tenantId, Guid sucursalId, string perms, Guid? usuarioId)
+    {
         var claims = new Dictionary<string, string>
         {
             [ClaimTypes.NameIdentifier] = (usuarioId ?? Guid.CreateVersion7()).ToString(),

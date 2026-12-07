@@ -22,7 +22,8 @@ public sealed class UrgenciasVencimientosWorker(
     IServiceScopeFactory scopeFactory,
     IConfiguration config,
     TimeProvider clock,
-    ILogger<UrgenciasVencimientosWorker> log) : BackgroundService
+    ILogger<UrgenciasVencimientosWorker> log,
+    IUrgenciasFeature feature) : BackgroundService
 {
     public const string ClaveHabilitado = "Urgencias:Worker:Habilitado";
     public const string ClaveCicloSeg = "Urgencias:Worker:CicloSeg";
@@ -32,6 +33,12 @@ public sealed class UrgenciasVencimientosWorker(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        // IMP-106: con Urgencias apagado en este entorno el worker no corre aunque Urgencias:Worker:Habilitado este en true.
+        if (!feature.Habilitado)
+        {
+            log.LogInformation("UrgenciasVencimientosWorker apagado: Urgencias no esta habilitado en este entorno ({Variable}).", UrgenciasFeature.Variable);
+            return;
+        }
         if (!config.GetValue(ClaveHabilitado, false))
         {
             log.LogInformation("UrgenciasVencimientosWorker apagado por configuracion ({Clave}).", ClaveHabilitado);

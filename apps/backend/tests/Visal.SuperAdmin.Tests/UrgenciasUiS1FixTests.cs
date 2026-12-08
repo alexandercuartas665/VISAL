@@ -2,7 +2,7 @@ using Visal.SuperAdmin.Components.Urgencias;
 
 namespace Visal.SuperAdmin.Tests;
 
-/// <summary>Capa 8 S1-fix (menores): precarga del motivo en la reevaluacion y contador del NN al tope.</summary>
+/// <summary>Capa 8 S1-fix (menores): precarga del motivo en la reevaluacion, contador del NN al tope y (commit 3) aviso de la entrega del cuerpo y recarga de alertas de la unidad.</summary>
 public sealed class UrgenciasUiS1FixTests
 {
     private const string Campo = "motivo_consulta";
@@ -27,5 +27,30 @@ public sealed class UrgenciasUiS1FixTests
         Assert.Contains("text-warning", UrgenciasUi.ClaseContadorNn(tope));
         Assert.StartsWith("3 / 76 - Maximo", UrgenciasUi.ContadorNn("abc"));
         Assert.StartsWith("76 / 76 - Se alcanzo el maximo.", UrgenciasUi.ContadorNn(tope));
+    }
+
+    [Fact]
+    public void Entrega_del_cuerpo_solo_menciona_la_limpieza_si_habia_box()   // O-S1F-2
+    {
+        Assert.Equal("Entrega del cuerpo registrada: el box BOX-02 paso a limpieza.", UrgenciasUi.MensajeEntregaCuerpo("BOX-02"));
+        Assert.Equal("Entrega del cuerpo registrada.", UrgenciasUi.MensajeEntregaCuerpo(null));
+        Assert.Equal("Entrega del cuerpo registrada.", UrgenciasUi.MensajeEntregaCuerpo("  "));
+        Assert.DoesNotContain("limpieza", UrgenciasUi.MensajeEntregaCuerpo(null));
+    }
+
+    [Fact]
+    public void Saturacion_recarga_las_alertas_tras_un_acuse_en_la_banda_sin_releer_el_historial()   // O-S1F-1
+    {
+        var unidad = Guid.NewGuid();
+        var nivel = Guid.NewGuid();
+        // Primera carga: todo.
+        Assert.Equal((true, true), UrgenciasUi.RecargaSaturacion(default, (unidad, null), 0, 0));
+        // Refresco del tablero sin cambios: nada (no consulta en cada ciclo del temporizador).
+        Assert.Equal((false, false), UrgenciasUi.RecargaSaturacion((unidad, null), (unidad, null), 0, 0));
+        // Acuse desde la banda: solo las alertas de la unidad.
+        Assert.Equal((false, true), UrgenciasUi.RecargaSaturacion((unidad, null), (unidad, null), 0, 1));
+        // Nuevo nivel vigente o cambio de unidad: historial y alertas (comportamiento previo).
+        Assert.Equal((true, true), UrgenciasUi.RecargaSaturacion((unidad, null), (unidad, nivel), 1, 1));
+        Assert.Equal((true, true), UrgenciasUi.RecargaSaturacion((unidad, nivel), (Guid.NewGuid(), nivel), 1, 1));
     }
 }

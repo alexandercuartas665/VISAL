@@ -106,7 +106,7 @@ else
         </div>
     }
 
-    <UrgenciasAlertasBanda Alertas="_tablero?.AlertasAbiertas" Permisos="_perm" OnAbrir="AbrirAlerta" OnCambio="RecargarAsync" />
+    <UrgenciasAlertasBanda Alertas="_tablero?.AlertasAbiertas" Permisos="_perm" OnAbrir="AbrirAlerta" OnCambio="AcusadoEnBandaAsync" />
 
     <div class="urg-tabs" role="tablist">
         <button class="urg-tab @(_tab == "tablero" ? "sel" : "")" role="tab" @onclick='() => _tab = "tablero"' data-testid="urg-tab-tablero">Tablero</button>
@@ -154,7 +154,7 @@ else
             break;
         case "saturacion":
             <UrgenciasSaturacionPanel UnidadId="_unidadId.Value" Permisos="_perm" Vigente="_tablero?.SaturacionVigente" Calculo="_tablero?.SaturacionCalculo"
-                                      OnCambio="RecargarAsync" />
+                                      AcusesBanda="_acusesBanda" OnCambio="RecargarAsync" />
             break;
         default:
             <UrgenciasTablero Tablero="_tablero" Ahora="_ahora" Permisos="_perm" NombresCodigo="_nombresCodigo" OnAbrir="AbrirEpisodio" OnTriar="AbrirTriaje" OnCambio="RecargarAsync" />
@@ -310,6 +310,7 @@ else
     private string? _episodioTab;
     private int _refrescoSeg;
     private int _version;
+    private int _acusesBanda; // O-S1F-1: acuses desde la banda; el panel de Saturacion recarga sus alertas al cambiar
     private IReadOnlyDictionary<string, string> _nombresCodigo = new Dictionary<string, string>();
     private bool _dispuesto;
 
@@ -352,6 +353,12 @@ else
         Recorrer(arbol);
         _unidades = _unidades.OrderBy(u => u.Orden).ThenBy(u => u.Nombre).ToList();
         _unidadId = _unidades.FirstOrDefault()?.Id;
+    }
+
+    private Task AcusadoEnBandaAsync()
+    {
+        _acusesBanda++;
+        return RecargarAsync();
     }
 
     private async Task RecargarAsync()

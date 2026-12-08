@@ -164,6 +164,8 @@
     [Parameter] public EventoSaturacionDto? Vigente { get; set; }
     [Parameter] public SaturacionCalculoDto? Calculo { get; set; }
     [Parameter] public EventCallback OnCambio { get; set; }
+    /// <summary>O-S1F-1: la pagina lo incrementa al acusar desde la banda; recarga solo "Alertas de la unidad".</summary>
+    [Parameter] public int AcusesBanda { get; set; }
 
     private bool _ocupado;
     private string? _error, _ok, _motivo, _acciones, _codigo;
@@ -173,15 +175,22 @@
     private IReadOnlyList<EventoSaturacionDto> _historial = [];
     private IReadOnlyList<AlertaUnidadDto> _alertasUnidad = [];
     private (Guid, Guid?) _cargadoDe;
+    private int _acusesCargados;
 
     protected override async Task OnParametersSetAsync()
     {
-        // Recarga el historial cuando cambia la unidad o el nivel vigente (declaracion propia o del worker).
+        // Recarga el historial cuando cambia la unidad o el nivel vigente (declaracion propia o del worker);
+        // las alertas de la unidad, ademas, tras un acuse desde la banda (O-S1F-1).
         var marca = (UnidadId, Vigente?.Id);
-        if (marca == _cargadoDe) { return; }
+        var (historial, alertas) = UrgenciasUi.RecargaSaturacion(_cargadoDe, marca, _acusesCargados, AcusesBanda);
+        if (!alertas) { return; }
         _cargadoDe = marca;
-        try { _historial = (await SaturacionSvc.ListarDelDiaAsync(UnidadId)).OrderByDescending(h => h.Inicio).ToList(); }
-        catch (InvalidOperationException ex) { _error = ex.Message; }
+        _acusesCargados = AcusesBanda;
+        if (historial)
+        {
+            try { _historial = (await SaturacionSvc.ListarDelDiaAsync(UnidadId)).OrderByDescending(h => h.Inicio).ToList(); }
+            catch (InvalidOperationException ex) { _error = ex.Message; }
+        }
         await CargarAlertasAsync();
     }
 

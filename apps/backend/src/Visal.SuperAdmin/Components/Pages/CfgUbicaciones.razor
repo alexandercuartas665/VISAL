@@ -483,8 +483,8 @@ else if (_raiz is not null)
         var claim = st.User.FindFirst("perms")?.Value;
         var perms = new HashSet<string>((claim ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
             StringComparer.OrdinalIgnoreCase);
-        // Misma compatibilidad que el menu lateral: usuario sin claim de permisos = sin restriccion de lectura.
-        _puedeVer = esAdmin || claim is null || perms.Contains("cfg-ubicaciones");
+        // Misma regla que el menu lateral (IMP-99 H-HB-1): sin claim de permisos = sin permisos.
+        _puedeVer = esAdmin || perms.Contains("cfg-ubicaciones");
         _puedeOperar = esAdmin || perms.Contains("ubicaciones.operar");
         _puedeBloquear = esAdmin || perms.Contains("ubicaciones.bloquear");
         _puedeSaltarLimpieza = esAdmin || perms.Contains("ubicaciones.saltar_limpieza");

@@ -724,7 +724,7 @@
         return (sha, date);
     }
     /// <summary>Lista de modulos con permiso Ver que trae el claim "perms".
-    /// null = usuario sin rol/permisos → damos acceso total (compat legacy).</summary>
+    /// IMP-99 H-HB-1: sin claim o vacio = sin permisos (fail-closed).</summary>
     private HashSet<string>? _perms;
 
     /// <summary>True si el usuario puede ver el modulo indicado. Los admins de
@@ -775,8 +775,7 @@
         _avatar = Initials(_userName);
 
         // Cargamos el claim "perms" (lista de modulos separada por coma) para
-        // filtrar los NavLinks. Si no viene, dejamos _perms=null → Puede()
-        // retorna true (compat con usuarios sin rol/permisos configurados).
+        // filtrar los NavLinks. IMP-99 H-HB-1: sin claim o vacio = sin permisos.
         _perms = PermisoMenu.Perms(state.User);
 
         if (isPlatformOperator)

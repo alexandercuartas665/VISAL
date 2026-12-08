@@ -125,11 +125,106 @@ public sealed class PermisoMenuGateTests(SuperAdminFactory fx) : IClassFixture<S
     public void Puede_es_la_regla_del_menu()
     {
         Assert.True(PermisoMenu.Puede(true, new HashSet<string>(), "cfg-roles"));          // admin: bypass
-        Assert.True(PermisoMenu.Puede(false, null, "cfg-roles"));                          // sin claim perms: compat
+        Assert.False(PermisoMenu.Puede(false, null, "cfg-roles"));                         // H-HB-1: null = sin permisos
+        Assert.False(PermisoMenu.Puede(false, new HashSet<string>(), "cfg-roles"));        // rol vacio
+        Assert.True(PermisoMenu.Puede(false, new HashSet<string> { "cfg-roles" }, "cfg-roles"));
         Assert.False(PermisoMenu.Puede(false, new HashSet<string> { "pacientes" }, "cfg-roles"));
         Assert.Equal("cfg-roles", PermisoMenu.ClaveDelCatalogo("cfg-roles?x=1"));
         Assert.Equal("catalogo.rx", PermisoMenu.ClaveDelCatalogo("/catalogo/rx-imagenologia"));
         Assert.Null(PermisoMenu.ClaveDelCatalogo("/catalogo/no-existe"));
+    }
+
+    [Fact]
+    public void H_HB_1_Perms_sin_claim_o_vacio_es_conjunto_vacio()
+    {
+        static System.Security.Claims.ClaimsPrincipal U(params (string T, string V)[] c) =>
+            new(new System.Security.Claims.ClaimsIdentity(c.Select(x => new System.Security.Claims.Claim(x.T, x.V)), "t"));
+
+        Assert.Empty(PermisoMenu.Perms(U(("tenant_role", "Advisor"))));
+        Assert.Empty(PermisoMenu.Perms(U(("tenant_role", "Advisor"), ("perms", ""))));
+        Assert.False(PermisoMenu.Puede(U(("tenant_role", "Advisor")), "pacientes"));
+        Assert.False(PermisoMenu.Puede(U(("tenant_role", "Advisor"), ("perms", "")), "pacientes"));
+        Assert.True(PermisoMenu.Puede(U(("tenant_role", "Owner")), "pacientes"));
+        Assert.True(PermisoMenu.Puede(U(("tenant_role", "Advisor"), ("rol_nombre", "Administrador")), "pacientes"));
+        Assert.True(PermisoMenu.Puede(U(("platform_role", "SuperAdmin")), "pacientes"));
+        Assert.True(PermisoMenu.Puede(U(("tenant_role", "Advisor"), ("perms", "pacientes, ordenes")), "ordenes"));
+    }
+
+    [Theory]
+    [InlineData("")]     // rol con cero permisos (el login emite el claim vacio)
+    [InlineData(null)]   // cookie sin claim (sesion anterior al hotfix)
+    public async Task H_HB_1_rol_vacio_o_cookie_sin_claim_no_ve_menu_ni_abre_paginas(string? perms)
+    {
+        var (tenantId, suc) = await fx.NuevoTenantAsync();
+        var cliente = fx.Cliente(tenantId, suc, perms);
+
+        var roles = await (await cliente.GetAsync("/cfg-roles")).Content.ReadAsStringAsync();
+        var perfil = await (await cliente.GetAsync("/mi-perfil")).Content.ReadAsStringAsync();
+        var admision = await cliente.GetAsync("/admision");
+
+        Assert.Contains(Aviso, roles, StringComparison.Ordinal);
+        Assert.DoesNotContain("href=\"cfg-roles\"", perfil, StringComparison.Ordinal);
+        Assert.DoesNotContain("href=\"cfg-usuarios\"", perfil, StringComparison.Ordinal);
+        Assert.DoesNotContain("href=\"admision\"", perfil, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Redirect, admision.StatusCode);
+        Assert.EndsWith("/mi-perfil", admision.Headers.Location!.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task H_HB_1_owner_sin_claim_ve_todo_y_rol_con_un_permiso_solo_ese()
+    {
+        var (tenantId, suc) = await fx.NuevoTenantAsync();
+        var owner = fx.Cliente(tenantId, suc, null, tenantRole: "Owner");
+        var uno = fx.Cliente(tenantId, suc, "cfg-roles");
+
+        var ownerRoles = await (await owner.GetAsync("/cfg-roles")).Content.ReadAsStringAsync();
+        var ownerUsuarios = await (await owner.GetAsync("/cfg-usuarios")).Content.ReadAsStringAsync();
+        var unoRoles = await (await uno.GetAsync("/cfg-roles")).Content.ReadAsStringAsync();
+        var unoUsuarios = await (await uno.GetAsync("/cfg-usuarios")).Content.ReadAsStringAsync();
+
+        Assert.DoesNotContain(Aviso, ownerRoles, StringComparison.Ordinal);
+        Assert.DoesNotContain(Aviso, ownerUsuarios, StringComparison.Ordinal);
+        Assert.Contains("href=\"cfg-roles\"", ownerRoles, StringComparison.Ordinal);
+        Assert.Contains("href=\"cfg-usuarios\"", ownerRoles, StringComparison.Ordinal);
+        Assert.DoesNotContain(Aviso, unoRoles, StringComparison.Ordinal);
+        Assert.Contains("href=\"cfg-roles\"", unoRoles, StringComparison.Ordinal);
+        Assert.DoesNotContain("href=\"cfg-usuarios\"", unoRoles, StringComparison.Ordinal);
+        Assert.Contains(Aviso, unoUsuarios, StringComparison.Ordinal);
+        Assert.Contains("(cfg-usuarios)", unoUsuarios, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task H_HB_1_el_login_emite_siempre_el_claim_perms()
+    {
+        var (tenantId, _) = await fx.NuevoTenantAsync();
+        var vacio = new Rol { TenantId = tenantId, Nombre = "Rol vacio" };
+        var uno = new Rol { TenantId = tenantId, Nombre = "Rol uno" };
+        await using (var c = fx.NewContext())
+        {
+            c.Roles.AddRange(vacio, uno);
+            c.RolPermisos.Add(new RolPermiso { TenantId = tenantId, RolId = uno.Id, Modulo = "pacientes", Ver = true });
+            c.RolPermisos.Add(new RolPermiso { TenantId = tenantId, RolId = uno.Id, Modulo = "ordenes", Ver = false });
+            await c.SaveChangesAsync();
+        }
+
+        await using var db = fx.NewContext();
+        async Task<List<System.Security.Claims.Claim>> Claims(Guid? rolId)
+        {
+            var l = new List<System.Security.Claims.Claim>();
+            await Visal.SuperAdmin.Auth.ClaimsDeRol.AgregarAsync(db, l, rolId);
+            return l;
+        }
+
+        var sinRol = await Claims(null);
+        var conVacio = await Claims(vacio.Id);
+        var conUno = await Claims(uno.Id);
+
+        Assert.Equal("", Assert.Single(sinRol, c => c.Type == "perms").Value);
+        Assert.DoesNotContain(sinRol, c => c.Type == "rol_id");
+        Assert.Equal("", Assert.Single(conVacio, c => c.Type == "perms").Value);
+        Assert.Equal("Rol vacio", Assert.Single(conVacio, c => c.Type == "rol_nombre").Value);
+        Assert.Equal("pacientes", Assert.Single(conUno, c => c.Type == "perms").Value);
+        Assert.Equal(uno.Id.ToString(), Assert.Single(conUno, c => c.Type == "rol_id").Value);
     }
 
     [Fact]

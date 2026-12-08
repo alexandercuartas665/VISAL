@@ -89,8 +89,9 @@ public sealed class SuperAdminFactory : WebApplicationFactory<Program>, IAsyncLi
         return (tenantId, suc.Id);
     }
 
-    /// <summary>Cliente autenticado con los claims del login real; perms separados por coma como en la cookie.</summary>
-    public HttpClient Cliente(Guid tenantId, Guid sucursalId, string perms, Guid? usuarioId = null, string tenantRole = "Advisor",
+    /// <summary>Cliente autenticado con los claims del login real; perms separados por coma como en la cookie.
+    /// perms null = cookie sin el claim (sesion anterior a IMP-99 H-HB-1).</summary>
+    public HttpClient Cliente(Guid tenantId, Guid sucursalId, string? perms, Guid? usuarioId = null, string tenantRole = "Advisor",
         Guid? profesionalId = null) =>
         ConClaims(SinSesion(), tenantId, sucursalId, perms, usuarioId, tenantRole, profesionalId);
 
@@ -108,7 +109,7 @@ public sealed class SuperAdminFactory : WebApplicationFactory<Program>, IAsyncLi
 
     private WebApplicationFactory<Program>? _apagado;
 
-    private static HttpClient ConClaims(HttpClient c, Guid tenantId, Guid sucursalId, string perms, Guid? usuarioId, string tenantRole,
+    private static HttpClient ConClaims(HttpClient c, Guid tenantId, Guid sucursalId, string? perms, Guid? usuarioId, string tenantRole,
         Guid? profesionalId = null)
     {
         var claims = new Dictionary<string, string>
@@ -117,8 +118,8 @@ public sealed class SuperAdminFactory : WebApplicationFactory<Program>, IAsyncLi
             ["tenant_id"] = tenantId.ToString(),
             ["tenant_role"] = tenantRole,
             ["sucursal_id"] = sucursalId.ToString(),
-            ["perms"] = perms,
         };
+        if (perms is not null) { claims["perms"] = perms; }
         if (profesionalId is { } pid) { claims["profesional_id"] = pid.ToString(); }
         c.DefaultRequestHeaders.Add(Cabecera, Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(claims)));
         return c;

@@ -8,7 +8,7 @@ namespace Visal.SuperAdmin.Components.Shared;
 /// IMP-99: regla UNICA de "puede ver el modulo" que usan el menu lateral (NavMenu) y el gate de pagina del router. Invariante:
 /// la pagina se gatea con la MISMA clave del catalogo del menu y con esta MISMA funcion, asi que lo que el menu oculta la
 /// URL tampoco lo abre. Bypass: operador de plataforma y admin de agencia (tenant_role Owner/Admin o rol "Administrador").
-/// Sin claim perms = sin restriccion (compat legacy, igual que el menu).
+/// H-HB-1: sin claim perms o vacio = sin permisos (fail-closed); el login emite siempre el claim.
 /// </summary>
 public static class PermisoMenu
 {
@@ -27,21 +27,17 @@ public static class PermisoMenu
             || rolNombre.Equals("Administrador", StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>Modulos del claim perms; null = el usuario no trae el claim (sin restriccion).</summary>
-    public static HashSet<string>? Perms(ClaimsPrincipal user)
-    {
-        var claim = user.FindFirst("perms")?.Value;
-        return string.IsNullOrWhiteSpace(claim)
-            ? null
-            : new HashSet<string>(claim.Split(',', StringSplitOptions.RemoveEmptyEntries), StringComparer.OrdinalIgnoreCase);
-    }
+    /// <summary>Modulos del claim perms. IMP-99 H-HB-1, fail-closed: sin claim (sesion vieja) o vacio = conjunto
+    /// vacio, sin permisos. El bypass de admin va aparte (<see cref="EsAdminAgencia"/>).</summary>
+    public static HashSet<string> Perms(ClaimsPrincipal user) =>
+        new((user.FindFirst("perms")?.Value ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+            StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Nucleo compartido: el menu lo llama con su estado ya calculado, el router con los claims.</summary>
     public static bool Puede(bool esAdmin, IReadOnlySet<string>? perms, string clave)
     {
         if (esAdmin) { return true; }
-        if (perms is null) { return true; }
-        return perms.Contains(clave);
+        return perms is not null && perms.Contains(clave); // fail-closed: null o vacio = sin permiso
     }
 
     public static bool Puede(ClaimsPrincipal user, string clave) => Puede(EsAdminAgencia(user), Perms(user), clave);

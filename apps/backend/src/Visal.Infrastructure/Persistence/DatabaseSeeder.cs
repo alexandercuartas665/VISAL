@@ -243,7 +243,7 @@ public sealed class DatabaseSeeder
 
     // Capa 8 Ola 8 (U4, decision del USUARIO 2026-12-05): cuenta de prueba e2e SOLO en la base de desarrollo de
     // urgencias. Rol minimo "E2E Minimo" con un unico permiso sin datos de pacientes (capacitaciones): sin permisos de
-    // Urgencias. Un rol sin ningun permiso no sirve: sin claim "perms" el menu asume permisos completos por compat.
+    // Urgencias. Un rol sin ningun permiso no sirve para la prueba: no abre ningun modulo (IMP-99 H-HB-1, fail-closed).
     // Solo crea (idempotente): si la cuenta o el rol ya existen no los toca, asi el USUARIO puede ampliar el rol en
     // /config/roles para otras pruebas sin que el arranque lo revierta. La clave vive aqui y no se escribe en el log.
     public const string E2EBaseDatos = "visal_urg_dev";

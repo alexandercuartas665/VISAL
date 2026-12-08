@@ -259,6 +259,15 @@ services:
 
 - En PROD (10.0.0.4) no se agrega nada: sin la variable, Urgencias queda apagado.
 
+### Permisos fail-closed y re-login unico (IMP-99, v0.230.1)
+
+- Desde v0.230.1 cada pagina de modulo se gatea con la misma clave y la misma regla del menu lateral, y la regla es
+  fail-closed: el login emite SIEMPRE el claim `perms` (vacio si el rol no tiene permisos o el usuario no tiene rol) y
+  "sin claim o vacio" = sin permisos. Owner/Admin, rol "Administrador" y operadores de plataforma siguen viendo todo.
+- Efecto del deploy: los usuarios NO administrativos con una sesion abierta antes del despliegue deben volver a entrar
+  una vez (su cookie no trae el claim y el menu queda vacio hasta el nuevo login). Un rol sin permisos deja de abrir
+  modulos. Si un enlace lleva a "No tienes el permiso ...", la respuesta es dar la clave al rol en Roles y Permisos.
+
 ## 7. Backups de Postgres
 
 ### Importar tu BD de dev al primer arranque del server

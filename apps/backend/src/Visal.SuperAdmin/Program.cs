@@ -282,6 +282,9 @@ app.MapPost("/auth/login", async (
         claims.Add(new Claim("tenant_id", tenantId.ToString()));
         claims.Add(new Claim("tenant_role", rol.ToString()));
         claims.Add(new Claim("global_access", "1"));
+        // IMP-99 H-HB-1: el usuario global tambien lleva el rol y los permisos de su membresia (antes no llevaba
+        // "perms" y el menu lo dejaba ver todo). Sin membresia entra como Owner (bypass).
+        await Visal.SuperAdmin.Auth.ClaimsDeRol.AgregarAsync(db, claims, memberships.Count > 0 ? memberships[0].RolId : null);
         // NOTA: No agregamos profesional_id en el flujo global. Ese claim
         // tiene un side-effect (NavMenu lo interpreta como "perfil de campo"
         // y oculta el resto de los modulos). Para firmas se resuelve via
@@ -323,31 +326,9 @@ app.MapPost("/auth/login", async (
         {
             claims.Add(new Claim("profesional_id", pidSede.ToString()));
         }
-        // Rol + permisos: cargamos los modulos con Ver=true del rol asignado y
-        // los inyectamos como claim "perms" (coma-separado). NavMenu filtra las
-        // entradas leyendo este claim. Si el usuario no tiene rol (RolId=null),
-        // no agregamos "perms" — el menu asume permisos completos por compat.
-        if (membership?.RolId is Guid rolId)
-        {
-            claims.Add(new Claim("rol_id", rolId.ToString()));
-            // rol_nombre permite al NavMenu tratar como admin de agencia a usuarios
-            // con rol "Administrador" en el sistema nuevo — indepediente del legacy
-            // tenant_role, que puede seguir siendo "Advisor" en usuarios migrados.
-            var rolNombre = await db.Roles.IgnoreQueryFilters()
-                .Where(r => r.Id == rolId).Select(r => r.Nombre).FirstOrDefaultAsync();
-            if (!string.IsNullOrWhiteSpace(rolNombre))
-            {
-                claims.Add(new Claim("rol_nombre", rolNombre));
-            }
-            var permisos = await db.RolPermisos.IgnoreQueryFilters()
-                .Where(p => p.RolId == rolId && p.Ver)
-                .Select(p => p.Modulo)
-                .ToListAsync();
-            if (permisos.Count > 0)
-            {
-                claims.Add(new Claim("perms", string.Join(',', permisos)));
-            }
-        }
+        // Rol + permisos (IMP-99 H-HB-1): rol_id, rol_nombre y SIEMPRE "perms" (vacio si no hay rol o el rol no
+        // tiene permisos). Lectura fail-closed: sin permisos no se abre ningun modulo (salvo bypass admin).
+        await Visal.SuperAdmin.Auth.ClaimsDeRol.AgregarAsync(db, claims, membership?.RolId);
         var idSede = new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme);
         await http.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(idSede));
         // Profesionales van directo a Atencion; el resto (admin/coordinador), a Admision
@@ -362,6 +343,7 @@ app.MapPost("/auth/login", async (
         claims.Add(new Claim("tenant_id", m.TenantId.ToString()));
         claims.Add(new Claim("tenant_role", m.TenantRole.ToString()));
         if (m.ProfesionalId is Guid pidFb) { claims.Add(new Claim("profesional_id", pidFb.ToString())); }
+        await Visal.SuperAdmin.Auth.ClaimsDeRol.AgregarAsync(db, claims, m.RolId); // IMP-99 H-HB-1
     }
     else
     {
@@ -427,24 +409,8 @@ app.MapPost("/auth/select-empresa", async (
     {
         keep.Add(new Claim("profesional_id", pidSel.ToString()));
     }
-    if (membership?.RolId is Guid rolIdSel)
-    {
-        keep.Add(new Claim("rol_id", rolIdSel.ToString()));
-        var rolNombreSel = await db.Roles.IgnoreQueryFilters()
-            .Where(r => r.Id == rolIdSel).Select(r => r.Nombre).FirstOrDefaultAsync();
-        if (!string.IsNullOrWhiteSpace(rolNombreSel))
-        {
-            keep.Add(new Claim("rol_nombre", rolNombreSel));
-        }
-        var permisosSel = await db.RolPermisos.IgnoreQueryFilters()
-            .Where(p => p.RolId == rolIdSel && p.Ver)
-            .Select(p => p.Modulo)
-            .ToListAsync();
-        if (permisosSel.Count > 0)
-        {
-            keep.Add(new Claim("perms", string.Join(',', permisosSel)));
-        }
-    }
+    // IMP-99 H-HB-1: rol_id, rol_nombre y SIEMPRE "perms" (vacio si no hay rol o el rol no tiene permisos).
+    await Visal.SuperAdmin.Auth.ClaimsDeRol.AgregarAsync(db, keep, membership?.RolId);
 
     // Si el usuario tiene exactamente una sede a su alcance, entrar directo con sucursal_id.
     // Si tiene varias o ninguna, dejarlo en el selector de sede (o seguir sin sede si no hay).
@@ -633,7 +599,8 @@ app.MapGet("/signin-google", async (
     [FromQuery] string? code,
     [FromQuery] string? state,
     [FromQuery] string? error,
-    Visal.Application.Auth.IGoogleSignInService google) =>
+    Visal.Application.Auth.IGoogleSignInService google,
+    IApplicationDbContext db) =>
 {
     if (!string.IsNullOrEmpty(error) || string.IsNullOrEmpty(code))
     {
@@ -681,6 +648,12 @@ app.MapGet("/signin-google", async (
     {
         claims.Add(new Claim("tenant_id", result.TenantId!.Value.ToString()));
         claims.Add(new Claim("tenant_role", result.TenantRole ?? string.Empty));
+        // IMP-99 H-HB-1: mismos claims de rol que el login por clave (antes Google no llevaba "perms").
+        var tenantGoogle = result.TenantId!.Value;
+        var membershipGoogle = await db.TenantUsers.IgnoreQueryFilters()
+            .Where(tu => tu.PlatformUserId == result.UserId && tu.TenantId == tenantGoogle && tu.Status == PlatformUserStatus.Active)
+            .FirstOrDefaultAsync();
+        await Visal.SuperAdmin.Auth.ClaimsDeRol.AgregarAsync(db, claims, membershipGoogle?.RolId);
         redirect = "/admision";
     }
 

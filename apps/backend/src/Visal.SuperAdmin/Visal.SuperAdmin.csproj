@@ -63,4 +63,9 @@
     </ItemGroup>
   </Target>
 
+  <!-- S1-fix: los tests de host leen helpers internos de pantalla (UrgenciasUi). -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="Visal.SuperAdmin.Tests" />
+  </ItemGroup>
+
 </Project>

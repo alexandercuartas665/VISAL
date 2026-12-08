@@ -111,6 +111,60 @@ public sealed class RFixServicioTests
         Assert.Single(m.K.AlertasDb(ep), a => a.Tipo == UrgenciasAlertaTipos.MenorSinAcompanante);
     }
 
+    // ---------- S1-fix H-S1-1 ----------
+
+    private static async Task<Guid> LlegarConViolenciaAsync(Montaje m, string doc) =>
+        (await m.K.Urgencias.RegistrarLlegadaAsync(new LlegadaCmd(null, m.Suc.Id, m.Unidad, m.K.Paciente(doc).Id, false, null, "Trauma facial",
+            MecanismoLlegada.Espontaneo, null, "ANA", "Madre", "3000000000", false, false, null, SospechaViolencia: true,
+            PermisoCasosSensibles: true))).Episodio.Id;
+
+    private static DatosIngresoCmd Casillas(Guid ep, bool violencia, bool suicida, string nota) => new(ep, null, MecanismoLlegada.Espontaneo,
+        null, null, null, null, "ANA", "Madre", "3000000000", false, false, null, null, nota, SospechaViolencia: violencia, ConductaSuicida: suicida,
+        PermisoCasosSensibles: true);
+
+    private static bool NotificacionAbierta(Kit k, Guid ep) =>
+        k.AlertasDb(ep).Any(a => a.Tipo == UrgenciasAlertaTipos.NotificacionObligatoria && a.Estado != AlertaEstado.Cerrada);
+
+    [Fact]
+    public async Task S1F_H_S1_1_guardar_casillas_tras_el_aviso_de_violencia_no_reabre_la_notificacion()
+    {
+        var m = await MontarAsync();
+        var ep = await LlegarConViolenciaAsync(m, "1300");
+        Assert.True(NotificacionAbierta(m.K, ep));
+        await m.K.Urgencias.RegistrarAvisoAutoridadAsync(new RegistrarAvisoAutoridadCmd(ep, AvisoAutoridadMotivo.Violencia, "SIVIGILA", "SIV-1",
+            m.K.Clock.Now, null), true);
+        Assert.False(NotificacionAbierta(m.K, ep));
+
+        // "Guardar casillas" y "Editar datos administrativos" pasan por ActualizarDatosIngresoAsync: ninguno reabre ni crea otra.
+        await m.K.Urgencias.ActualizarDatosIngresoAsync(Casillas(ep, true, false, "Guardar casillas"));
+        await m.K.Urgencias.ActualizarDatosIngresoAsync(Casillas(ep, true, true, "Se agrega conducta suicida"));
+        Assert.False(NotificacionAbierta(m.K, ep));
+
+        // Desmarcar ambas sigue dejando la notificacion cerrada (no hay nada que reabrir ni cerrar).
+        await m.K.Urgencias.ActualizarDatosIngresoAsync(Casillas(ep, false, false, "Captura erronea"));
+        Assert.False(NotificacionAbierta(m.K, ep));
+        Assert.Single(m.K.AlertasDb(ep), a => a.Tipo == UrgenciasAlertaTipos.NotificacionObligatoria);
+    }
+
+    [Fact]
+    public async Task S1F_H_S1_1_sin_aviso_la_notificacion_sigue_creandose_actualizandose_y_cerrandose()
+    {
+        var m = await MontarAsync();
+        var ep = await LlegarConViolenciaAsync(m, "1301");
+        Assert.True(NotificacionAbierta(m.K, ep));
+
+        await m.K.Urgencias.ActualizarDatosIngresoAsync(Casillas(ep, true, true, "Se agrega conducta suicida"));
+        var abierta = Assert.Single(m.K.AlertasDb(ep), a => a.Tipo == UrgenciasAlertaTipos.NotificacionObligatoria);
+        Assert.Contains("conducta_suicida", abierta.PayloadJson, StringComparison.Ordinal);
+
+        await m.K.Urgencias.ActualizarDatosIngresoAsync(Casillas(ep, false, false, "Captura erronea"));
+        Assert.False(NotificacionAbierta(m.K, ep));
+
+        // Volver a marcar sin aviso crea una notificacion nueva (comportamiento previo, sin cambio).
+        await m.K.Urgencias.ActualizarDatosIngresoAsync(Casillas(ep, false, true, "Conducta suicida confirmada"));
+        Assert.True(NotificacionAbierta(m.K, ep));
+    }
+
     // ---------- H-R-11 ----------
 
     [Fact]
@@ -269,6 +323,31 @@ public sealed class RFixServicioTests
     // ---------- H-R-13 y O-R-8 ----------
 
     [Fact]
+    public async Task S1F_resumen_de_reconsulta_marca_el_codigo_cancelado()
+    {
+        var m = await MontarAsync();
+        TipoSepsis(m.K);
+        using (var db = m.K.Nuevo())
+        {
+            db.CodigoActivacionTipos.Add(new CodigoActivacionTipo { TenantId = Kit.TenantA, Codigo = "Azul", Nombre = "CODIGO AZUL", RequiereEpisodio = true, Activo = true });
+            db.SaveChanges();
+        }
+        var primero = await EnAtencionAsync(m, await LlegarAsync(m, "5100"));
+        var azul = await m.K.Codigos.ActivarAsync(new ActivarCodigoCmd(primero, "Azul", null, AlertaModulo.Urgencias, UrgenciasAlertaTipos.CodigoActivado, null), true);
+        await m.K.Codigos.CancelarAsync(azul.Id, "Activado por error", Kit.UsuarioA, true);
+        m.K.Clock.Now = Kit.Ahora.AddMinutes(5);
+        var sepsis = await ActivarAsync(m, primero);
+        await m.K.Codigos.CerrarAsync(sepsis.Id, "Manejo completo", null, Kit.UsuarioA, true);
+        await CerrarAsync(m, Cmd(primero, EpisodioTipoEgreso.AltaMedica));
+
+        m.K.Clock.Now = Kit.Ahora.AddHours(30);
+        var segundo = (await m.K.LlegadaAsync(m.Suc.Id, m.Unidad, m.K.Episodio(primero).PacienteId)).Episodio.Id;
+
+        Assert.Equal(["CODIGO AZUL" + UrgenciasEpisodioService.SufijoCodigoCancelado, "CODIGO SEPSIS"],
+            (await m.K.Urgencias.GetAsync(segundo))!.ReconsultaDe!.Resumen!.CodigosActivados);
+    }
+
+    [Fact]
     public async Task RF_H_R_13_reconsulta_trae_el_resumen_del_episodio_anterior()
     {
         var m = await MontarAsync();
@@ -379,6 +458,35 @@ public sealed class RFixServicioTests
         Assert.Equal(antes.BoxesOcupados, despues.BoxesOcupados);
         Assert.Equal(1, despues.BoxesOcupados);
         Assert.Equal(1, (await m.K.Tablero.GetTableroAsync(m.Unidad)).Contadores.EnBox);
+    }
+
+    [Fact]
+    public async Task S1F_O_S1_4_comunicacion_y_entrega_se_comparan_al_minuto_del_fallecimiento()
+    {
+        var m = await MontarAsync();
+        var ep = await EnAtencionAsync(m, await LlegarAsync(m));
+        m.K.Clock.Now = Kit.Ahora.AddMinutes(30).AddSeconds(16);   // fallece a hh:mm:16
+        await CerrarAsync(m, Fallece(ep, m.Medico));
+        var fallecidoEn = m.K.Episodio(ep).FechaFin!.Value;
+        var mismoMinuto = fallecidoEn.AddSeconds(-fallecidoEn.Second).AddMilliseconds(-fallecidoEn.Millisecond);   // hh:mm:00 (lo que manda la caja)
+        Assert.True(mismoMinuto < fallecidoEn);
+        m.K.Clock.Now = fallecidoEn.AddMinutes(20);
+        RegistrarComunicacionFamiliaCmd Com(DateTimeOffset hora) => new(ep, hora, "LUISA GOMEZ", "Hija", m.Medico, null);
+        RegistrarEntregaCuerpoCmd Entrega(DateTimeOffset hora) => new(ep, hora, "FUNERARIA LA PAZ", "900123", EntregaCuerpoCalidad.Funeraria, null, null);
+
+        // Minuto anterior: rechazado (comunicacion y entrega comparten la validacion).
+        Assert.Contains("anterior", (await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            m.K.Urgencias.RegistrarComunicacionFamiliaAsync(Com(mismoMinuto.AddMinutes(-1)), true))).Message);
+        Assert.Contains("anterior", (await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            m.K.Urgencias.RegistrarEntregaCuerpoAsync(Entrega(mismoMinuto.AddMinutes(-1)), true))).Message);
+
+        // Mismo minuto: aceptado y guardado con la hora del fallecimiento (no segundos antes).
+        await m.K.Urgencias.RegistrarComunicacionFamiliaAsync(Com(mismoMinuto), true);
+        Assert.Equal(fallecidoEn, (await m.K.Urgencias.GetAsync(ep, SinSensibles))!.Egreso!.Fallecimiento!.ComunicacionFamilia!.Hora);
+
+        // Posterior: aceptado con su hora.
+        await m.K.Urgencias.RegistrarEntregaCuerpoAsync(Entrega(fallecidoEn.AddMinutes(5)), true);
+        Assert.Equal(fallecidoEn.AddMinutes(5), (await m.K.Urgencias.GetAsync(ep, SinSensibles))!.Egreso!.Fallecimiento!.EntregaCuerpo!.Hora);
     }
 
     [Fact]

@@ -459,8 +459,12 @@ public sealed partial class UrgenciasEpisodioService
     {
         var h = hora.ToUniversalTime();
         if (h > ahora.AddMinutes(1)) throw new InvalidOperationException($"La hora de {que} no puede ser futura.");
-        if (h < fallecidoEn.ToUniversalTime()) throw new InvalidOperationException($"La hora de {que} no puede ser anterior a la hora del fallecimiento.");
-        return h;
+        // S1-fix O-S1-4: la caja de la pantalla (datetime-local) no tiene segundos; la comparacion es al minuto. El mismo minuto
+        // del fallecimiento se acepta y se guarda con la hora del fallecimiento (nunca segundos antes); el minuto anterior se rechaza.
+        var f = fallecidoEn.ToUniversalTime();
+        var minutoFallecimiento = new DateTimeOffset(f.Year, f.Month, f.Day, f.Hour, f.Minute, 0, TimeSpan.Zero);
+        if (h < minutoFallecimiento) throw new InvalidOperationException($"La hora de {que} no puede ser anterior a la hora del fallecimiento.");
+        return h < f ? f : h;
     }
 
     private static string Requerido(string? valor, int max, string campo)

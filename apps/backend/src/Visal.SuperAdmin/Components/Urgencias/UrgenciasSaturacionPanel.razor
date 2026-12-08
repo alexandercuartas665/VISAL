@@ -78,7 +78,7 @@
                 }
                 <label style="grid-column: 1 / -1">Acciones tomadas (una por linea; sin datos de pacientes)
                     <textarea class="form-control form-control-sm" rows="3" @bind="_acciones" data-testid="urg-sat-acciones"
-                              placeholder="Ej: se abre la sala de expansion&#10;se llama al medico de disponibilidad"></textarea>
+                              placeholder="Ej: se abre la sala de expansion; se llama al medico de disponibilidad (una accion por linea)"></textarea>
                 </label>
             </div>
             <small class="text-muted">La subida puede saltar niveles; la bajada es de a un nivel. Levantar la Negra lo hace Direccion Medica.</small>
@@ -117,6 +117,45 @@
             </table>
         }
     </div>
+
+    @if (Permisos.Ver)
+    {
+        @* S1-fix H-S1-2: historial de SOLO LECTURA de las alertas de la unidad (saturacion, sugerencias): el acuse (quien,
+           cuando, nota) que la banda deja de mostrar al acusar. Ultimas 24 h, recientes primero, tope de filas. *@
+        <div class="urg-sec" data-testid="urg-sat-alertas">
+            <div class="urg-sec-t"><span>Alertas de la unidad (ultimas 24 h)</span>
+                <button class="btn btn-link btn-sm" style="padding:0" @onclick="CargarAlertasAsync" data-testid="urg-sat-alertas-actualizar">Actualizar</button>
+            </div>
+            @if (_alertasUnidad.Count == 0)
+            {
+                <div class="text-muted">Sin alertas de la unidad en las ultimas 24 horas.</div>
+            }
+            else
+            {
+                <table class="table table-sm urg-tbl" style="margin:0">
+                    <thead><tr><th>Alerta</th><th>Severidad</th><th>Creada</th><th>Estado</th><th>Acuse</th><th>Cierre</th></tr></thead>
+                    <tbody>
+                        @foreach (var f in _alertasUnidad)
+                        {
+                            var a = f.Alerta;
+                            <tr data-testid="urg-sat-alerta-fila">
+                                <td>@a.Titulo</td>
+                                <td>@UrgenciasUi.Severidad(a.Severidad)</td>
+                                <td>@UrgenciasUi.FechaHora(a.CreadaEn)</td>
+                                <td>@UrgenciasUi.EstadoAlerta(a.Estado)</td>
+                                <td data-testid="urg-sat-alerta-acuse">@(a.AcusadaEn is null ? "-" : "Acusada " + UrgenciasUi.FechaHora(a.AcusadaEn) + UrgenciasUi.Por(f.AcusadaPorNombre) + (string.IsNullOrWhiteSpace(a.AcuseNota) ? "" : ": " + a.AcuseNota))</td>
+                                <td>@(a.CerradaEn is null ? "-" : UrgenciasUi.FechaHora(a.CerradaEn) + (string.IsNullOrWhiteSpace(a.CerradaMotivo) ? "" : ": " + a.CerradaMotivo))</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+                @if (_alertasUnidad.Count >= SaturacionService.AlertasUnidadTope)
+                {
+                    <small class="text-muted">Se muestran las @SaturacionService.AlertasUnidadTope mas recientes.</small>
+                }
+            }
+        </div>
+    }
 </div>
 
 @code {
@@ -132,6 +171,7 @@
     private IReadOnlyList<string> _checklist = [];
     private readonly HashSet<string> _marcados = new(StringComparer.Ordinal);
     private IReadOnlyList<EventoSaturacionDto> _historial = [];
+    private IReadOnlyList<AlertaUnidadDto> _alertasUnidad = [];
     private (Guid, Guid?) _cargadoDe;
 
     protected override async Task OnParametersSetAsync()
@@ -141,6 +181,14 @@
         if (marca == _cargadoDe) { return; }
         _cargadoDe = marca;
         try { _historial = (await SaturacionSvc.ListarDelDiaAsync(UnidadId)).OrderByDescending(h => h.Inicio).ToList(); }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+        await CargarAlertasAsync();
+    }
+
+    private async Task CargarAlertasAsync()
+    {
+        if (!Permisos.Ver) { _alertasUnidad = []; return; }
+        try { _alertasUnidad = await SaturacionSvc.ListarAlertasUnidadAsync(UnidadId); }
         catch (InvalidOperationException ex) { _error = ex.Message; }
     }
 

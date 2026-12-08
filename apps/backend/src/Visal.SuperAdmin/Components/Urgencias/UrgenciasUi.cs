@@ -169,6 +169,39 @@ internal static class UrgenciasUi
         _ => t.ToString(),
     };
 
+    /// <summary>
+    /// S1-fix (menor): motivo de consulta a precargar en el formulario de triaje. Reevaluacion: el de las respuestas del triaje
+    /// vigente si lo trae; si no (o en el triaje inicial, respuestasVigente null), el de la llegada. null = nada que precargar.
+    /// </summary>
+    public static string? MotivoParaTriaje(string? respuestasVigente, string? motivoIngreso, string campo)
+    {
+        if (!string.IsNullOrWhiteSpace(respuestasVigente))
+        {
+            try
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(respuestasVigente);
+                if (doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
+                    && doc.RootElement.TryGetProperty(campo, out var v) && v.ValueKind == System.Text.Json.JsonValueKind.String
+                    && !string.IsNullOrWhiteSpace(v.GetString()))
+                    return v.GetString();
+            }
+            catch (System.Text.Json.JsonException) { }
+        }
+        return string.IsNullOrWhiteSpace(motivoIngreso) ? null : motivoIngreso;
+    }
+
+    /// <summary>S1-fix (menor): contador de la descripcion del NN; al tope cambia de color y lo dice (el corte sigue siendo el maxlength).</summary>
+    public static string ContadorNn(string? descripcion)
+    {
+        var n = (descripcion ?? "").Length;
+        return n >= NnDescripcionMax
+            ? $"{n} / {NnDescripcionMax} - Se alcanzo el maximo. {NnDescripcionAyuda}"
+            : $"{n} / {NnDescripcionMax} - {NnDescripcionAyuda}";
+    }
+
+    public static string ClaseContadorNn(string? descripcion) =>
+        (descripcion ?? "").Length >= NnDescripcionMax ? "text-warning fw-semibold" : "text-muted";
+
     public static string Severidad(AlertaSeveridad s) => s switch
     {
         AlertaSeveridad.Critica => "Critica",

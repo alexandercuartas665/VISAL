@@ -40,6 +40,11 @@ public interface ISaturacionService
     /// <summary>Niveles del dia (hora de Colombia) de la unidad, recientes primero, incluido el vigente aunque empezara antes.</summary>
     Task<IReadOnlyList<EventoSaturacionDto>> ListarDelDiaAsync(Guid unidadLocationId, CancellationToken ct = default);
     /// <summary>
+    /// S1-fix H-S1-2: alertas de la UNIDAD (sin episodio) creadas en las ultimas 24 h, recientes primero, como mucho
+    /// <see cref="SaturacionService.AlertasUnidadTope"/>. Solo lectura: estado, acuse (quien, cuando, nota) y cierre.
+    /// </summary>
+    Task<IReadOnlyList<AlertaUnidadDto>> ListarAlertasUnidadAsync(Guid unidadLocationId, CancellationToken ct = default);
+    /// <summary>
     /// Paso 7 del worker, dentro de la transaccion del llamador: si la politica tiene SaturacionAutomatica, declara el nivel
     /// sugerido (subida hasta Roja, bajada de a un escalon). Con Negra sugerida deja la alerta de sugerencia. Devuelve 1 si declaro.
     /// </summary>
@@ -53,6 +58,9 @@ public sealed record EventoSaturacionDto(Guid Id, Guid UnidadLocationId, Saturac
     decimal OcupacionPctInicio, int PacientesEnEsperaInicio, bool Automatico, Guid? DeclaradoPorUsuarioId, string? Motivo, IReadOnlyList<string> Acciones,
     // R-fix H-R-8 (opcional al final): nombre de quien declaro el nivel (null si fue automatico o no se resolvio).
     string? DeclaradoPorNombre = null);
+
+/// <summary>S1-fix H-S1-2: alerta de unidad con el nombre de quien la acuso (null si no se acuso o no se resolvio).</summary>
+public sealed record AlertaUnidadDto(AlertaClinicaDto Alerta, string? AcusadaPorNombre);
 
 public sealed class SaturacionService(
     IApplicationDbContextFactory dbFactory,
@@ -179,6 +187,22 @@ public sealed class SaturacionService(
         // R-fix H-R-8: quien declaro cada nivel, por lote.
         var nombres = await UrgenciasNombres.UsuariosAsync(db, lista.Select(x => x.DeclaradoPorUsuarioId), ct);
         return lista.Select(x => Dto(x) with { DeclaradoPorNombre = x.DeclaradoPorUsuarioId is Guid u ? nombres.GetValueOrDefault(u) : null }).ToList();
+    }
+
+    /// <summary>S1-fix H-S1-2 (W2): tope de filas del historial de alertas de la unidad.</summary>
+    public const int AlertasUnidadTope = 50;
+
+    public async Task<IReadOnlyList<AlertaUnidadDto>> ListarAlertasUnidadAsync(Guid unidadLocationId, CancellationToken ct = default)
+    {
+        var desde = clock.GetUtcNow().AddHours(-24);
+        using var db = dbFactory.Create();
+        // Mismo criterio de "alerta de la unidad" que la banda del tablero: sin episodio y con la unidad (filtro de tenant del contexto).
+        var lista = await AlertaClinicaService.DtosAsync(db, db.AlertasClinicas.AsNoTracking()
+            .Where(a => a.EpisodioId == null && a.UnidadLocationId == unidadLocationId && a.CreadaEn >= desde)
+            .OrderByDescending(a => a.CreadaEn).Take(AlertasUnidadTope), ct);
+        var nombres = await UrgenciasNombres.UsuariosAsync(db, lista.Select(a => a.AcusadaPorUsuarioId), ct);
+        return lista.OrderByDescending(a => a.CreadaEn)
+            .Select(a => new AlertaUnidadDto(a, a.AcusadaPorUsuarioId is Guid u ? nombres.GetValueOrDefault(u) : null)).ToList();
     }
 
     // ---------- nucleo ----------

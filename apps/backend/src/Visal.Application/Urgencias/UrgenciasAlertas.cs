@@ -77,8 +77,22 @@ internal static class UrgenciasAlertas
             // E2 (Ola 4B): si ya estaba abierta, la causa se actualiza a los flags que quedan.
             var cmd = Cmd(UrgenciasAlertaTipos.NotificacionObligatoria, AlertaSeveridad.Advertencia, TituloNotificacion, TituloNotificacion, e,
                 payload: new { causa = Causa(i) });
-            var r = await alertas.CrearSiNoExisteAsync(db, cmd, ct);
-            if (!r.Creada) await alertas.ActualizarPayloadAsync(db, r.AlertaId, cmd.PayloadJson, ct);
+            if (UrgenciasDatosExtra.TieneAviso(UrgenciasDatosExtra.Leer(e.DatosExtraJson), AvisoAutoridadMotivo.Violencia))
+            {
+                // S1-fix H-S1-1 (misma guarda que H-R-6): con el aviso a la autoridad ya registrado (un aviso cubre violencia y
+                // conducta suicida) la alerta quedo cerrada por el aviso; guardar casillas o editar el ingreso no la reabre.
+                // Si aun hubiera una abierta, solo se actualiza la causa.
+                var abierta = await db.AlertasClinicas
+                    .Where(a => a.EpisodioId == e.Id && a.Modulo == AlertaModulo.Urgencias && a.Tipo == UrgenciasAlertaTipos.NotificacionObligatoria
+                        && a.Estado != AlertaEstado.Cerrada)
+                    .Select(a => a.Id).FirstOrDefaultAsync(ct);
+                if (abierta != Guid.Empty) await alertas.ActualizarPayloadAsync(db, abierta, cmd.PayloadJson, ct);
+            }
+            else
+            {
+                var r = await alertas.CrearSiNoExisteAsync(db, cmd, ct);
+                if (!r.Creada) await alertas.ActualizarPayloadAsync(db, r.AlertaId, cmd.PayloadJson, ct);
+            }
         }
         else
             // Q2 (Ola 4B): apagar AMBOS flags (captura erronea) cierra la notificacion; el cierre queda auditado.

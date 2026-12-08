@@ -12,6 +12,10 @@ namespace Visal.SuperAdmin.Components.Shared;
 /// </summary>
 public static class PermisoMenu
 {
+    /// <summary>Usuario vinculado a un profesional (claim "profesional_id" con valor), como en el login y en /atencion.</summary>
+    public static bool EsProfesional(ClaimsPrincipal user) =>
+        !string.IsNullOrEmpty(user.FindFirst("profesional_id")?.Value);
+
     /// <summary>Operador de plataforma o admin de agencia: ven todo sin filtrar por permisos.</summary>
     public static bool EsAdminAgencia(ClaimsPrincipal user)
     {
@@ -80,6 +84,10 @@ public sealed class PermisoMenuAttribute : Attribute
 
     /// <summary>Si se indica, el usuario sin permiso se redirige aqui (replace) en vez de ver el aviso.</summary>
     public string? SinPermisoIrA { get; init; }
+
+    /// <summary>IMP-99 (commit C): el usuario sin permiso que tiene claim "profesional_id" se redirige aqui (gana sobre
+    /// <see cref="SinPermisoIrA"/>). Ej. /admision -> /atencion, como el login del profesional.</summary>
+    public string? ProfesionalIrA { get; init; }
 
     public static PermisoMenuAttribute? De(Type? pagina) =>
         pagina is null ? null : (PermisoMenuAttribute?)Attribute.GetCustomAttribute(pagina, typeof(PermisoMenuAttribute), inherit: false);

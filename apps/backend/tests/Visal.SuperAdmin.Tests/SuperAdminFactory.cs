@@ -90,8 +90,9 @@ public sealed class SuperAdminFactory : WebApplicationFactory<Program>, IAsyncLi
     }
 
     /// <summary>Cliente autenticado con los claims del login real; perms separados por coma como en la cookie.</summary>
-    public HttpClient Cliente(Guid tenantId, Guid sucursalId, string perms, Guid? usuarioId = null, string tenantRole = "Advisor") =>
-        ConClaims(SinSesion(), tenantId, sucursalId, perms, usuarioId, tenantRole);
+    public HttpClient Cliente(Guid tenantId, Guid sucursalId, string perms, Guid? usuarioId = null, string tenantRole = "Advisor",
+        Guid? profesionalId = null) =>
+        ConClaims(SinSesion(), tenantId, sucursalId, perms, usuarioId, tenantRole, profesionalId);
 
     /// <summary>IMP-106: mismo host (misma base) con el interruptor de Urgencias apagado, como en PROD.</summary>
     public HttpClient ClienteUrgenciasApagado(Guid tenantId, Guid sucursalId, string perms)
@@ -107,7 +108,8 @@ public sealed class SuperAdminFactory : WebApplicationFactory<Program>, IAsyncLi
 
     private WebApplicationFactory<Program>? _apagado;
 
-    private static HttpClient ConClaims(HttpClient c, Guid tenantId, Guid sucursalId, string perms, Guid? usuarioId, string tenantRole)
+    private static HttpClient ConClaims(HttpClient c, Guid tenantId, Guid sucursalId, string perms, Guid? usuarioId, string tenantRole,
+        Guid? profesionalId = null)
     {
         var claims = new Dictionary<string, string>
         {
@@ -117,6 +119,7 @@ public sealed class SuperAdminFactory : WebApplicationFactory<Program>, IAsyncLi
             ["sucursal_id"] = sucursalId.ToString(),
             ["perms"] = perms,
         };
+        if (profesionalId is { } pid) { claims["profesional_id"] = pid.ToString(); }
         c.DefaultRequestHeaders.Add(Cabecera, Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(claims)));
         return c;
     }

@@ -32,6 +32,10 @@
                         </AuthorizeRouteView>
                         <FocusOnNavigate RouteData="routeData" Selector="h1" />
                     }
+                    else if (gate.ProfesionalIrA is { } destinoProf && PermisoMenu.EsProfesional(auth.User))
+                    {
+                        <IrA Destino="@destinoProf" />
+                    }
                     else if (gate.SinPermisoIrA is { } destino)
                     {
                         <IrA Destino="@destino" />

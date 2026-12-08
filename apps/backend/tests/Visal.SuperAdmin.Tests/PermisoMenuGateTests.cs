@@ -18,7 +18,7 @@ namespace Visal.SuperAdmin.Tests;
 /// <summary>
 /// IMP-99 (H-C2-1): gate de pagina con la MISMA clave y la MISMA regla del menu.
 /// B1: toda pagina con sesion tiene gate [PermisoMenu] o esta en la lista blanca explicita con su motivo.
-/// Host real: sin permiso el router pinta el aviso sin instanciar la pagina; /admision sin "pacientes" va a /mi-perfil;
+/// Host real: sin permiso el router pinta el aviso sin instanciar la pagina; /admision sin "pacientes" va a /atencion si es profesional, si no a /mi-perfil;
 /// Owner/Admin por bypass. B2: la auditoria del guardado de permisos va en la misma transaccion que las filas.
 /// </summary>
 public sealed class PermisoMenuGateTests(SuperAdminFactory fx) : IClassFixture<SuperAdminFactory>
@@ -162,6 +162,20 @@ public sealed class PermisoMenuGateTests(SuperAdminFactory fx) : IClassFixture<S
         Assert.Equal(HttpStatusCode.OK, perfil.StatusCode);
         Assert.Equal(HttpStatusCode.OK, con.StatusCode);
         Assert.DoesNotContain(Aviso, await con.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Admision_sin_pacientes_con_profesional_id_redirige_a_atencion()
+    {
+        var (tenantId, suc) = await fx.NuevoTenantAsync();
+
+        var prof = await fx.Cliente(tenantId, suc, "profesionales", profesionalId: Guid.CreateVersion7()).GetAsync("/admision");
+        var profConPacientes = await fx.Cliente(tenantId, suc, "pacientes,profesionales", profesionalId: Guid.CreateVersion7()).GetAsync("/admision");
+
+        Assert.Equal(HttpStatusCode.Redirect, prof.StatusCode);
+        Assert.EndsWith("/atencion", prof.Headers.Location!.ToString(), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.OK, profConPacientes.StatusCode);
+        Assert.DoesNotContain(Aviso, await profConPacientes.Content.ReadAsStringAsync(), StringComparison.Ordinal);
     }
 
     [Fact]

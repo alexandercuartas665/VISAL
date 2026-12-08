@@ -1,6 +1,6 @@
 @page "/admision"
 @attribute [Authorize]
-@attribute [PermisoMenu("pacientes", SinPermisoIrA = "/mi-perfil")]
+@attribute [PermisoMenu("pacientes", SinPermisoIrA = "/mi-perfil", ProfesionalIrA = "/atencion")]
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
 @using System.Security.Claims
 @using Visal.Application.Tenancy

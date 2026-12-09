@@ -10,7 +10,8 @@ public sealed record CatalogoTipoServicioDto(
     int? LimiteDiasPrimeraSesion = null,
     int? LimiteHorasSesionesSiguientes = null,
     string? PatronCierre = null,
-    int? HorasLimiteCierre = null);
+    int? HorasLimiteCierre = null,
+    bool PermiteDescartarHc = true);
 
 public sealed record GuardarTipoServicioRequest(
     Guid? Id,
@@ -22,7 +23,8 @@ public sealed record GuardarTipoServicioRequest(
     int? LimiteDiasPrimeraSesion = null,
     int? LimiteHorasSesionesSiguientes = null,
     string? PatronCierre = null,
-    int? HorasLimiteCierre = null);
+    int? HorasLimiteCierre = null,
+    bool PermiteDescartarHc = true);
 
 /// <summary>
 /// Catalogo dinamico de modulos / tipos de servicio contratado. Es la fuente

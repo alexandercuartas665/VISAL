@@ -1162,6 +1162,8 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
             // Patron de cierre de HC por tipo (LIBRE/MISMO_DIA/HORAS_ATENCION/OPORTUNIDAD).
             b.Property(x => x.PatronCierre).HasMaxLength(30);
             b.Property(x => x.HorasLimiteCierre);
+            // IMP-110: permitir descartar HC de este tipo (default true en la migracion).
+            b.Property(x => x.PermiteDescartarHc);
             b.HasIndex(x => new { x.TenantId, x.Codigo }).IsUnique();
             b.HasIndex(x => new { x.TenantId, x.Activo, x.Orden });
         });

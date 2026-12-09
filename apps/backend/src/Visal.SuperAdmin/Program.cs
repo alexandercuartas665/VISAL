@@ -161,6 +161,9 @@ if (!app.Environment.IsDevelopment())
     {
         using var scope = app.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<VisalDbContext>();
+        // Las migraciones de DATOS (p. ej. EtlEpisodiosDomiciliariosHomecare) pueden pasar los 30 s por
+        // defecto sobre la base de produccion; sin esto la app no arrancaria. Solo afecta a este contexto.
+        db.Database.SetCommandTimeout(TimeSpan.FromMinutes(15));
         await db.Database.MigrateAsync();
     }
 }

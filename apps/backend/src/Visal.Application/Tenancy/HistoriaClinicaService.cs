@@ -922,11 +922,51 @@ public sealed class HistoriaClinicaService(
         return asigs.Count > 0;
     }
 
+    public async Task<string?> MotivoBloqueoDescartarAsync(Guid id, Guid actor, CancellationToken ct = default)
+    {
+        using var db = dbFactory.Create();
+        return await MotivoBloqueoDescartarAsync(db, id, actor, ct);
+    }
+
+    /// <summary>IMP-110: regla de bloqueo del descarte por tipo de servicio (ver la interfaz).</summary>
+    private async Task<string?> MotivoBloqueoDescartarAsync(IApplicationDbContext db, Guid hcId, Guid actor, CancellationToken ct)
+    {
+        var info = await ResolverTurnoAsigDeHcAsync(db, hcId, ct);
+        if (info is null) { return null; } // HC suelta: sin tipo, sin bloqueo.
+        var cod = (info.Value.Tipo ?? info.Value.Modulo ?? "").Trim().ToUpperInvariant();
+        if (cod.Length == 0) { return null; }
+        // Tolerante al plural del tipo en la asignacion (mismo criterio que el control de cierre).
+        var candidatos = CandidatosCodigoTipo(cod);
+        var tipos = await db.CatalogosTipoServicio.AsNoTracking()
+            .Where(c => candidatos.Contains(c.Codigo.ToUpper()))
+            .Select(c => new { Codigo = c.Codigo.ToUpper(), c.Nombre, c.PermiteDescartarHc })
+            .ToListAsync(ct);
+        var tipo = tipos.OrderBy(c => c.Codigo == cod ? 0 : 1).FirstOrDefault();
+        if (tipo is null || tipo.PermiteDescartarHc) { return null; }
+        // Excepciones: Owner/Admin/plataforma y el permiso del rol (TieneAsync), y el rol "Administrador".
+        if (await PermisosUsuario.TieneAsync(db, actor, PermisosUsuario.DescartarBloqueado, ct)) { return null; }
+        var rolNombre = await (
+            from u in db.TenantUsers.AsNoTracking()
+            join r in db.Roles.AsNoTracking() on u.RolId equals r.Id
+            where u.PlatformUserId == actor
+            select r.Nombre).FirstOrDefaultAsync(ct);
+        if (string.Equals(rolNombre, "Administrador", StringComparison.OrdinalIgnoreCase)) { return null; }
+        return $"El tipo de servicio {tipo.Nombre} no permite descartar historias clinicas. Solicitalo a un administrador.";
+    }
+
     public async Task<bool> DescartarAsync(Guid id, string? motivo, Guid actor, CancellationToken ct = default)
     {
         using var db = dbFactory.Create();
         var e = await db.HistoriasClinicas.FirstOrDefaultAsync(h => h.Id == id, ct);
         if (e is null) { return false; }
+        // IMP-110: el bloqueo por tipo de servicio se valida en el servidor (no solo en el boton). Aplica
+        // al Descartar de Atencion (HC Abierta); la inactivacion de HC Cerradas desde Ordenes Clinicas
+        // (correccion de facturacion, con permiso de reabrir) no cambia.
+        if (e.Estado == HistoriaClinicaEstado.Abierta
+            && await MotivoBloqueoDescartarAsync(db, id, actor, ct) is string bloqueo)
+        {
+            throw new InvalidOperationException(bloqueo);
+        }
         var estadoPrev = e.Estado;
         e.Estado = HistoriaClinicaEstado.Inactiva;
         e.MotivoInactivacion = string.IsNullOrWhiteSpace(motivo) ? null : motivo.Trim();

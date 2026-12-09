@@ -23,7 +23,7 @@ public sealed class CatalogoTipoServicioService(IApplicationDbContextFactory dbF
         return rows
             .OrderBy(r => r.Orden).ThenBy(r => r.Codigo, StringComparer.OrdinalIgnoreCase)
             .Select(r => new CatalogoTipoServicioDto(r.Id, r.Codigo, r.Nombre, r.Orden, r.Activo, r.TipoArchivoRips,
-                r.LimiteDiasPrimeraSesion, r.LimiteHorasSesionesSiguientes, r.PatronCierre, r.HorasLimiteCierre))
+                r.LimiteDiasPrimeraSesion, r.LimiteHorasSesionesSiguientes, r.PatronCierre, r.HorasLimiteCierre, r.PermiteDescartarHc))
             .ToList();
     }
 
@@ -32,7 +32,7 @@ public sealed class CatalogoTipoServicioService(IApplicationDbContextFactory dbF
         using var db = dbFactory.Create();
         var r = await db.CatalogosTipoServicio.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
         return r is null ? null : new CatalogoTipoServicioDto(r.Id, r.Codigo, r.Nombre, r.Orden, r.Activo, r.TipoArchivoRips,
-            r.LimiteDiasPrimeraSesion, r.LimiteHorasSesionesSiguientes, r.PatronCierre, r.HorasLimiteCierre);
+            r.LimiteDiasPrimeraSesion, r.LimiteHorasSesionesSiguientes, r.PatronCierre, r.HorasLimiteCierre, r.PermiteDescartarHc);
     }
 
     public async Task<CatalogoTipoServicioDto> GuardarAsync(GuardarTipoServicioRequest req, Guid actor, CancellationToken ct = default)
@@ -74,9 +74,10 @@ public sealed class CatalogoTipoServicioService(IApplicationDbContextFactory dbF
         {
             throw new InvalidOperationException("El patron 'Horas desde la atencion' requiere las horas maximas.");
         }
+        entity.PermiteDescartarHc = req.PermiteDescartarHc; // IMP-110
         await db.SaveChangesAsync(ct);
         return new CatalogoTipoServicioDto(entity.Id, entity.Codigo, entity.Nombre, entity.Orden, entity.Activo, entity.TipoArchivoRips,
-            entity.LimiteDiasPrimeraSesion, entity.LimiteHorasSesionesSiguientes, entity.PatronCierre, entity.HorasLimiteCierre);
+            entity.LimiteDiasPrimeraSesion, entity.LimiteHorasSesionesSiguientes, entity.PatronCierre, entity.HorasLimiteCierre, entity.PermiteDescartarHc);
     }
 
     public async Task<bool> EliminarAsync(Guid id, Guid actor, CancellationToken ct = default)

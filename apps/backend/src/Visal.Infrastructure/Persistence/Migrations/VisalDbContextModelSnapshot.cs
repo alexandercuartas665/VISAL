@@ -2884,6 +2884,10 @@ namespace Visal.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(30)")
                         .HasColumnName("patron_cierre");
 
+                    b.Property<bool>("PermiteDescartarHc")
+                        .HasColumnType("boolean")
+                        .HasColumnName("permite_descartar_hc");
+
                     b.Property<Guid>("TenantId")
                         .HasColumnType("uuid")
                         .HasColumnName("tenant_id");

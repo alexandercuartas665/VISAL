@@ -21,6 +21,10 @@ public static class PermisosUsuario
     /// solo la genera Owner/Admin.</summary>
     public const string BitacoraIa = "revision.bitacora-ia";
 
+    /// <summary>IMP-110: descartar (inactivar) una HC aunque su tipo de servicio tenga el descarte
+    /// bloqueado en /config/tipos-servicio. Owner/Admin/rol Administrador lo tienen implicito.</summary>
+    public const string DescartarBloqueado = "historias.descartar-bloqueado";
+
     /// <summary>
     /// True si el usuario tiene el permiso <paramref name="modulo"/> (Ver) en su rol, o es
     /// Owner/Admin del tenant. Usuario sin fila en tenant_users (super admin de plataforma o

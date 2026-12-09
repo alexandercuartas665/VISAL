@@ -67,6 +67,11 @@ public class CatalogoTipoServicio : TenantEntity
     /// <summary>Horas maximas entre la fecha de atencion y el registro/cierre de la HC, para
     /// el patron HORAS_ATENCION. Null/0 = sin control.</summary>
     public int? HorasLimiteCierre { get; set; }
+
+    /// <summary>IMP-110: si es false, las HC de asignaciones de este tipo NO se pueden descartar
+    /// (inactivar) desde Atencion, salvo Owner/Admin/rol Administrador/Super Admin o el permiso
+    /// "historias.descartar-bloqueado". Por defecto true (comportamiento historico).</summary>
+    public bool PermiteDescartarHc { get; set; } = true;
 }
 
 /// <summary>Patrones de cierre de HC configurables por tipo de servicio (por agencia).</summary>

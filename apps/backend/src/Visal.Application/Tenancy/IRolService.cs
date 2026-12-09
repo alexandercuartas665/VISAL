@@ -32,6 +32,8 @@ public static class ModuloCatalogo
         new("historias.revisar", "Historias Clinicas - Revisar HC cerradas", "Operacion Clinica"),
         // Permiso final: cerrar el ciclo con ArchivadoOk o Inactivacion. Se pide adicional a
         // historias.revisar. Owner/Admin del tenant y SuperAdmin lo tienen implicito.
+        // IMP-110: descartar una HC aunque su tipo de servicio bloquee el descarte. Owner/Admin/Administrador implicito.
+        new(PermisosUsuario.DescartarBloqueado, "Historias Clinicas - Descartar aun con bloqueo por tipo de servicio", "Operacion Clinica"),
         new("historias.revisar.aprobar_final", "Historias Clinicas - Archivar/Inactivar revision aprobada", "Operacion Clinica"),
         // Capa 20 Ola 2 recortada (doc 3 seccion 22): solicitar acceso de emergencia (break-the-glass). EXPLICITO para
         // todos: ni Owner/Admin ni SuperAdmin lo tienen implicito (el gate es el permiso, no el rol).

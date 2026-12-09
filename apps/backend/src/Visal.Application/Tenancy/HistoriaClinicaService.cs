@@ -1562,7 +1562,7 @@ public sealed class HistoriaClinicaService(
     //     siguientes, la fecha no puede estar mas de N HORAS antes de ahora (backdating).
     //  Si se viola y la HC no esta autorizada para esa fecha (token o solicitud aprobada) ->
     //  RequiereToken. Usuarios con historias.sin-control-cierre (coordinadores) u Owner/Admin
-    //  quedan exentos.
+    //  quedan exentos, igual que los profesionales y servicios excluidos (IMP-113).
     // ─────────────────────────────────────────────────────────────────────────────
 
     private static readonly TimeSpan ControlBogotaOffset = TimeSpan.FromHours(-5);
@@ -1613,7 +1613,7 @@ public sealed class HistoriaClinicaService(
         var candidatos = CandidatosCodigoTipo(cod);
         var lims = await db.CatalogosTipoServicio.AsNoTracking()
             .Where(c => candidatos.Contains(c.Codigo.ToUpper()))
-            .Select(c => new { Codigo = c.Codigo.ToUpper(), c.LimiteDiasPrimeraSesion, c.LimiteHorasSesionesSiguientes, c.PatronCierre, c.HorasLimiteCierre })
+            .Select(c => new { c.Id, Codigo = c.Codigo.ToUpper(), c.LimiteDiasPrimeraSesion, c.LimiteHorasSesionesSiguientes, c.PatronCierre, c.HorasLimiteCierre })
             .ToListAsync(ct);
         var lim = lims.OrderBy(c => c.Codigo == cod ? 0 : 1).FirstOrDefault();
         if (lim is null) { return new ControlFechaAtencionDto(false, null, null, asignacionId, fecha); }
@@ -1671,6 +1671,12 @@ public sealed class HistoriaClinicaService(
         }
 
         if (!viola) { return new ControlFechaAtencionDto(false, unidad, null, asignacionId, fecha); }
+
+        // IMP-113: profesionales y servicios excluidos del control en /config/tipos-servicio.
+        if (await ExcepcionCierreService.AplicaAsync(db, actor, e.ProfesionalId, lim.Id, asignacionId, ct))
+        {
+            return new ControlFechaAtencionDto(false, unidad, null, asignacionId, fecha);
+        }
 
         // Autorizada para esta MISMA fecha (token o solicitud aprobada)?
         var autorizada = e.AutorizacionFechaTokenId != null && e.AutorizacionFechaAutorizada == fecha;

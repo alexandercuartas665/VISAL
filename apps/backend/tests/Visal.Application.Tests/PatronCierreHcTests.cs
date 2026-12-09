@@ -354,5 +354,122 @@ public sealed class PatronCierreHcTests
         Assert.Equal("Token", o.Origen);
         Assert.Contains("<u>solo</u>", o.Html);
     }
-}
 
+    // ---- IMP-113: excepciones (profesionales / servicios) al control por dias u horas ----
+
+    private static readonly DateTimeOffset Vieja = Ahora.AddDays(-10);
+
+    private static ExcepcionCierreService ExcSvc(VisalDbContext ctx) =>
+        new(Factory(ctx), new FakeTenantContext { TenantId = Tenant }, new NoopAudit());
+
+    private static CambiosExcepcionesCierre Cambios(Guid[]? profs = null, string[]? cups = null, Guid[]? quitaProfs = null, string[]? quitaCups = null) =>
+        new(profs ?? [], quitaProfs ?? [], (cups ?? []).Select(c => new ExcepcionServicioDto(c, "SERVICIO")).ToList(), quitaCups ?? []);
+
+    private static async Task<Guid> SembrarProfesionalAsync(VisalDbContext ctx, string doc)
+    {
+        var p = new Profesional { TenantId = Tenant, NumeroDocumento = doc, NombreCompleto = "PROF " + doc };
+        ctx.Profesionales.Add(p);
+        await ctx.SaveChangesAsync();
+        return p.Id;
+    }
+
+    private static async Task<Guid> TipoAsync(VisalDbContext ctx, string codigo) =>
+        (await ctx.CatalogosTipoServicio.SingleAsync(t => t.Codigo == codigo)).Id;
+
+    [Fact]
+    public async Task Profesional_excluido_no_se_bloquea_en_ningun_tipo_y_al_quitarlo_vuelve()
+    {
+        await using var ctx = NewCtx();
+        var enf = await SembrarHcAsync(ctx, "ENFERMERIA", Vieja, "ENFERMERIA", PatronCierreHc.MismoDia);
+        var ter = await SembrarHcAsync(ctx, "TERAPIAS", Vieja, "TERAPIA", PatronCierreHc.HorasAtencion, horas: 24);
+        var excluido = await SembrarProfesionalAsync(ctx, "1");
+        var normal = await SembrarProfesionalAsync(ctx, "2");
+        foreach (var h in ctx.HistoriasClinicas) { h.ProfesionalId = excluido; }
+        await ctx.SaveChangesAsync();
+        var actor = await SembrarUsuarioAsync(ctx, permiso: null);
+        Assert.True((await HcSvc(ctx).EvaluarControlFechaAsync(ter, actor)).RequiereToken);
+
+        // Se agrega desde el tipo ENFERMERIA y vale tambien en TERAPIA.
+        var tipo = await TipoAsync(ctx, "ENFERMERIA");
+        await ExcSvc(ctx).GuardarAsync(tipo, Cambios(profs: [excluido]), actor);
+        Assert.False((await HcSvc(ctx).EvaluarControlFechaAsync(enf, actor)).RequiereToken);
+        Assert.False((await HcSvc(ctx).EvaluarControlFechaAsync(ter, actor)).RequiereToken);
+
+        // La HC de otro profesional se sigue bloqueando...
+        (await ctx.HistoriasClinicas.SingleAsync(h => h.Id == ter)).ProfesionalId = normal;
+        await ctx.SaveChangesAsync();
+        Assert.True((await HcSvc(ctx).EvaluarControlFechaAsync(ter, actor)).RequiereToken);
+        // ...salvo que quien actua sea el excluido (usuario vinculado a su ficha).
+        (await ctx.TenantUsers.SingleAsync(u => u.PlatformUserId == actor)).ProfesionalId = excluido;
+        await ctx.SaveChangesAsync();
+        Assert.False((await HcSvc(ctx).EvaluarControlFechaAsync(ter, actor)).RequiereToken);
+
+        await ExcSvc(ctx).GuardarAsync(tipo, Cambios(quitaProfs: [excluido]), actor);
+        Assert.True((await HcSvc(ctx).EvaluarControlFechaAsync(enf, actor)).RequiereToken);
+    }
+
+    [Fact]
+    public async Task Servicio_excluido_por_cup_solo_en_su_tipo()
+    {
+        await using var ctx = NewCtx();
+        var enf = await SembrarHcAsync(ctx, "ENFERMERIA", Vieja, "ENFERMERIA", PatronCierreHc.MismoDia);
+        var ter = await SembrarHcAsync(ctx, "TERAPIA", Vieja, "TERAPIA", PatronCierreHc.MismoDia);
+        foreach (var a in ctx.Asignaciones) { a.CodigoRips = "F891842"; }
+        await ctx.SaveChangesAsync();
+
+        var tipo = await TipoAsync(ctx, "ENFERMERIA");
+        await ExcSvc(ctx).GuardarAsync(tipo, Cambios(cups: ["890105"]), Guid.NewGuid());
+        Assert.True((await HcSvc(ctx).EvaluarControlFechaAsync(enf)).RequiereToken); // otro CUP
+
+        // El sufijo de modalidad d/f y las minusculas no importan.
+        await ExcSvc(ctx).GuardarAsync(tipo, Cambios(cups: ["f891842d"]), Guid.NewGuid());
+        Assert.False((await HcSvc(ctx).EvaluarControlFechaAsync(enf)).RequiereToken);
+        Assert.True((await HcSvc(ctx).EvaluarControlFechaAsync(ter)).RequiereToken);
+
+        await ExcSvc(ctx).GuardarAsync(tipo, Cambios(quitaCups: ["F891842"]), Guid.NewGuid());
+        Assert.True((await HcSvc(ctx).EvaluarControlFechaAsync(enf)).RequiereToken);
+    }
+
+    [Fact]
+    public async Task Servicio_excluido_alcanza_asignaciones_sin_cup_por_su_contrato()
+    {
+        await using var ctx = NewCtx();
+        var hc = await SembrarHcAsync(ctx, "ENFERMERIA", Vieja, "ENFERMERIA", PatronCierreHc.MismoDia);
+        var sc = new ServicioContrato { TenantId = Tenant, ContratoId = Guid.NewGuid(), CodigoServicio = "890105f" };
+        ctx.ServiciosContrato.Add(sc);
+        (await ctx.Asignaciones.SingleAsync()).ServicioId = sc.Id.ToString();
+        await ctx.SaveChangesAsync();
+
+        await ExcSvc(ctx).GuardarAsync(await TipoAsync(ctx, "ENFERMERIA"), Cambios(cups: ["890105"]), Guid.NewGuid());
+        Assert.False((await HcSvc(ctx).EvaluarControlFechaAsync(hc)).RequiereToken);
+    }
+
+    [Fact]
+    public async Task Excepciones_no_se_duplican_y_el_buscador_junta_los_nombres_del_cup()
+    {
+        await using var ctx = NewCtx();
+        await SembrarHcAsync(ctx, "ENFERMERIA", Vieja, "ENFERMERIA", PatronCierreHc.MismoDia);
+        var p = await SembrarProfesionalAsync(ctx, "1");
+        ctx.ServiciosContrato.Add(new ServicioContrato { TenantId = Tenant, ContratoId = Guid.NewGuid(), CodigoServicio = "890101d", Descripcion = "VISITA  MEDICA" });
+        ctx.ServiciosContrato.Add(new ServicioContrato { TenantId = Tenant, ContratoId = Guid.NewGuid(), CodigoServicio = "890101", Descripcion = "ATENCION DOMICILIARIA" });
+        await ctx.SaveChangesAsync();
+        var svc = ExcSvc(ctx);
+        var tipo = await TipoAsync(ctx, "ENFERMERIA");
+
+        await svc.GuardarAsync(tipo, Cambios([p, p, Guid.NewGuid()], ["890101", "890101f"]), Guid.NewGuid());
+        await svc.GuardarAsync(tipo, Cambios([p], ["890101"]), Guid.NewGuid());
+        Assert.Equal(2, await ctx.ExcepcionesCierreHc.CountAsync()); // el id desconocido se descarta
+
+        var lista = await svc.ListarAsync(tipo);
+        Assert.Equal(p, Assert.Single(lista.Profesionales).ProfesionalId);
+        Assert.Equal("890101", Assert.Single(lista.Servicios).Cup);
+        // Otro tipo: ve los profesionales (comunes), no los servicios.
+        var otro = await svc.ListarAsync(null);
+        Assert.Single(otro.Profesionales);
+        Assert.Empty(otro.Servicios);
+
+        var cup = Assert.Single((await svc.ListarDisponiblesAsync()).Servicios, x => x.Cup == "890101");
+        Assert.Contains("VISITA MEDICA", cup.Busqueda);
+        Assert.Contains("ATENCION DOMICILIARIA", cup.Busqueda);
+    }
+}

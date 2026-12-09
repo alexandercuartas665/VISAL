@@ -6,6 +6,7 @@
 @using Visal.Application.Tenancy
 @using Visal.Domain.Entities
 @inject ICatalogoTipoServicioService Svc
+@inject IExcepcionCierreService ExcSvc
 @inject IJSRuntime JS
 
 <PageTitle>Tipos de servicio - Visal</PageTitle>
@@ -107,13 +108,81 @@
 @if (_modalOpen)
 {
     <div class="cie-backdrop" @onclick="Cerrar"></div>
-    <div class="cie-modal" style="width:520px; max-width:95vw;">
+    <div class="cie-modal" style="width:620px; max-width:95vw;">
         <div class="cie-modal-h">
             <h3>@(_editId is null ? "Nuevo tipo de servicio" : "Editar tipo de servicio")</h3>
             <button class="cie-modal-close" @onclick="Cerrar">&times;</button>
         </div>
-        <div class="cie-modal-body">
-            <div class="ase-form">
+        @* IMP-113: excepciones al bloqueo por dias/horas, en pestanas del mismo modal. *@
+        <div class="ts-tabs">
+            <button type="button" class="ts-tab @(_tab == TabGeneral ? "on" : "")" @onclick="() => _tab = TabGeneral">General</button>
+            <button type="button" class="ts-tab @(_tab == TabProfesionales ? "on" : "")" @onclick="() => IrAExcepcionesAsync(TabProfesionales)">Profesionales excluidos @if (_excProfs.Count > 0) { <span class="ts-tab-n">@_excProfs.Count</span> }</button>
+            <button type="button" class="ts-tab @(_tab == TabServicios ? "on" : "")" @onclick="() => IrAExcepcionesAsync(TabServicios)">Servicios excluidos @if (_excServs.Count > 0) { <span class="ts-tab-n">@_excServs.Count</span> }</button>
+        </div>
+        <div class="cie-modal-body ts-body">
+            @if (_tab != TabGeneral && _fPatron == PatronCierreHc.Libre)
+            {
+                <div class="ts-aviso">Este tipo est&aacute; en patr&oacute;n <b>Libre</b>: hoy no bloquea a nadie. Las excepciones se guardan y empiezan a contar cuando elijas un patr&oacute;n en la pesta&ntilde;a General.</div>
+            }
+            @if (_tab == TabProfesionales)
+            {
+                <p class="ts-nota">A estos profesionales no se les bloquea la historia por d&iacute;as u horas. <b>Vale para todos los tipos de servicio</b>, no solo para este.</p>
+                <input class="form-control form-control-sm" placeholder="Escribe el nombre o el documento del profesional..."
+                       @bind="_qProf" @bind:event="oninput" />
+                @if (_qProf.Trim().Length >= 2)
+                {
+                    var hallados = ProfesionalesHallados();
+                    <div class="ts-sug">
+                        @if (_disponibles is null) { <div class="ts-vacio">Cargando...</div> }
+                        else if (hallados.Count == 0) { <div class="ts-vacio">Sin coincidencias.</div> }
+                        @foreach (var x in hallados.Take(MaxSugerencias))
+                        {
+                            <button type="button" class="ts-op" @key="x.ProfesionalId" @onclick="() => AgregarProfesional(x)"><span>@x.Nombre</span><span class="ts-op-id">@x.Documento</span></button>
+                        }
+                        @if (hallados.Count > MaxSugerencias) { <div class="ts-vacio">Hay @(hallados.Count - MaxSugerencias) m&aacute;s: sigue escribiendo para afinar.</div> }
+                    </div>
+                }
+                <div class="ts-lista">
+                    @if (_excProfs.Count == 0) { <div class="ts-vacio">Ning&uacute;n profesional excluido.</div> }
+                    @foreach (var x in _excProfs)
+                    {
+                        <div class="ts-item" @key="x.ProfesionalId">
+                            <span>@x.Nombre <span class="ts-op-id">@x.Documento</span></span>
+                            <button type="button" class="btn btn-link btn-sm text-danger" title="Quitar de la lista" @onclick="() => _excProfs.Remove(x)">&times;</button>
+                        </div>
+                    }
+                </div>
+            }
+            else if (_tab == TabServicios)
+            {
+                <p class="ts-nota">A estos servicios no se les aplica el bloqueo de <b>este tipo</b>. Se excluye el CUP completo, en todos los contratos.</p>
+                <input class="form-control form-control-sm" placeholder="Escribe el CUP o el nombre del servicio..."
+                       @bind="_qServ" @bind:event="oninput" />
+                @if (_qServ.Trim().Length >= 2)
+                {
+                    var hallados = ServiciosHallados();
+                    <div class="ts-sug">
+                        @if (_disponibles is null) { <div class="ts-vacio">Cargando...</div> }
+                        else if (hallados.Count == 0) { <div class="ts-vacio">Sin coincidencias.</div> }
+                        @foreach (var x in hallados.Take(MaxSugerencias))
+                        {
+                            <button type="button" class="ts-op" @key="x.Cup" @onclick="() => AgregarServicio(x)"><span>@x.Nombre</span><span class="ts-op-id">@x.Cup</span></button>
+                        }
+                        @if (hallados.Count > MaxSugerencias) { <div class="ts-vacio">Hay @(hallados.Count - MaxSugerencias) m&aacute;s: sigue escribiendo para afinar.</div> }
+                    </div>
+                }
+                <div class="ts-lista">
+                    @if (_excServs.Count == 0) { <div class="ts-vacio">Ning&uacute;n servicio excluido en este tipo.</div> }
+                    @foreach (var x in _excServs)
+                    {
+                        <div class="ts-item" @key="x.Cup">
+                            <span><span class="ts-op-id">@x.Cup</span> @x.Nombre</span>
+                            <button type="button" class="btn btn-link btn-sm text-danger" title="Quitar de la lista" @onclick="() => _excServs.Remove(x)">&times;</button>
+                        </div>
+                    }
+                </div>
+            }
+            <div class="ase-form" style="@(_tab == TabGeneral ? "" : "display:none")">
                 <div class="ase-f">
                     <label>Codigo * <small class="text-muted">(unico, MAYUSCULAS, sin tildes)</small></label>
                     <input class="form-control form-control-sm mono" @bind="_fCodigo"
@@ -207,6 +276,21 @@
     .ts-limites-grid .ase-f small { display: block; line-height: 1.2; margin-top: 2px; }
     .ts-lim-chip { display: inline-block; font-size: 11px; background: #eef2ff; color: #3730a3; border-radius: 6px; padding: 1px 6px; margin: 1px; white-space: nowrap; }
 
+    .ts-tabs { display: flex; gap: 4px; padding: 8px 18px 0; border-bottom: 1px solid #e2e8f0; overflow-x: auto; flex-shrink: 0; }
+    .ts-tab { background: none; border: none; border-bottom: 2px solid transparent; padding: 6px 10px; font-size: 13px; color: #64748b; white-space: nowrap; cursor: pointer; }
+    .ts-tab.on { color: #1d4ed8; border-bottom-color: #1d4ed8; font-weight: 600; }
+    .ts-tab-n { background: #eef2ff; color: #3730a3; border-radius: 9px; padding: 0 6px; font-size: 11px; margin-left: 2px; }
+    .ts-body { min-height: 320px; }
+    .ts-nota { font-size: 12.5px; color: #475569; margin: 0 0 8px; }
+    .ts-aviso { font-size: 12.5px; background: #fffbeb; border: 1px solid #fde68a; color: #92400e; border-radius: 8px; padding: 8px 10px; margin-bottom: 10px; }
+    .ts-sug { border: 1px solid #cbd5e1; border-radius: 8px; margin-top: 4px; max-height: 220px; overflow: auto; }
+    .ts-op { display: flex; justify-content: space-between; gap: 10px; width: 100%; text-align: left; background: #fff; border: none; border-bottom: 1px solid #f1f5f9; padding: 6px 10px; font-size: 12.5px; color: #0f172a; cursor: pointer; }
+    .ts-op:hover, .ts-op:focus { background: #eff6ff; }
+    .ts-op-id { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11.5px; color: #64748b; white-space: nowrap; }
+    .ts-lista { margin-top: 12px; }
+    .ts-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; border: 1px solid #e2e8f0; border-radius: 8px; padding: 3px 4px 3px 10px; margin-bottom: 4px; font-size: 12.5px; background: #f8fafc; }
+    .ts-vacio { font-size: 12px; color: #94a3b8; padding: 6px 10px; }
+
     /* Modal styles copiados de RelacionesFormularios (los estilos scoped no
        se comparten entre paginas). */
     .cie-backdrop { position: fixed; inset: 0; background: rgba(15,23,42,.45); z-index: 1050; }
@@ -247,6 +331,62 @@
     private int? _fHorasCierre;
     private string? _modalError;
 
+    // IMP-113: excepciones al bloqueo por dias/horas. Se guardan con el boton Guardar del modal.
+    private const string TabGeneral = "gen", TabProfesionales = "prof", TabServicios = "serv";
+    private const int MaxSugerencias = 12;
+    private string _tab = TabGeneral;
+    private string _qProf = "", _qServ = "";
+    private ExcepcionesCierreDto? _disponibles;
+    private bool _cargandoDisponibles;
+    private ExcepcionesCierreDto _excOriginal = new(Array.Empty<ExcepcionProfesionalDto>(), Array.Empty<ExcepcionServicioDto>());
+    private List<ExcepcionProfesionalDto> _excProfs = new();
+    private List<ExcepcionServicioDto> _excServs = new();
+
+    private async Task CargarExcepcionesAsync(Guid? tipoId)
+    {
+        _tab = TabGeneral; _qProf = _qServ = "";
+        _excOriginal = await ExcSvc.ListarAsync(tipoId);
+        _excProfs = _excOriginal.Profesionales.ToList();
+        _excServs = _excOriginal.Servicios.ToList();
+    }
+
+    /// <summary>La lista del autocompletado se carga al entrar a la pestana, para no demorar el modal.</summary>
+    private async Task IrAExcepcionesAsync(string tab)
+    {
+        _tab = tab;
+        if (_disponibles is not null || _cargandoDisponibles) { return; }
+        _cargandoDisponibles = true;
+        try { _disponibles = await ExcSvc.ListarDisponiblesAsync(); }
+        catch (Exception ex) { _modalError = ex.Message; }
+        finally { _cargandoDisponibles = false; }
+    }
+
+    /// <summary>Sin tildes y en minusculas; el texto buscado se parte en palabras y deben estar todas.</summary>
+    private static string Plano(string s) => new(s.Normalize(System.Text.NormalizationForm.FormD)
+        .Where(c => System.Globalization.CharUnicodeInfo.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.NonSpacingMark)
+        .Select(char.ToLowerInvariant).ToArray());
+
+    private static bool Coincide(string texto, string q)
+    {
+        var t = Plano(texto);
+        return Plano(q).Split(' ', StringSplitOptions.RemoveEmptyEntries).All(t.Contains);
+    }
+
+    private List<ExcepcionProfesionalDto> ProfesionalesHallados() => (_disponibles?.Profesionales ?? Array.Empty<ExcepcionProfesionalDto>())
+        .Where(p => _excProfs.All(x => x.ProfesionalId != p.ProfesionalId) && Coincide(p.Nombre + " " + p.Documento, _qProf)).ToList();
+
+    private List<ExcepcionServicioDto> ServiciosHallados() => (_disponibles?.Servicios ?? Array.Empty<ExcepcionServicioDto>())
+        .Where(s => _excServs.All(x => x.Cup != s.Cup) && Coincide(s.Cup + " " + s.Busqueda, _qServ)).ToList();
+
+    private void AgregarProfesional(ExcepcionProfesionalDto p) { _excProfs.Add(p); _qProf = ""; }
+    private void AgregarServicio(ExcepcionServicioDto s) { _excServs.Add(s); _qServ = ""; }
+
+    private CambiosExcepcionesCierre CambiosExcepciones() => new(
+        _excProfs.Select(p => p.ProfesionalId).Except(_excOriginal.Profesionales.Select(p => p.ProfesionalId)).ToList(),
+        _excOriginal.Profesionales.Select(p => p.ProfesionalId).Except(_excProfs.Select(p => p.ProfesionalId)).ToList(),
+        _excServs.Where(s => _excOriginal.Servicios.All(o => o.Cup != s.Cup)).ToList(),
+        _excOriginal.Servicios.Select(s => s.Cup).Except(_excServs.Select(s => s.Cup)).ToList());
+
     protected override async Task OnInitializedAsync()
     {
         await CargarAsync();
@@ -259,7 +399,7 @@
         catch (Exception ex) { _error = ex.Message; }
     }
 
-    private void Nuevo()
+    private async Task Nuevo()
     {
         _editId = null; _modalError = null;
         _fCodigo = ""; _fNombre = "";
@@ -269,10 +409,16 @@
         _fLimiteDias = null; _fLimiteHoras = null;
         _fPatron = PatronCierreHc.Libre; _fHorasCierre = null;
         _fPermiteDescartar = true;
-        _modalOpen = true;
+        await AbrirModalAsync(null);
     }
 
-    private void Editar(CatalogoTipoServicioDto r)
+    private async Task AbrirModalAsync(Guid? tipoId)
+    {
+        try { await CargarExcepcionesAsync(tipoId); _modalOpen = true; }
+        catch (Exception ex) { _error = ex.Message; }
+    }
+
+    private async Task Editar(CatalogoTipoServicioDto r)
     {
         _editId = r.Id; _modalError = null;
         _fCodigo = r.Codigo; _fNombre = r.Nombre; _fOrden = r.Orden; _fActivo = r.Activo;
@@ -282,7 +428,7 @@
         _fPatron = PatronCierreHc.Efectivo(r.PatronCierre, r.LimiteDiasPrimeraSesion, r.LimiteHorasSesionesSiguientes);
         _fHorasCierre = r.HorasLimiteCierre;
         _fPermiteDescartar = r.PermiteDescartarHc;
-        _modalOpen = true;
+        await AbrirModalAsync(r.Id);
     }
 
     private void Cerrar() => _modalOpen = false;
@@ -298,8 +444,11 @@
             var actor = await ActorAsync();
             var req = new GuardarTipoServicioRequest(_editId, _fCodigo, _fNombre, _fOrden, _fActivo, _fTipoArchivoRips,
                 _fLimiteDias, _fLimiteHoras, _fPatron, _fHorasCierre, _fPermiteDescartar);
-            await Svc.GuardarAsync(req, actor);
-            _ok = _editId is null ? "Tipo creado." : "Tipo actualizado.";
+            var guardado = await Svc.GuardarAsync(req, actor);
+            var eraNuevo = _editId is null;
+            _editId = guardado.Id; // si fallan las excepciones, reintentar no crea el tipo dos veces
+            await ExcSvc.GuardarAsync(guardado.Id, CambiosExcepciones(), actor);
+            _ok = eraNuevo ? "Tipo creado." : "Tipo actualizado.";
             _modalOpen = false;
             await CargarAsync();
         }

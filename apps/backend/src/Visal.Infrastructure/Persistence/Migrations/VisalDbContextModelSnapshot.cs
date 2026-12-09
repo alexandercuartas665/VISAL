@@ -4931,6 +4931,73 @@ namespace Visal.Infrastructure.Persistence.Migrations
                     b.ToTable("evolution_master_configs", (string)null);
                 });
 
+            modelBuilder.Entity("Visal.Domain.Entities.ExcepcionCierreHc", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by");
+
+                    b.Property<string>("Cup")
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)")
+                        .HasColumnName("cup");
+
+                    b.Property<Guid?>("ProfesionalId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("profesional_id");
+
+                    b.Property<string>("ServicioNombre")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)")
+                        .HasColumnName("servicio_nombre");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<Guid?>("TipoServicioId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tipo_servicio_id");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<Guid?>("UpdatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("updated_by");
+
+                    b.HasKey("Id")
+                        .HasName("pk_excepciones_cierre_hc");
+
+                    b.HasIndex("ProfesionalId")
+                        .HasDatabaseName("ix_excepciones_cierre_hc_profesional_id");
+
+                    b.HasIndex("TipoServicioId")
+                        .HasDatabaseName("ix_excepciones_cierre_hc_tipo_servicio_id");
+
+                    b.HasIndex("TenantId", "ProfesionalId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_excepciones_cierre_hc_tenant_id_profesional_id")
+                        .HasFilter("profesional_id IS NOT NULL");
+
+                    b.HasIndex("TenantId", "TipoServicioId", "Cup")
+                        .IsUnique()
+                        .HasDatabaseName("ix_excepciones_cierre_hc_tenant_id_tipo_servicio_id_cup")
+                        .HasFilter("cup IS NOT NULL");
+
+                    b.ToTable("excepciones_cierre_hc", (string)null);
+                });
+
             modelBuilder.Entity("Visal.Domain.Entities.FacturacionSnapshot", b =>
                 {
                     b.Property<Guid>("Id")
@@ -16401,6 +16468,25 @@ namespace Visal.Infrastructure.Persistence.Migrations
                     b.Navigation("Episodio");
 
                     b.Navigation("Location");
+                });
+
+            modelBuilder.Entity("Visal.Domain.Entities.ExcepcionCierreHc", b =>
+                {
+                    b.HasOne("Visal.Domain.Entities.Profesional", "Profesional")
+                        .WithMany()
+                        .HasForeignKey("ProfesionalId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .HasConstraintName("fk_excepciones_cierre_hc_profesionales_profesional_id");
+
+                    b.HasOne("Visal.Domain.Entities.CatalogoTipoServicio", "TipoServicio")
+                        .WithMany()
+                        .HasForeignKey("TipoServicioId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .HasConstraintName("fk_excepciones_cierre_hc_catalogos_tipo_servicio_tipo_servicio");
+
+                    b.Navigation("Profesional");
+
+                    b.Navigation("TipoServicio");
                 });
 
             modelBuilder.Entity("Visal.Domain.Entities.FacturacionSnapshot", b =>

@@ -132,6 +132,7 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
     public DbSet<NovedadProfesional> NovedadesProfesional => Set<NovedadProfesional>();
     public DbSet<ProfesionalServicio> ProfesionalServicios => Set<ProfesionalServicio>();
     public DbSet<CatalogoTipoServicio> CatalogosTipoServicio => Set<CatalogoTipoServicio>();
+    public DbSet<ExcepcionCierreHc> ExcepcionesCierreHc => Set<ExcepcionCierreHc>();
     public DbSet<AutorizacionToken> AutorizacionTokens => Set<AutorizacionToken>();
     public DbSet<AutorizacionConcepto> AutorizacionConceptos => Set<AutorizacionConcepto>();
     public DbSet<AutorizacionSolicitud> AutorizacionSolicitudes => Set<AutorizacionSolicitud>();
@@ -1226,6 +1227,18 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
             b.HasIndex(x => new { x.TenantId, x.RevisionClinicaId });
             b.HasIndex(x => x.HistoriaClinicaId);
             b.HasIndex(x => new { x.TenantId, x.CreatedAt });
+        });
+
+        // IMP-113: excepciones (profesional o servicio) al control de cierre por dias/horas.
+        modelBuilder.Entity<ExcepcionCierreHc>(b =>
+        {
+            b.ToTable("excepciones_cierre_hc");
+            b.Property(x => x.Cup).HasMaxLength(60);
+            b.Property(x => x.ServicioNombre).HasMaxLength(300);
+            b.HasOne(x => x.Profesional).WithMany().HasForeignKey(x => x.ProfesionalId).OnDelete(DeleteBehavior.Cascade);
+            b.HasOne(x => x.TipoServicio).WithMany().HasForeignKey(x => x.TipoServicioId).OnDelete(DeleteBehavior.Cascade);
+            b.HasIndex(x => new { x.TenantId, x.ProfesionalId }).IsUnique().HasFilter("profesional_id IS NOT NULL");
+            b.HasIndex(x => new { x.TenantId, x.TipoServicioId, x.Cup }).IsUnique().HasFilter("cup IS NOT NULL");
         });
 
         modelBuilder.Entity<TenantUserTipoCoordinado>(b =>

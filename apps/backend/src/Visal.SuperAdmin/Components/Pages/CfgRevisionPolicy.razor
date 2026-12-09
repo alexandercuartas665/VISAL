@@ -8,6 +8,7 @@
 @inject IRevisionPolicyService Svc
 @inject IAiUsageService UsageSvc
 @inject Visal.Application.Tenancy.IFormDefinitionService FormsSvc
+@inject ISucursalService SucursalSvc
 
 <PageTitle>Politica de Revision Clinica - Visal</PageTitle>
 
@@ -296,10 +297,15 @@ else if (_policy is not null)
                     <small class="rp-help-sm">Los formatos marcados nunca pasan por el agente: ni al cerrar la historia, ni en &quot;Revisar con agente&quot; de &Oacute;rdenes Cl&iacute;nicas (no gastan tokens). La exclusi&oacute;n gana sobre la lista de arriba.</small>
                 </div>
                 <div class="rp-field rp-field-full">
-                    <label>Tipos de servicio que se auditan (@(_tiposSel.Count == 0 ? "todos" : _tiposSel.Count.ToString())) y modo de cada uno</label>
+                    <label>Tipos de servicio que se auditan (@(_tiposSel.Count == 0 ? "todos" : _tiposSel.Count.ToString())), sedes y modo de cada uno</label>
+                    <div class="rp-tipos-wrap">
                     <table class="rp-tipos">
                         <thead>
-                            <tr><th>Tipo de servicio</th><th>Modo</th><th>M&aacute;ximo de intentos</th></tr>
+                            <tr>
+                                <th>Tipo de servicio</th>
+                                <th>Sedes activas</th>
+                                <th>Modo</th><th>M&aacute;ximo de intentos</th>
+                            </tr>
                         </thead>
                         <tbody>
                             @foreach (var t in TiposServicio)
@@ -314,6 +320,22 @@ else if (_policy is not null)
                                                    @onchange="e => ToggleTipo(t, e.Value is bool b && b)" />
                                             <span>@t</span>
                                         </label>
+                                    </td>
+                                    <td>
+                                        <div class="rp-sedes">
+                                            @foreach (var s in _sedes)
+                                            {
+                                                <label class="rp-fmt">
+                                                    <input type="checkbox" checked="@SedeActiva(t, s.Id)" disabled="@(!auditado)"
+                                                           @onchange="e => ToggleSede(t, s.Id, e.Value is bool b && b)" />
+                                                    <span>@s.Nombre</span>
+                                                </label>
+                                            }
+                                        </div>
+                                        @if (auditado && _sedesTipo.TryGetValue(t, out var sel) && sel.Count == 0)
+                                        {
+                                            <span class="rp-sedes-aviso">Sin sedes: no se audita.</span>
+                                        }
                                     </td>
                                     <td>
                                         <select class="form-select form-select-sm" disabled="@(!auditado)"
@@ -338,9 +360,13 @@ else if (_policy is not null)
                             }
                         </tbody>
                     </table>
+                    </div>
                     <small class="rp-help-sm">Tipo de la asignaci&oacute;n con que se coordin&oacute; la historia. Ninguno marcado = todos.
                         Con alguno marcado, las historias creadas por fuera de Coordinaci&oacute;n (sin asignaci&oacute;n) no se auditan.
                         Si tambi&eacute;n hay formatos marcados, la historia debe cumplir ambos.</small>
+                    <small class="rp-help-sm"><b>Sedes activas:</b> cuenta la sede de atenci&oacute;n del paciente. En una sede sin marcar, la
+                        historia se cierra normal: no aparece el auditor ni se gastan tokens. En &Oacute;rdenes Cl&iacute;nicas se puede seguir
+                        usando &quot;Revisar con agente&quot;.</small>
                     <small class="rp-help-sm"><b>Bloqueante:</b> si el auditor rechaza, la historia NO se cierra; el profesional corrige y
                         vuelve a intentar. Al llegar al m&aacute;ximo de rechazos debe pedir autorizaci&oacute;n (m&oacute;dulo Autorizaciones,
                         tab Solicitudes); si el coordinador la rechaza, recibe una nueva ronda de intentos. Si la IA no responde a tiempo
@@ -376,7 +402,10 @@ else if (_policy is not null)
     .rp-actions { display:flex; justify-content:flex-end; padding:14px 0; }
     .rp-fmt-list { max-height:220px; overflow-y:auto; border:1px solid #e5e7eb; border-radius:6px; padding:6px 8px; margin-top:6px; }
     .rp-field-full { grid-column:1 / -1; }
-    .rp-tipos { width:100%; max-width:640px; border-collapse:collapse; margin:6px 0 8px; font-size:12px; }
+    .rp-tipos-wrap { overflow-x:auto; }
+    .rp-sedes { display:flex; flex-wrap:wrap; gap:2px 14px; }
+    .rp-sedes-aviso { color:#b45309; font-size:11.5px; }
+    .rp-tipos { width:100%; max-width:980px; border-collapse:collapse; margin:6px 0 8px; font-size:12px; }
     .rp-tipos th { text-align:left; font-weight:600; color:#475569; padding:4px 8px; border-bottom:1px solid #e5e7eb; }
     .rp-tipos td { padding:4px 8px; border-bottom:1px solid #f1f5f9; vertical-align:middle; }
     .rp-tipos select { max-width:160px; }
@@ -469,6 +498,10 @@ else if (_policy is not null)
             _excluidosSel = new HashSet<string>(dto.AuditoriaIaFormatosExcluidos ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
             _tiposSel = new HashSet<string>(dto.AuditoriaIaTiposServicio ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
             _bloqueo = new Dictionary<string, int>(dto.AuditoriaIaBloqueo ?? new Dictionary<string, int>(), StringComparer.OrdinalIgnoreCase);
+            _sedesTipo = (dto.AuditoriaIaSedes ?? new Dictionary<string, IReadOnlyList<Guid>>())
+                .ToDictionary(s => s.Key, s => s.Value.ToHashSet(), StringComparer.OrdinalIgnoreCase);
+            _sedes = (await SucursalSvc.ListAsync(soloActivas: true))
+                .OrderBy(s => s.Nombre, StringComparer.OrdinalIgnoreCase).ToList();
             try
             {
                 // Formatos clinicos activos (sin las ordenes ni escalas/consentimientos). IMP-06 (Capa 8 Ola 2B):
@@ -512,6 +545,24 @@ else if (_policy is not null)
         if (marcado) { _tiposSel.Add(tipo); } else { _tiposSel.Remove(tipo); }
     }
 
+    // IMP-114: sedes activas por tipo de servicio. Tipo ausente = todas las sedes.
+    private List<SucursalDto> _sedes = new();
+    private Dictionary<string, HashSet<Guid>> _sedesTipo = new(StringComparer.OrdinalIgnoreCase);
+
+    private bool SedeActiva(string tipo, Guid sedeId) => !_sedesTipo.TryGetValue(tipo, out var sel) || sel.Contains(sedeId);
+
+    private void ToggleSede(string tipo, Guid sedeId, bool marcado)
+    {
+        if (!_sedesTipo.TryGetValue(tipo, out var sel))
+        {
+            sel = _sedes.Select(s => s.Id).ToHashSet();
+            _sedesTipo[tipo] = sel;
+        }
+        if (marcado) { sel.Add(sedeId); } else { sel.Remove(sedeId); }
+        // Todas marcadas = sin restriccion (una sede nueva tambien entra).
+        if (_sedes.All(s => sel.Contains(s.Id))) { _sedesTipo.Remove(tipo); }
+    }
+
     // Tipos en modo BLOQUEANTE -> maximo de intentos (rechazos del auditor antes de pedir autorizacion).
     private Dictionary<string, int> _bloqueo = new(StringComparer.OrdinalIgnoreCase);
     private const int IntentosDefault = 3;
@@ -553,7 +604,8 @@ else if (_policy is not null)
                 // Solo cuentan los tipos que efectivamente se auditan (ninguno marcado = todos).
                 _bloqueo.Where(b => _tiposSel.Count == 0 || _tiposSel.Contains(b.Key))
                         .ToDictionary(b => b.Key, b => b.Value, StringComparer.OrdinalIgnoreCase),
-                _excluidosSel.ToList());
+                _excluidosSel.ToList(),
+                _sedesTipo.ToDictionary(s => s.Key, s => (IReadOnlyList<Guid>)s.Value.ToList(), StringComparer.OrdinalIgnoreCase));
             await Svc.SaveAsync(dto, _actorId);
             _msg = "Politica guardada. Aplica en el proximo cierre de HC.";
         }

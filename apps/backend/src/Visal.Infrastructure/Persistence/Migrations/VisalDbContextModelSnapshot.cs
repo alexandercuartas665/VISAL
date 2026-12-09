@@ -11798,6 +11798,10 @@ namespace Visal.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("auditoria_ia_formatos_json");
 
+                    b.Property<string>("AuditoriaIaSedesJson")
+                        .HasColumnType("text")
+                        .HasColumnName("auditoria_ia_sedes_json");
+
                     b.Property<int>("AuditoriaIaTimeoutSeg")
                         .HasColumnType("integer")
                         .HasColumnName("auditoria_ia_timeout_seg");

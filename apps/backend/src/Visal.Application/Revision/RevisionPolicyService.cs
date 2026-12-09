@@ -137,6 +137,8 @@ public sealed class RevisionPolicyService : IRevisionPolicyService
         row.AuditoriaIaTiposServicioJson = tipos.Count == 0 ? null : System.Text.Json.JsonSerializer.Serialize(tipos);
         var bloqueoNorm = NormalizarBloqueo(policy.AuditoriaIaBloqueo);
         row.AuditoriaIaBloqueoJson = bloqueoNorm.Count == 0 ? null : System.Text.Json.JsonSerializer.Serialize(bloqueoNorm);
+        var sedesNorm = NormalizarSedes(policy.AuditoriaIaSedes);
+        row.AuditoriaIaSedesJson = sedesNorm.Count == 0 ? null : System.Text.Json.JsonSerializer.Serialize(sedesNorm);
         row.UpdatedAt = DateTimeOffset.UtcNow;
         row.UpdatedBy = actor;
         await db.SaveChangesAsync(ct);
@@ -164,7 +166,8 @@ public sealed class RevisionPolicyService : IRevisionPolicyService
         r.AuditoriaIaTimeoutSeg,
         LeerFormatos(r.AuditoriaIaTiposServicioJson),
         LeerBloqueo(r.AuditoriaIaBloqueoJson),
-        LeerFormatos(r.AuditoriaIaFormatosExcluidosJson));
+        LeerFormatos(r.AuditoriaIaFormatosExcluidosJson),
+        LeerSedes(r.AuditoriaIaSedesJson));
 
     /// <summary>Rango permitido del maximo de intentos (rechazos del agente) en modo bloqueante.</summary>
     public const int MinIntentosBloqueo = 1;
@@ -191,6 +194,29 @@ public sealed class RevisionPolicyService : IRevisionPolicyService
             return NormalizarBloqueo(System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, int>>(json));
         }
         catch (System.Text.Json.JsonException) { return new Dictionary<string, int>(); }
+    }
+
+    /// <summary>IMP-114: claves en MAYUSCULA y sedes sin repetir. La lista vacia se conserva (= ninguna sede).</summary>
+    internal static Dictionary<string, IReadOnlyList<Guid>> NormalizarSedes(IReadOnlyDictionary<string, IReadOnlyList<Guid>>? sedes)
+    {
+        var r = new Dictionary<string, IReadOnlyList<Guid>>(StringComparer.OrdinalIgnoreCase);
+        if (sedes is null) { return r; }
+        foreach (var (k, v) in sedes)
+        {
+            if (string.IsNullOrWhiteSpace(k)) { continue; }
+            r[k.Trim().ToUpperInvariant()] = (v ?? Array.Empty<Guid>()).Distinct().ToList();
+        }
+        return r;
+    }
+
+    private static IReadOnlyDictionary<string, IReadOnlyList<Guid>> LeerSedes(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) { return new Dictionary<string, IReadOnlyList<Guid>>(); }
+        try
+        {
+            return NormalizarSedes(System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, IReadOnlyList<Guid>>>(json));
+        }
+        catch (System.Text.Json.JsonException) { return new Dictionary<string, IReadOnlyList<Guid>>(); }
     }
 
     private static IReadOnlyList<string> LeerFormatos(string? json)

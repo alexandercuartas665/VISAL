@@ -494,16 +494,19 @@ public sealed class PreRevisionIaService : IPreRevisionIaService
                 return null;
             }
         }
-        if (policy.AuditoriaIaTiposServicio is { Count: > 0 } tipos)
+        if (policy.AuditoriaIaTiposServicio is { Count: > 0 } || policy.AuditoriaIaSedes is { Count: > 0 })
         {
-            // Tipo de servicio de la asignacion que origino la HC. HC sin asignacion (creada por
-            // fuera de Coordinacion) no se audita.
+            // Tipo de servicio de la asignacion que origino la HC. Con lista de tipos, una HC sin asignacion
+            // (creada por fuera de Coordinacion) no se audita.
             using var db = _dbFactory.Create();
             var tiposHc = await TiposServicioDeHcAsync(db, historiaClinicaId, ct);
-            if (!tiposHc.Any(th => tipos.Any(tp => AsignacionService.TiposCoinciden(th, tp))))
+            if (policy.AuditoriaIaTiposServicio is { Count: > 0 } tipos)
             {
-                return null;
+                tiposHc = tiposHc.Where(th => tipos.Any(tp => AsignacionService.TiposCoinciden(th, tp))).ToList();
+                if (tiposHc.Count == 0) { return null; }
             }
+            // IMP-114: el tipo de servicio ademas debe estar activo en la sede del paciente.
+            if (!await SedeActivaAsync(db, policy, historiaClinicaId, tiposHc, ct)) { return null; }
         }
         return new AuditoriaCierreConfig(Math.Clamp(policy.AuditoriaIaTimeoutSeg, 30, 300));
     }
@@ -541,6 +544,27 @@ public sealed class PreRevisionIaService : IPreRevisionIaService
             .Distinct()
             .ToListAsync(ct);
         return tipos.Where(t => !string.IsNullOrWhiteSpace(t)).Select(t => t!.Trim()).ToList();
+    }
+
+    /// <summary>IMP-114: true si alguno de los tipos de servicio de la HC tiene la auditoria IA activa en la sede
+    /// del paciente. Sin sedes configuradas, o con una HC sin asignacion, no restringe.</summary>
+    private static async Task<bool> SedeActivaAsync(IApplicationDbContext db, RevisionPolicyDto policy, Guid hcId,
+        IReadOnlyCollection<string> tiposHc, CancellationToken ct)
+    {
+        if (policy.AuditoriaIaSedes is not { Count: > 0 } || tiposHc.Count == 0) { return true; }
+        var sedeId = await db.HistoriasClinicas.AsNoTracking()
+            .Where(h => h.Id == hcId)
+            .Join(db.Pacientes.AsNoTracking(), h => h.PacienteId, p => p.Id, (h, p) => p.SedeAtencionId)
+            .FirstOrDefaultAsync(ct);
+        return tiposHc.Any(t => policy.SedeActivaParaIa(t, sedeId));
+    }
+
+    /// <summary>IMP-114: lo mismo para la pre-revision automatica en segundo plano al cerrar. Con la auditoria al
+    /// cerrar apagada, las sedes no cuentan.</summary>
+    internal static async Task<bool> SedeActivaAsync(IApplicationDbContext db, RevisionPolicyDto policy, Guid hcId, CancellationToken ct)
+    {
+        if (!policy.AuditoriaIaAlCerrar || policy.AuditoriaIaSedes is not { Count: > 0 }) { return true; }
+        return await SedeActivaAsync(db, policy, hcId, await TiposServicioDeHcAsync(db, hcId, ct), ct);
     }
 
     public async Task<BloqueoIaEstado?> EstadoBloqueoIaAsync(Guid historiaClinicaId, Guid actor, CancellationToken ct = default)

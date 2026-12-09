@@ -839,7 +839,8 @@ public sealed class HistoriaClinicaService(
                 // El worker maneja sus propios errores; si el channel falla al
                 // encolar (imposible en unbounded, pero por robustez) el cierre
                 // sigue OK y solo pierde la pre-revision automatica.
-                if (encolarIa)
+                // IMP-114: en una sede sin auditoria IA activa no se gasta el agente en segundo plano.
+                if (encolarIa && await Revision.Ia.PreRevisionIaService.SedeActivaAsync(db, policy, e.Id, ct))
                 {
                     try
                     {

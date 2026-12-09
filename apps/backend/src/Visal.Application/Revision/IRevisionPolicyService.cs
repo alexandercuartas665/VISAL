@@ -21,8 +21,18 @@ public sealed record RevisionPolicyDto(
     int AuditoriaIaTimeoutSeg = 180,
     IReadOnlyList<string>? AuditoriaIaTiposServicio = null,
     IReadOnlyDictionary<string, int>? AuditoriaIaBloqueo = null,
-    IReadOnlyList<string>? AuditoriaIaFormatosExcluidos = null)
+    IReadOnlyList<string>? AuditoriaIaFormatosExcluidos = null,
+    IReadOnlyDictionary<string, IReadOnlyList<Guid>>? AuditoriaIaSedes = null)
 {
+    /// <summary>IMP-114: true si la auditoria IA al cerrar esta activa para ese tipo de servicio en esa sede.
+    /// Un tipo sin configuracion de sedes aplica en todas; con configuracion, un paciente sin sede no se audita.</summary>
+    public bool SedeActivaParaIa(string tipoServicio, Guid? sedeId)
+    {
+        if (AuditoriaIaSedes is not { Count: > 0 } sedes) { return true; }
+        var listas = sedes.Where(s => Tenancy.AsignacionService.TiposCoinciden(tipoServicio, s.Key)).Select(s => s.Value).ToList();
+        return listas.Count == 0 || (sedeId is Guid id && listas.Any(l => l.Contains(id)));
+    }
+
     /// <summary>IMP-92: true si el formato (FormDefinition.Codigo) esta excluido del agente revisor IA.
     /// Regla unica: la usan el servicio del agente y la UI de Ordenes (conteo de la revision masiva).</summary>
     public bool FormatoExcluidoDeIa(string? codigoFormato) =>

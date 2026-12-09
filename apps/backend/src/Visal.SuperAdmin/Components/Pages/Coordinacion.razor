@@ -1251,6 +1251,7 @@ else if (_tabSel == "Cierre de periodos")
             <div class="cd-doc-title">
                 <strong>Documento de la asignacion</strong>
                 <span class="cd-doc-sub">@dv.PacienteNombre &mdash; @dv.NombreServicio</span>
+                @if (AutorizacionArchivo.TextoCarga(dv.PdfAutorizacionUrl) is string fechaCarga) { <span class="cd-doc-sub">&#128197; @fechaCarga</span> }
             </div>
             <div class="cd-doc-actions">
                 <a class="btn btn-sm btn-outline-primary" href="@dv.PdfAutorizacionUrl" target="_blank" title="Abrir en pestaña nueva">&#128279; Abrir aparte</a>

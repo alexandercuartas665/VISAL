@@ -373,6 +373,7 @@
                         </div>
                         @if (!string.IsNullOrWhiteSpace(_pdfNombre)) { <div class="asg-hint asg-hint-ok">@_pdfNombre cargado.</div> }
                         else { <div class="asg-hint">Abre el asistente para subir el PDF; la IA extrae el n&uacute;mero y lo pone en la caja.</div> }
+                        @if (AutorizacionArchivo.TextoCarga(_pdfAutorizacionUrl) is string fechaCarga) { <div class="asg-hint">&#128197; <b>@fechaCarga</b></div> }
                     </div>
                 }
                 <div class="ase-f"><label>Autorizacion</label>

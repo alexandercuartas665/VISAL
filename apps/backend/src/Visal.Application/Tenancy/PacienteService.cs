@@ -412,12 +412,15 @@ public sealed class PacienteService : IPacienteService
         var hcs    = await db.HistoriasClinicas.AsNoTracking().CountAsync(x => x.PacienteId == id, ct);
         var notas  = await db.NotasMedicas.AsNoTracking().CountAsync(x => x.PacienteId == id, ct);
         var asigs  = await db.Asignaciones.AsNoTracking().CountAsync(x => x.PacienteId == id, ct);
-        if (hcs + notas + asigs > 0)
+        // IMP-117: los episodios nunca se borran (tambien son FK RESTRICT a pacientes).
+        var episodios = await db.Episodios.AsNoTracking().CountAsync(x => x.PacienteId == id, ct);
+        if (hcs + notas + asigs + episodios > 0)
         {
             var partes = new List<string>();
             if (hcs   > 0) { partes.Add($"{hcs} historia(s) clinica(s)"); }
             if (notas > 0) { partes.Add($"{notas} nota(s) medica(s)"); }
             if (asigs > 0) { partes.Add($"{asigs} asignacion(es)"); }
+            if (episodios > 0) { partes.Add($"{episodios} episodio(s) de atencion"); }
             throw new InvalidOperationException(
                 $"No se puede eliminar el paciente \"{p.NombreCompleto}\" porque tiene datos clinicos asociados: "
                 + string.Join(", ", partes)

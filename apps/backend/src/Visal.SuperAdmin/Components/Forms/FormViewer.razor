@@ -374,7 +374,7 @@ else
     /// prellena pero se puede editar); el bloqueo por HC cerrada/lectura (ReadOnly)
     /// sigue mandando igual.</summary>
     private bool IsNodeReadOnly(FormNode n) =>
-        ReadOnly || (!n.EditableConPrefill && !string.IsNullOrEmpty(n.Name) && ReadOnlyKeys is not null && ReadOnlyKeys.Contains(n.Name));
+        ReadOnly || n.BloqueadoConPrefill || (!n.EditableConPrefill && !string.IsNullOrEmpty(n.Name) && ReadOnlyKeys is not null && ReadOnlyKeys.Contains(n.Name));
 
     /// <summary>El campo del encabezado es de fecha: se le da control datetime-local.</summary>
     private static bool EsCampoFecha(string? label)
@@ -952,7 +952,8 @@ else
                 var auto = esPrefill && !node.EditableConPrefill;
                 <label class="fv-lbl">
                     @EtiquetaCampoDocumento.Resolver(node.Name, node.Label, TipoDocumentoPaciente) @(node.Required ? "*" : "")
-                    @if (auto) { <span class="fv-auto-badge" title="Este campo se llena automaticamente desde la HC. No se edita manualmente.">auto</span> }
+                    @if (node.BloqueadoConPrefill) { <span class="fv-auto-badge" title="Este dato viene de Admision. Si esta mal, se corrige en la ficha del paciente.">auto</span> }
+                    else if (auto) { <span class="fv-auto-badge" title="Este campo se llena automaticamente desde la HC. No se edita manualmente.">auto</span> }
                     else if (esPrefill && node.EditableConPrefill) { <span class="fv-auto-badge" style="background:#e0f2fe;color:#075985;" title="Se prellena automaticamente pero puedes editarlo.">prellenado - editable</span> }
                 </label>
                 @RenderInput(node)

@@ -157,4 +157,45 @@ public static class PacientePrefillHelper
             }
         }
     }
+
+    /// <summary>
+    /// IMP-115: en una HC ABIERTA, pone al dia con la ficha los campos marcados
+    /// "Bloqueado: siempre viene de admision". Solo toca esos campos y solo si la ficha
+    /// tiene el dato (una ficha sin dato no borra lo que ya estaba en la nota).
+    /// </summary>
+    public static void RefrescarBloqueados(
+        Dictionary<string, string?> valores,
+        PacienteAsignacionDto paciente,
+        FormSchema? schema,
+        PrefillRouteSet? rutas)
+    {
+        if (schema is null || rutas is null) { return; }
+        var bloqueados = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        Recurse(schema.Children);
+        if (bloqueados.Count == 0) { return; }
+
+        var ruta = rutas.Routes
+            .FirstOrDefault(r => string.Equals(r.SourceModule, "paciente", StringComparison.OrdinalIgnoreCase));
+        if (ruta is null) { return; }
+
+        var pacienteValues = ValoresPaciente(paciente);
+        foreach (var m in ruta.Mappings)
+        {
+            if (string.IsNullOrWhiteSpace(m.Source) || string.IsNullOrWhiteSpace(m.Target)) { continue; }
+            if (!bloqueados.Contains(m.Target)) { continue; }
+            if (pacienteValues.TryGetValue(m.Source, out var v) && !string.IsNullOrWhiteSpace(v))
+            {
+                valores[m.Target] = v;
+            }
+        }
+
+        void Recurse(IEnumerable<FormNode> nodes)
+        {
+            foreach (var n in nodes)
+            {
+                if (n.BloqueadoConPrefill && !string.IsNullOrEmpty(n.Name)) { bloqueados.Add(n.Name); }
+                if (n.Children is not null) { Recurse(n.Children); }
+            }
+        }
+    }
 }

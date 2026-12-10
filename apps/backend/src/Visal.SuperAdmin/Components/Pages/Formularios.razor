@@ -695,6 +695,11 @@
                         <input type="checkbox" @bind="_selected.EditableConPrefill" />
                         Editable aunque se prellene (prefill)
                     </label>
+                    @* IMP-115: el dato siempre viene de la ficha de admision. *@
+                    <label class="fb-check" title="El campo sale bloqueado y toma siempre el valor de la ficha del paciente. Requiere que el campo tenga ruta de prefill desde Paciente.">
+                        <input type="checkbox" @bind="_selected.BloqueadoConPrefill" />
+                        Bloqueado: siempre viene de admision
+                    </label>
                 }
 
                 @* Formula reactiva de plantilla: pega valores de OTROS campos del

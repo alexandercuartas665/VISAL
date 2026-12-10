@@ -274,7 +274,9 @@
                    Cuando esta Cerrada mostramos Reabrir para usuarios con permiso administrativo. *@
                 @if (_historiaSel is null || string.Equals(_historiaSel.Estado, "Abierta", StringComparison.OrdinalIgnoreCase))
                 {
-                    <button class="btn btn-danger btn-sm" disabled="@(_schemaActual is null)" @onclick="Descartar">&#128465; Descartar</button>
+                    @* IMP-110: el tipo de servicio puede bloquear el descarte (salvo administradores o permiso de excepcion). *@
+                    <button class="btn btn-danger btn-sm" disabled="@(_schemaActual is null || _motivoBloqueoDescartar is not null)" @onclick="Descartar"
+                            title="@(_motivoBloqueoDescartar ?? "Descartar (inactivar) esta historia clinica")">&#128465; Descartar</button>
                     <button class="btn btn-outline-secondary btn-sm" disabled="@(_schemaActual is null)" @onclick="Cerrar"
                             title="Cierra la historia clinica y la marca como Cerrada. Solo un administrador puede reabrirla despues.">
                         &#10004; Guardar definitivamente
@@ -2613,6 +2615,7 @@
         _nitIps = null;
         try { _nitIps = await HcSvc.GetNitIpsAsync(h.Id); }
         catch (Exception exNit) { Log.LogWarning(exNit, "No se pudo resolver el NIT de la IPS"); }
+        await CargarBloqueoDescartarAsync(h.Id);
         // Decidir si el FormViewer debe ir en lectura: la HC pertenece a otro
         // profesional Y el usuario logueado SI es un profesional (admin sin
         // profesional_id sigue pudiendo editar todo).
@@ -3219,6 +3222,7 @@
             _nitIps = null;
             try { _nitIps = await HcSvc.GetNitIpsAsync(nueva.Id); }
             catch (Exception exNit) { Log.LogWarning(exNit, "No se pudo resolver el NIT de la IPS"); }
+            await CargarBloqueoDescartarAsync(nueva.Id);
             _hcEsDeOtroDoctor = false;
             _imprimirMsg = null;
             _medCount = 0;
@@ -3471,8 +3475,25 @@
             $"No tienes permiso para ejecutar: {accion}.\nSolicitalo al administrador de tu agencia.");
     }
 
+    /// <summary>IMP-110: motivo por el que el usuario no puede descartar la HC seleccionada (tipo de
+    /// servicio con el descarte bloqueado y sin excepcion); null = puede. Si la consulta falla se deja
+    /// null: el servidor vuelve a validar al descartar.</summary>
+    private string? _motivoBloqueoDescartar;
+
+    private async Task CargarBloqueoDescartarAsync(Guid hcId)
+    {
+        _motivoBloqueoDescartar = null;
+        try { _motivoBloqueoDescartar = await HcSvc.MotivoBloqueoDescartarAsync(hcId, await ResolverActorAsync()); }
+        catch (Exception exBl) { Log.LogWarning(exBl, "No se pudo evaluar el bloqueo de descarte de la HC"); }
+    }
+
     private async Task Descartar()
     {
+        if (_motivoBloqueoDescartar is string bloqueada)
+        {
+            await JS.InvokeVoidAsync("alert", bloqueada);
+            return;
+        }
         if (_historiaSel is HistoriaRow h)
         {
             // Pedimos motivo via prompt nativo; null o vacio = el usuario cancelo.
@@ -3482,7 +3503,14 @@
                 "");
             if (string.IsNullOrWhiteSpace(motivo)) { return; }
 
-            await HcSvc.DescartarAsync(h.Id, motivo.Trim(), await ResolverActorAsync());
+            try { await HcSvc.DescartarAsync(h.Id, motivo.Trim(), await ResolverActorAsync()); }
+            catch (InvalidOperationException exDesc)
+            {
+                // IMP-110: el servidor rechazo el descarte (tipo de servicio bloqueado).
+                _motivoBloqueoDescartar = exDesc.Message;
+                await JS.InvokeVoidAsync("alert", exDesc.Message);
+                return;
+            }
             h.Estado = "Inactiva";
             h.MotivoInactivacion = motivo.Trim();
         }

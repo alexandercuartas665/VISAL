@@ -108,6 +108,7 @@ public interface IApplicationDbContext : System.IDisposable, System.IAsyncDispos
     DbSet<NovedadProfesional> NovedadesProfesional { get; }
     DbSet<ProfesionalServicio> ProfesionalServicios { get; }
     DbSet<CatalogoTipoServicio> CatalogosTipoServicio { get; }
+    DbSet<ExcepcionCierreHc> ExcepcionesCierreHc { get; }
     DbSet<AutorizacionToken> AutorizacionTokens { get; }
     DbSet<AutorizacionConcepto> AutorizacionConceptos { get; }
     DbSet<AutorizacionSolicitud> AutorizacionSolicitudes { get; }

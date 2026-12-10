@@ -559,6 +559,68 @@ public sealed class PreRevisionIaServiceTests
         Assert.Null(await ambos.Svc.ConfigAuditoriaAlCerrarAsync(ambos.HcId));
     }
 
+    /// <summary>IMP-114: la auditoria al cerrar se activa por tipo de servicio y sede del paciente.</summary>
+    [Fact]
+    public async Task ConfigAuditoriaAlCerrar_filtra_por_sede_del_paciente_en_cada_tipo()
+    {
+        var cali = Guid.NewGuid();
+        var pasto = Guid.NewGuid();
+        async Task<bool> Audita(string tipo, Guid? sede, string sedesJson, string? tiposJson = "[\"TERAPIA\",\"ENFERMERIA\"]")
+        {
+            var fx = await BuildAsync(TenantA, OkResponse("{}"), crearRevision: false,
+                politica: new RevisionPolicy { AuditoriaIaAlCerrar = true, AuditoriaIaTiposServicioJson = tiposJson, AuditoriaIaSedesJson = sedesJson });
+            await VincularAsignacionAsync(fx, tipo);
+            var hc = await fx.Db.HistoriasClinicas.SingleAsync(h => h.Id == fx.HcId);
+            (await fx.Db.Pacientes.SingleAsync(p => p.Id == hc.PacienteId)).SedeAtencionId = sede;
+            await fx.Db.SaveChangesAsync();
+            return await fx.Svc.ConfigAuditoriaAlCerrarAsync(fx.HcId) is not null;
+        }
+        var soloCali = $"{{\"TERAPIA\":[\"{cali}\"]}}";
+
+        Assert.True(await Audita("TERAPIAS", cali, soloCali));       // legacy plural, sede activa
+        Assert.False(await Audita("TERAPIAS", pasto, soloCali));
+        Assert.False(await Audita("TERAPIA", null, soloCali));       // paciente sin sede
+        Assert.True(await Audita("ENFERMERIA", pasto, soloCali));    // tipo sin sedes configuradas = todas
+        Assert.False(await Audita("TERAPIA", cali, "{\"TERAPIA\":[]}"));    // ninguna sede
+        Assert.False(await Audita("TERAPIA", pasto, soloCali, tiposJson: null));
+        Assert.False(await Audita("CONSULTA", cali, soloCali));      // la sede no revive un tipo no auditado
+    }
+
+    [Fact]
+    public async Task EstadoBloqueo_no_aplica_en_una_sede_no_activa()
+    {
+        var pol = PolBloqueo("{\"TERAPIA\":2}");
+        pol.AuditoriaIaSedesJson = $"{{\"TERAPIA\":[\"{Guid.NewGuid()}\"]}}";
+        var fx = await BuildAsync(TenantA, OkResponse("{}"), crearRevision: false, estadoHc: HistoriaClinicaEstado.Abierta, politica: pol);
+        await VincularAsignacionAsync(fx, "TERAPIA");
+        await SembrarActorAsync(fx, TenantA);
+        Assert.Null(await fx.Svc.EstadoBloqueoIaAsync(fx.HcId, Actor));
+    }
+
+    [Fact]
+    public async Task Politica_guarda_y_lee_sedes_por_tipo()
+    {
+        var opts = new DbContextOptionsBuilder<VisalDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options;
+        var tenant = new FakeTenantContext { TenantId = TenantA, UserId = Actor };
+        RevisionPolicyService Svc() => new(new SingleStoreDbContextFactory(opts, tenant), tenant,
+            new Microsoft.Extensions.Caching.Memory.MemoryCache(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions()));
+        var cali = Guid.NewGuid();
+
+        var def = await Svc().GetAsync();
+        Assert.True(def.SedeActivaParaIa("TERAPIA", null));
+
+        await Svc().SaveAsync(def with
+        {
+            AuditoriaIaSedes = new Dictionary<string, IReadOnlyList<Guid>> { [" terapia "] = new[] { cali, cali }, ["ENFERMERIA"] = Array.Empty<Guid>() },
+        }, Actor);
+
+        var leida = await Svc().GetAsync();
+        Assert.Equal(new[] { cali }, leida.AuditoriaIaSedes!["TERAPIA"]);
+        Assert.Empty(leida.AuditoriaIaSedes["ENFERMERIA"]);
+        Assert.False(leida.SedeActivaParaIa("ENFERMERIA", cali));
+        Assert.True(leida.SedeActivaParaIa("CONSULTA", cali));
+    }
+
     private static async Task VincularAsignacionAsync(Fixture fx, string tipoServicio)
     {
         var hc = await fx.Db.HistoriasClinicas.SingleAsync(h => h.Id == fx.HcId);

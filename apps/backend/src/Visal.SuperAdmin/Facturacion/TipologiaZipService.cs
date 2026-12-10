@@ -178,7 +178,7 @@ public sealed class TipologiaZipService : ITipologiaZipService
     /// <summary>Clave de orden para CUPS: primero los que empiezan por digito (orden numerico
     /// ascendente), luego los que empiezan por letra (alfabetico + su parte numerica); vacio
     /// al final. Asi "9" va antes que "10" y "S123" queda despues de todos los numericos.</summary>
-    private static (int Grupo, string Alfa, decimal Num) CupSortKey(string? cup)
+    internal static (int Grupo, string Alfa, decimal Num) CupSortKey(string? cup)
     {
         var s = (cup ?? "").Trim().ToUpperInvariant();
         if (s.Length == 0) { return (2, "", 0m); }
@@ -1264,9 +1264,9 @@ public sealed class TipologiaZipService : ITipologiaZipService
             switch (c.Origen)
             {
                 case OrigenInformeItem.AutorizacionAsignacion:
-                    foreach (var b in await CargarAutorizacionesAsync(db, pacienteId, pac.Autorizaciones, c.SoloUltimo, ct, archivo.MembreteHcCup, hcSnapshot))
+                    foreach (var b in await CargarAutorizacionesAsync(db, pacienteId, pac.Autorizaciones, c.SoloUltimo, ct, archivo.MembreteHcCup, hcSnapshot, archivo.RotuloSeparadorCup))
                     {
-                        partes.Add(new PartePlan(b, -1, Etiqueta: "[AUT]"));
+                        partes.Add(new PartePlan(b.Bytes, -1, Cup: b.Cup, CupNombre: b.CupNombre, Etiqueta: "[AUT]"));
                     }
                     break;
                 case OrigenInformeItem.FirmaPaciente:
@@ -1363,17 +1363,19 @@ public sealed class TipologiaZipService : ITipologiaZipService
     /// columna "Autorizacion" para ese paciente). Antes traia TODAS las autorizaciones del
     /// paciente, adjuntando documentos de otras asignaciones ajenas al snapshot. Una
     /// autorizacion = un PDF: se agrupa por codigo y se toma el mas reciente de cada uno;
-    /// <paramref name="soloUltimo"/> reduce a la ultima autorizacion.
+    /// <paramref name="soloUltimo"/> reduce a la ultima autorizacion. IMP-111: con
+    /// <paramref name="ordenarPorCup"/> ("Ordenar por CUP") salen en orden de CUP, igual que las
+    /// historias y los anexos; sin el, por fecha de creacion de la asignacion.
     /// </summary>
-    private async Task<List<byte[]>> CargarAutorizacionesAsync(
+    private async Task<List<(byte[] Bytes, string? Cup, string? CupNombre)>> CargarAutorizacionesAsync(
         IApplicationDbContext db, Guid pacienteId, IReadOnlyList<string> codigosSnapshot, bool soloUltimo, CancellationToken ct,
-        bool membrete = false, IReadOnlySet<Guid>? hcSnapshot = null)
+        bool membrete = false, IReadOnlySet<Guid>? hcSnapshot = null, bool ordenarPorCup = false)
     {
         var codSet = codigosSnapshot
             .Where(x => !string.IsNullOrWhiteSpace(x))
             .Select(x => x.Trim())
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        if (codSet.Count == 0) { return new List<byte[]>(); }
+        if (codSet.Count == 0) { return new List<(byte[] Bytes, string? Cup, string? CupNombre)>(); }
 
         // Cargamos las asignaciones del paciente con PDF (son pocas) y filtramos en
         // memoria por codigo con trim en ambos lados: el snapshot guarda el codigo
@@ -1382,7 +1384,7 @@ public sealed class TipologiaZipService : ITipologiaZipService
             .Where(a => a.PacienteId == pacienteId
                         && a.PdfAutorizacionUrl != null
                         && a.CodigoAutorizacion != null)
-            .Select(a => new { a.CodigoAutorizacion, a.PdfAutorizacionUrl, a.CreatedAt })
+            .Select(a => new { a.CodigoAutorizacion, a.PdfAutorizacionUrl, a.CreatedAt, a.Consecutivo })
             .ToListAsync(ct))
             .Where(x => codSet.Contains(x.CodigoAutorizacion!.Trim()))
             .ToList();
@@ -1392,15 +1394,23 @@ public sealed class TipologiaZipService : ITipologiaZipService
         var porCodigo = filas
             .GroupBy(x => x.CodigoAutorizacion!, StringComparer.OrdinalIgnoreCase)
             .Select(g => g.OrderByDescending(x => x.CreatedAt).First());
-        var ordenadas = soloUltimo
+        var elegidas = soloUltimo
             ? porCodigo.OrderByDescending(x => x.CreatedAt).Take(1).ToList()
-            : porCodigo.OrderBy(x => x.CreatedAt).ToList();
+            : porCodigo.ToList();
+
+        // IMP-111: "Ordenar por CUP" tambien aplica a las autorizaciones.
+        var cups = ordenarPorCup
+            ? await ResolverCupsAutorizacionAsync(db, pacienteId, codSet, hcSnapshot, ct)
+            : new Dictionary<string, (string? Cup, string? Nombre)>(StringComparer.OrdinalIgnoreCase);
+        (string? Cup, string? Nombre) CupDe(string codigo) => cups.TryGetValue(codigo.Trim(), out var v) ? v : (null, null);
+        var ordenadas = AutorizacionesZipOrden.Ordenar(
+            elegidas, x => CupDe(x.CodigoAutorizacion!).Cup, x => x.CreatedAt, x => x.Consecutivo, ordenarPorCup);
 
         var textos = membrete
             ? await ResolverTextosMembreteAutorizacionAsync(db, pacienteId, ordenadas.Select(x => x.CodigoAutorizacion!.Trim()).ToList(), hcSnapshot, ct)
             : null;
 
-        var res = new List<byte[]>();
+        var res = new List<(byte[] Bytes, string? Cup, string? CupNombre)>();
         var urlsVistas = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var f in ordenadas)
         {
@@ -1413,7 +1423,70 @@ public sealed class TipologiaZipService : ITipologiaZipService
             {
                 pdf = EstamparMembrete(pdf, texto) ?? pdf;
             }
-            res.Add(pdf);
+            var cup = CupDe(f.CodigoAutorizacion!);
+            res.Add((pdf, cup.Cup, cup.Nombre));
+        }
+        return res;
+    }
+
+    /// <summary>IMP-111: CUP (y nombre del servicio) de cada codigo de autorizacion, para ordenar.
+    /// Solo cuentan las asignaciones con historias en el snapshot (si ninguna las tiene, todas las
+    /// del codigo). Si el codigo cubre varios CUP, gana el menor. Asignacion sin CodigoRips: se
+    /// deriva del ServicioContrato vivo (mismo fallback que las historias).</summary>
+    private static async Task<Dictionary<string, (string? Cup, string? Nombre)>> ResolverCupsAutorizacionAsync(
+        IApplicationDbContext db, Guid pacienteId, IReadOnlySet<string> codigos,
+        IReadOnlySet<Guid>? hcSnapshot, CancellationToken ct)
+    {
+        var asigs = (await db.Asignaciones.AsNoTracking()
+            .Where(a => a.PacienteId == pacienteId && a.CodigoAutorizacion != null)
+            .Select(a => new { a.Id, a.CodigoAutorizacion, a.CodigoRips, a.NombreServicio, a.ServicioId })
+            .ToListAsync(ct))
+            .Where(a => codigos.Contains(a.CodigoAutorizacion!.Trim()))
+            .ToList();
+
+        var enSnapshot = new HashSet<Guid>();
+        if (hcSnapshot is { Count: > 0 } && asigs.Count > 0)
+        {
+            var asigIds = asigs.Select(a => a.Id).ToList();
+            enSnapshot = (await (
+                from p in db.AsignacionTurnoSesionHcs.AsNoTracking()
+                join s in db.AsignacionTurnoSesiones.AsNoTracking() on p.SesionId equals s.Id
+                join t in db.AsignacionTurnos.AsNoTracking() on s.AsignacionTurnoId equals t.Id
+                where asigIds.Contains(t.AsignacionId)
+                select new { t.AsignacionId, p.HistoriaClinicaId })
+                .ToListAsync(ct))
+                .Where(x => hcSnapshot.Contains(x.HistoriaClinicaId))
+                .Select(x => x.AsignacionId)
+                .ToHashSet();
+        }
+
+        var servIds = asigs
+            .Where(a => string.IsNullOrWhiteSpace(a.CodigoRips) && Guid.TryParse(a.ServicioId, out _))
+            .Select(a => Guid.Parse(a.ServicioId!))
+            .Distinct().ToList();
+        var servCup = servIds.Count == 0
+            ? new Dictionary<Guid, string?>()
+            : await db.ServiciosContrato.AsNoTracking()
+                .Where(s => servIds.Contains(s.Id))
+                .Select(s => new { s.Id, s.CodigoServicio })
+                .ToDictionaryAsync(s => s.Id, s => (string?)ServicioCodigo.Base(s.CodigoServicio), ct);
+
+        var res = new Dictionary<string, (string? Cup, string? Nombre)>(StringComparer.OrdinalIgnoreCase);
+        foreach (var g in asigs.GroupBy(a => a.CodigoAutorizacion!.Trim(), StringComparer.OrdinalIgnoreCase))
+        {
+            var alcance = g.Where(a => enSnapshot.Contains(a.Id)).ToList();
+            if (alcance.Count == 0) { alcance = g.ToList(); }
+            var menor = alcance
+                .Select(a => (
+                    Cup: !string.IsNullOrWhiteSpace(a.CodigoRips) ? a.CodigoRips.Trim()
+                        : Guid.TryParse(a.ServicioId, out var sid) && servCup.TryGetValue(sid, out var sc) ? sc?.Trim()
+                        : null,
+                    Nombre: a.NombreServicio?.Trim()))
+                .OrderBy(x => CupSortKey(x.Cup).Grupo)
+                .ThenBy(x => CupSortKey(x.Cup).Alfa, StringComparer.Ordinal)
+                .ThenBy(x => CupSortKey(x.Cup).Num)
+                .First();
+            res[g.Key] = string.IsNullOrWhiteSpace(menor.Cup) ? (null, null) : (menor.Cup, menor.Nombre);
         }
         return res;
     }
@@ -1666,9 +1739,9 @@ public sealed class TipologiaZipService : ITipologiaZipService
             {
                 case OrigenInformeItem.AutorizacionAsignacion:
                     // Solo el PDF de ESTA autorizacion.
-                    foreach (var b in await CargarAutorizacionesAsync(db, pacienteId, unoCodigo, c.SoloUltimo, ct, archivo.MembreteHcCup, hcSnapshot))
+                    foreach (var b in await CargarAutorizacionesAsync(db, pacienteId, unoCodigo, c.SoloUltimo, ct, archivo.MembreteHcCup, hcSnapshot, archivo.RotuloSeparadorCup))
                     {
-                        partes.Add(new PartePlan(b, -1, Etiqueta: $"[AUT {codigo}]"));
+                        partes.Add(new PartePlan(b.Bytes, -1, Cup: b.Cup, CupNombre: b.CupNombre, Etiqueta: $"[AUT {codigo}]"));
                     }
                     break;
                 case OrigenInformeItem.FirmaPaciente:

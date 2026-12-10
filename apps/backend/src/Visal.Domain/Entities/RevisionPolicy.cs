@@ -113,4 +113,9 @@ public class RevisionPolicy : TenantEntity
     /// rechazos debe pedir autorizacion en /autorizaciones. Tipos ausentes = modo informativo.
     /// Null/vacio = todo informativo (comportamiento historico).</summary>
     public string? AuditoriaIaBloqueoJson { get; set; }
+
+    /// <summary>IMP-114: JSON objeto {TIPO: [sucursalId, ...]} con las sedes donde la auditoria IA al cerrar
+    /// esta activa para ese tipo de servicio (sede = Paciente.SedeAtencionId). Tipo ausente = todas las sedes;
+    /// lista vacia = ninguna. Null/vacio = todas (comportamiento historico).</summary>
+    public string? AuditoriaIaSedesJson { get; set; }
 }

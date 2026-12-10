@@ -346,6 +346,7 @@
                         </div>
                         @if (_agPdfBusy) { <div class="asg-hint">Subiendo PDF...</div> }
                         else if (!string.IsNullOrWhiteSpace(_agPdfNombre)) { <div class="asg-hint asg-hint-ok">@_agPdfNombre cargado.</div> }
+                        @if (AutorizacionArchivo.TextoCarga(_agPdfUrl) is string fechaCarga) { <div class="asg-hint">&#128197; <b>@fechaCarga</b></div> }
                     </div>
                 }
 

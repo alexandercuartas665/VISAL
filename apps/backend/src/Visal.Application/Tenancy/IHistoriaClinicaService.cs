@@ -244,8 +244,17 @@ public interface IHistoriaClinicaService
     /// antes de invocar este metodo.</summary>
     Task<bool> ReabrirAsync(Guid id, Guid actor, CancellationToken ct = default);
 
-    /// <summary>Marca como Inactiva (descarte) con motivo opcional.</summary>
+    /// <summary>Marca como Inactiva (descarte) con motivo opcional. IMP-110: si la HC esta Abierta
+    /// (Descartar de Atencion), lanza InvalidOperationException cuando su tipo de servicio bloquea el
+    /// descarte y el actor no tiene excepcion (ver <see cref="MotivoBloqueoDescartarAsync"/>). La
+    /// inactivacion de HC Cerradas (Ordenes Clinicas) no se bloquea.</summary>
     Task<bool> DescartarAsync(Guid id, string? motivo, Guid actor, CancellationToken ct = default);
+
+    /// <summary>IMP-110: null si el actor puede descartar la HC; si no, el motivo para mostrar. Bloquea
+    /// cuando el tipo de servicio de la asignacion de la HC tiene "Permitir descartar" en No y el actor
+    /// no es Owner/Admin/rol Administrador/plataforma ni tiene "historias.descartar-bloqueado". Las HC
+    /// sin sesion/asignacion no se bloquean.</summary>
+    Task<string?> MotivoBloqueoDescartarAsync(Guid id, Guid actor, CancellationToken ct = default);
 
     /// <summary>Marca/desmarca como "folio" la(s) asignacion(es) de la HC (via pivote).
     /// Las folio NO caen en el snapshot RelacionFacturas. Devuelve false si la HC no

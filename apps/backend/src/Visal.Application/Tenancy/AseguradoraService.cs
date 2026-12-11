@@ -10,10 +10,13 @@ public sealed class AseguradoraService : IAseguradoraService
     private readonly IApplicationDbContextFactory _dbFactory;
     private readonly ITenantContext _tenant;
 
-    public AseguradoraService(IApplicationDbContextFactory dbFactory, ITenantContext tenant)
+    private readonly IAuditWriter? _audit;
+
+    public AseguradoraService(IApplicationDbContextFactory dbFactory, ITenantContext tenant, IAuditWriter? audit = null)
     {
         _dbFactory = dbFactory;
         _tenant = tenant;
+        _audit = audit;
     }
 
     // ── Aseguradoras ──
@@ -371,100 +374,209 @@ public sealed class AseguradoraService : IAseguradoraService
         return true;
     }
 
-    public async Task<ServiciosImportResult> ImportServiciosAsync(Guid contratoId, IReadOnlyList<ServicioImportRow> rows, Guid actor, CancellationToken ct = default)
+    // -- Carga de servicios por Excel (IMP-118) --
+
+    /// <summary>Campo de texto de la carga: nombre visible, tope de la columna, lectura de la fila y del servicio.</summary>
+    private sealed record CampoCarga(string Nombre, int Max, Func<ServicioImportRow, string?> DeFila,
+        Func<ServicioContrato, string?> DeServicio, Action<ServicioContrato, string?> Poner);
+
+    private static readonly CampoCarga[] CamposCarga =
+    [
+        new("Codigo", 40, r => r.CodigoServicio, s => s.CodigoServicio, (s, v) => s.CodigoServicio = v),
+        new("Descripcion", 300, r => r.Descripcion, s => s.Descripcion, (s, v) => s.Descripcion = v),
+        new("Sede", 200, r => r.Sede, s => s.Sede, (s, v) => s.Sede = v),
+        new("Historia", 40, r => r.Historia, s => s.Historia, (s, v) => s.Historia = v),
+        new("Cod. interno", 40, r => r.CodigoInterno, s => s.CodigoInterno, (s, v) => s.CodigoInterno = v),
+        new("Modulo", 80, r => r.Modulo, s => s.Modulo, (s, v) => s.Modulo = v),
+        new("Especialidad", 80, r => r.Especialidad, s => s.Especialidad, (s, v) => s.Especialidad = v),
+        new("Modalidad", 80, r => r.Modalidad, s => s.Modalidad, (s, v) => s.Modalidad = v),
+        new("Clasificacion", 80, r => r.Clasificacion, s => s.Clasificacion, (s, v) => s.Clasificacion = v),
+        new("Observaciones", 1000, r => r.Observaciones, s => s.Observaciones, (s, v) => s.Observaciones = v),
+        new("Cod. finalidad", 10, r => r.Finalidad, s => s.Finalidad, (s, v) => s.Finalidad = v),
+        new("Cod. otro servicio", 10, r => r.CodOtroServicio, s => s.CodOtroServicio, (s, v) => s.CodOtroServicio = v),
+        new("Cod. modalidad atencion", 80, r => r.ModalidadFacturacion, s => s.ModalidadFacturacion, (s, v) => s.ModalidadFacturacion = v),
+        new("Cod. grupo servicio", 120, r => r.GrupoServicioFacturacion, s => s.GrupoServicioFacturacion, (s, v) => s.GrupoServicioFacturacion = v),
+        new("Cod. servicio", 200, r => r.ServicioFacturacion, s => s.ServicioFacturacion, (s, v) => s.ServicioFacturacion = v),
+        new("Tipo archivo", 4, r => r.TipoArchivoRips?.ToUpperInvariant(), s => s.TipoArchivoRips, (s, v) => s.TipoArchivoRips = v),
+    ];
+
+    public Task<ServicioCargaResultado> PrevisualizarCargaServiciosAsync(Guid contratoId, ServicioCargaModo modo, IReadOnlyList<ServicioImportRow> rows, CancellationToken ct = default) =>
+        CargarServiciosAsync(contratoId, modo, rows, aplicar: false, Guid.Empty, ct);
+
+    public Task<ServicioCargaResultado> AplicarCargaServiciosAsync(Guid contratoId, ServicioCargaModo modo, IReadOnlyList<ServicioImportRow> rows, Guid actor, CancellationToken ct = default) =>
+        CargarServiciosAsync(contratoId, modo, rows, aplicar: true, actor, ct);
+
+    private async Task<ServicioCargaResultado> CargarServiciosAsync(Guid contratoId, ServicioCargaModo modo, IReadOnlyList<ServicioImportRow> rows, bool aplicar, Guid actor, CancellationToken ct)
     {
-        using var db = _dbFactory.Create();
-        if (_tenant.TenantId is not Guid tid) { return new ServiciosImportResult(0, Array.Empty<string>()); }
-        var contrato = await db.ContratosAseguradora.FirstOrDefaultAsync(c => c.Id == contratoId, ct);
-        if (contrato is null) { return new ServiciosImportResult(0, Array.Empty<string>()); }
-        var paquetesInexistentes = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
-        var filasSaltadasPaquete = 0;
-
-        // Precargar mapa codigo -> paqueteId para no golpear la BD en cada fila.
-        var codigosPaquete = rows.Select(r => (r.PaqueteCodigo ?? "").Trim())
-            .Where(c => c.Length > 0)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-        var mapaPaquetes = codigosPaquete.Count == 0
-            ? new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase)
-            : await db.Paquetes
-                .Where(p => codigosPaquete.Contains(p.Codigo))
-                .ToDictionaryAsync(p => p.Codigo, p => p.Id, StringComparer.OrdinalIgnoreCase, ct);
-
-        // TS6: precargar catalogo tipos_servicio del tenant para validar la
-        // columna MODULO. Set normalizado (upper + sin "s" final) para tolerar
-        // plural/singular igual que TS8. Reglas:
-        // - Catalogo vacio -> no valida (todos los MODULO pasan silenciosos).
-        // - Fila con MODULO conocido -> se importa normal.
-        // - Fila con MODULO desconocido -> se importa igual (no perder datos)
-        //   pero el valor se agrega al set de "desconocidos" para reportar.
-        var tiposCatalogoNormalizados = await db.CatalogosTipoServicio.AsNoTracking()
-            .Where(t => t.Activo)
-            .Select(t => t.Nombre)
-            .ToListAsync(ct);
-        var setValidoNormalizado = new HashSet<string>(
-            tiposCatalogoNormalizados
-                .Select(NormalizarModulo)
-                .Where(s => s.Length > 0),
-            StringComparer.OrdinalIgnoreCase);
-        var modulosDesconocidos = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        var n = 0;
-        foreach (var r in rows)
+        if (modo is not (ServicioCargaModo.Agregar or ServicioCargaModo.Actualizar))
         {
-            // Validacion soft del MODULO. Si el catalogo esta poblado y la fila
-            // trae un valor que no matchea, lo agregamos al reporte pero seguimos.
-            var mod = (r.Modulo ?? "").Trim();
-            if (setValidoNormalizado.Count > 0 && mod.Length > 0)
-            {
-                if (!setValidoNormalizado.Contains(NormalizarModulo(mod)))
-                {
-                    modulosDesconocidos.Add(mod);
-                }
-            }
-            if (string.IsNullOrWhiteSpace(r.CodigoServicio) && string.IsNullOrWhiteSpace(r.Descripcion)) { continue; }
-            Guid? paqueteId = null;
-            var codPaq = (r.PaqueteCodigo ?? "").Trim();
-            if (codPaq.Length > 0)
-            {
-                // Si el Excel trae un codigo de PAQUETE, debe existir en el catalogo.
-                // Antes se importaba silenciosamente con paqueteId=null perdiendo la
-                // referencia. Ahora saltamos la fila y la reportamos para que el
-                // usuario cree primero el paquete o corrija el codigo.
-                if (mapaPaquetes.TryGetValue(codPaq, out var pid)) { paqueteId = pid; }
-                else { paquetesInexistentes.Add(codPaq); filasSaltadasPaquete++; continue; }
-            }
-            db.ServiciosContrato.Add(new ServicioContrato
-            {
-                TenantId = tid,
-                ContratoId = contratoId,
-                Sede = r.Sede?.Trim(),
-                Historia = r.Historia?.Trim(),
-                PaqueteId = paqueteId,
-                CodigoServicio = r.CodigoServicio?.Trim(),
-                CodigoInterno = r.CodigoInterno?.Trim(),
-                Descripcion = r.Descripcion?.Trim(),
-                Tarifa = r.Tarifa,
-                Modulo = r.Modulo?.Trim(),
-                Especialidad = r.Especialidad?.Trim(),
-                Modalidad = r.Modalidad?.Trim(),
-                Clasificacion = r.Clasificacion?.Trim(),
-                Observaciones = r.Observaciones?.Trim(),
-                // COD FINALIDAD y COD OTRO SERVICIO (Res 202/2021, Excel EPS ASMET).
-                Finalidad = r.Finalidad?.Trim(),
-                CodOtroServicio = r.CodOtroServicio?.Trim(),
-                // COD MODALIDAD ATENCION / COD GRUPO SERVICIO / COD SERVICIO.
-                ModalidadFacturacion = r.ModalidadFacturacion?.Trim(),
-                GrupoServicioFacturacion = r.GrupoServicioFacturacion?.Trim(),
-                ServicioFacturacion = r.ServicioFacturacion?.Trim(),
-                // TIPO ARCHIVO override (AC/AP/AT/AM). Si vacio, cae al catalogo del modulo.
-                TipoArchivoRips = string.IsNullOrWhiteSpace(r.TipoArchivoRips) ? null : r.TipoArchivoRips.Trim().ToUpperInvariant()
-            });
-            n++;
+            throw new InvalidOperationException("Escoge si vas a agregar o a actualizar servicios.");
         }
-        if (n > 0) { await db.SaveChangesAsync(ct); }
-        return new ServiciosImportResult(n, modulosDesconocidos.ToList(), paquetesInexistentes.ToList(), filasSaltadasPaquete);
+        if (_tenant.TenantId is not Guid tid) { throw new InvalidOperationException("No hay una entidad activa."); }
+        using var db = _dbFactory.Create();
+        var contrato = await db.ContratosAseguradora.AsNoTracking().FirstOrDefaultAsync(c => c.Id == contratoId, ct)
+            ?? throw new InvalidOperationException("El contrato no existe.");
+
+        var qServicios = db.ServiciosContrato.Where(s => s.ContratoId == contratoId);
+        var existentes = await (aplicar ? qServicios : qServicios.AsNoTracking()).ToListAsync(ct);
+        var porId = existentes.ToDictionary(s => s.Id);
+        var porCodigo = existentes.Where(s => !string.IsNullOrWhiteSpace(s.CodigoServicio)).ToLookup(s => Norm(s.CodigoServicio));
+
+        // Paquetes por codigo (para enlazar) y por id (para mostrar el de antes).
+        var paquetes = await db.Paquetes.AsNoTracking().Select(p => new { p.Id, p.Codigo }).ToListAsync(ct);
+        var paquetePorCodigo = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
+        foreach (var p in paquetes) { paquetePorCodigo.TryAdd(p.Codigo.Trim(), p.Id); }
+        var codigoPaquete = paquetes.ToDictionary(p => p.Id, p => p.Codigo);
+
+        // TS6: un MODULO fuera del catalogo se carga igual, pero se avisa. Catalogo vacio = no valida.
+        var modulosValidos = (await db.CatalogosTipoServicio.AsNoTracking().Where(t => t.Activo).Select(t => t.Nombre).ToListAsync(ct))
+            .Select(NormalizarModulo).Where(s => s.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var modulosDesconocidos = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+        var otrosContratos = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // 1) Que servicio toca cada fila (modo Actualizar), para detectar dos filas sobre el mismo servicio.
+        var destino = new Dictionary<int, (ServicioContrato? Servicio, string? Motivo)>();
+        if (modo == ServicioCargaModo.Actualizar)
+        {
+            for (var i = 0; i < rows.Count; i++) { destino[i] = Ubicar(rows[i], porId, porCodigo); }
+        }
+        var repetidosEnArchivo = destino.Values.Where(d => d.Servicio is not null).GroupBy(d => d.Servicio!.Id)
+            .Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet();
+        var yaExisten = existentes.Select(s => Huella(CamposCarga.Select(c => c.DeServicio(s)).ToArray(), s.PaqueteId)).ToHashSet();
+
+        var filas = new List<ServicioCargaFila>();
+        var rastro = new List<object>();
+        var codigosQueYaEstan = 0;
+        for (var i = 0; i < rows.Count; i++)
+        {
+            var r = rows[i];
+            if (string.IsNullOrWhiteSpace(r.CodigoServicio) && string.IsNullOrWhiteSpace(r.Descripcion) && string.IsNullOrWhiteSpace(r.IdServicio)) { continue; }
+            var fila = r.Fila > 0 ? r.Fila : i + 2;
+            void Omitir(string motivo) => filas.Add(new ServicioCargaFila(fila, ServicioCargaEstado.Omitida, null, r.CodigoServicio, r.Descripcion, [], motivo));
+
+            if (r.Contrato is { Length: > 0 } cc && Norm(cc) != Norm(contrato.CodigoContrato)) { otrosContratos.Add(cc.Trim()); }
+
+            var error = ErrorDeFila(r, paquetePorCodigo);
+            if (error is not null) { Omitir(error); continue; }
+            Guid? paqueteId = string.IsNullOrWhiteSpace(r.PaqueteCodigo) ? null : paquetePorCodigo[r.PaqueteCodigo.Trim()];
+
+            if (modo == ServicioCargaModo.Agregar)
+            {
+                if (Guid.TryParse(r.IdServicio, out var idFila) && porId.ContainsKey(idFila))
+                {
+                    Omitir("Ese servicio ya esta en el contrato. Para cambiarlo usa el modo Actualizar."); continue;
+                }
+                if (yaExisten.Contains(Huella(CamposCarga.Select(c => c.DeFila(r)).ToArray(), paqueteId)))
+                {
+                    Omitir("Ya hay un servicio igual en el contrato. Para cambiarle la tarifa usa el modo Actualizar."); continue;
+                }
+                if (!string.IsNullOrWhiteSpace(r.CodigoServicio) && porCodigo.Contains(Norm(r.CodigoServicio))) { codigosQueYaEstan++; }
+                AnotarModulo(r.Modulo);
+                filas.Add(new ServicioCargaFila(fila, ServicioCargaEstado.Nuevo, null, r.CodigoServicio?.Trim(), r.Descripcion?.Trim(),
+                    r.Tarifa is decimal tn ? [new ServicioCargaCambio("Tarifa", null, Pesos(tn))] : []));
+                if (aplicar)
+                {
+                    var nuevo = new ServicioContrato { TenantId = tid, ContratoId = contratoId, PaqueteId = paqueteId, Tarifa = r.Tarifa };
+                    foreach (var c in CamposCarga) { c.Poner(nuevo, Limpio(c.DeFila(r))); }
+                    db.ServiciosContrato.Add(nuevo);
+                }
+                continue;
+            }
+
+            var (servicio, motivo) = destino[i];
+            if (servicio is null) { Omitir(motivo!); continue; }
+            if (repetidosEnArchivo.Contains(servicio.Id)) { Omitir("El mismo servicio viene en varias filas del archivo: no se sabe cual vale."); continue; }
+
+            var cambios = new List<ServicioCargaCambio>();
+            foreach (var c in CamposCarga)
+            {
+                var (antes, despues) = (Limpio(c.DeServicio(servicio)), Limpio(c.DeFila(r)));
+                if (despues is null || string.Equals(antes, despues, StringComparison.Ordinal)) { continue; }
+                cambios.Add(new ServicioCargaCambio(c.Nombre, antes, despues));
+                if (c.Nombre == "Modulo") { AnotarModulo(despues); }
+                if (aplicar) { c.Poner(servicio, despues); }
+            }
+            if (r.Tarifa is decimal t && t != servicio.Tarifa)
+            {
+                var antes = servicio.Tarifa;
+                cambios.Insert(0, new ServicioCargaCambio("Tarifa", antes is decimal a ? Pesos(a) : null, Pesos(t),
+                    Llamativo: antes is decimal b && b > 0 && Math.Abs(t / b - 1) > 0.5m));
+                if (aplicar) { servicio.Tarifa = t; }
+            }
+            if (paqueteId is Guid pid && pid != servicio.PaqueteId)
+            {
+                cambios.Add(new ServicioCargaCambio("Paquete", servicio.PaqueteId is Guid pa ? codigoPaquete.GetValueOrDefault(pa) : null, codigoPaquete[pid]));
+                if (aplicar) { servicio.PaqueteId = pid; }
+            }
+            if (cambios.Count > 0) { rastro.Add(new { id = servicio.Id, cambios = cambios.Select(c => new { c.Campo, c.Antes, c.Despues }) }); }
+            filas.Add(new ServicioCargaFila(fila, cambios.Count > 0 ? ServicioCargaEstado.Cambia : ServicioCargaEstado.SinCambios,
+                servicio.Id, servicio.CodigoServicio, servicio.Descripcion, cambios));
+        }
+
+        var avisos = new List<string>();
+        if (otrosContratos.Count > 0)
+        {
+            avisos.Add($"El archivo dice que es del contrato {string.Join(", ", otrosContratos)}, pero estas en {contrato.CodigoContrato}. Revisa que sea el archivo correcto.");
+        }
+        if (codigosQueYaEstan > 0)
+        {
+            avisos.Add($"{codigosQueYaEstan} fila(s) traen un codigo que ya esta en el contrato con otros datos: se agregan como servicios aparte. Si lo que quieres es cambiarlos, usa el modo Actualizar.");
+        }
+        if (modulosDesconocidos.Count > 0)
+        {
+            avisos.Add($"MODULO que no esta en el catalogo de tipos de servicio: {string.Join(", ", modulosDesconocidos)}.");
+        }
+        var resultado = new ServicioCargaResultado(modo, filas, avisos);
+
+        if (aplicar && resultado.Efectivos > 0)
+        {
+            _audit?.Write(db, actor, modo == ServicioCargaModo.Agregar ? "servicios-contrato.carga-agregar" : "servicios-contrato.carga-actualizar",
+                nameof(ContratoAseguradora), contratoId, rastro.Count > 0 ? rastro : null,
+                new { contrato = contrato.CodigoContrato, resultado.Nuevos, resultado.Cambian, resultado.Omitidas }, tid);
+            await db.SaveChangesAsync(ct);
+        }
+        return resultado;
+
+        void AnotarModulo(string? m)
+        {
+            if (!string.IsNullOrWhiteSpace(m) && modulosValidos.Count > 0 && !modulosValidos.Contains(NormalizarModulo(m))) { modulosDesconocidos.Add(m.Trim()); }
+        }
     }
+
+    /// <summary>Servicio al que apunta la fila: por identificador; si no trae, por codigo cuando no esta repetido.</summary>
+    private static (ServicioContrato? Servicio, string? Motivo) Ubicar(ServicioImportRow r, Dictionary<Guid, ServicioContrato> porId, ILookup<string, ServicioContrato> porCodigo)
+    {
+        if (!string.IsNullOrWhiteSpace(r.IdServicio))
+        {
+            return Guid.TryParse(r.IdServicio, out var id) && porId.TryGetValue(id, out var s) ? (s, null)
+                : (null, "El identificador no es de un servicio de este contrato.");
+        }
+        if (string.IsNullOrWhiteSpace(r.CodigoServicio)) { return (null, "La fila no trae codigo ni identificador."); }
+        var candidatos = porCodigo[Norm(r.CodigoServicio)].ToList();
+        return candidatos.Count switch
+        {
+            0 => (null, "El codigo no esta en el contrato: no se crea."),
+            1 => (candidatos[0], null),
+            var n => (null, $"El codigo esta repetido {n} veces en el contrato. Descarga los servicios actuales y cambia la fila correcta."),
+        };
+    }
+
+    private static string? ErrorDeFila(ServicioImportRow r, Dictionary<string, Guid> paquetes)
+    {
+        if (r.TarifaInvalida is not null) { return $"La tarifa \"{r.TarifaInvalida}\" no es un numero valido."; }
+        if (!string.IsNullOrWhiteSpace(r.PaqueteCodigo) && !paquetes.ContainsKey(r.PaqueteCodigo.Trim())) { return $"El paquete {r.PaqueteCodigo.Trim()} no existe."; }
+        var largo = CamposCarga.FirstOrDefault(c => (c.DeFila(r)?.Trim().Length ?? 0) > c.Max);
+        return largo is null ? null : $"{largo.Nombre} es muy largo (maximo {largo.Max} letras).";
+    }
+
+    /// <summary>Huella de "servicio igual" para no duplicar en Agregar: todo menos tarifa, observaciones y codigos RIPS.</summary>
+    private static string Huella(string?[] campos, Guid? paqueteId) =>
+        string.Join('\u001f', campos.Take(9).Select(Norm).Append(paqueteId?.ToString() ?? ""));
+
+    private static string Norm(string? s) => (s ?? "").Trim().ToUpperInvariant();
+    private static string? Limpio(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+    private static string Pesos(decimal v) => "$ " + v.ToString(v == Math.Truncate(v) ? "#,##0" : "#,##0.00", PesosFormato);
+    private static readonly System.Globalization.NumberFormatInfo PesosFormato = new() { NumberGroupSeparator = ".", NumberDecimalSeparator = "," };
 
     /// <summary>Normaliza un modulo a UPPER sin la "s" final para comparar
     /// contra el catalogo (TS6). Mismo criterio plural/singular de TS8.</summary>

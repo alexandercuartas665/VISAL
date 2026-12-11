@@ -67,24 +67,9 @@ public sealed record ServicioImportRow(
     string? Finalidad = null, string? CodOtroServicio = null,
     string? ModalidadFacturacion = null, string? GrupoServicioFacturacion = null,
     string? ServicioFacturacion = null,
-    string? TipoArchivoRips = null);
-
-/// <summary>Resultado del import Excel de servicios (TS6).</summary>
-/// <param name="Importados">Filas persistidas.</param>
-/// <param name="ModulosDesconocidos">Valores unicos de MODULO que no matchean
-/// (tras normalizar plural/singular) contra el catalogo tipos_servicio del
-/// tenant. Vacio = todos los modulos son validos. La UI puede mostrar aviso.</param>
-/// <param name="PaquetesInexistentes">Codigos de PAQUETE presentes en el Excel
-/// que no existen en el catalogo de paquetes del tenant. Las filas con esos
-/// codigos NO se importan (se saltan) y se reportan aca para que el usuario
-/// cree los paquetes primero o corrija el codigo en el Excel.</param>
-/// <param name="FilasSaltadasPaqueteInexistente">Cantidad de filas del Excel
-/// que se saltaron por venir con un PAQUETE que no existe.</param>
-public sealed record ServiciosImportResult(
-    int Importados,
-    IReadOnlyList<string> ModulosDesconocidos,
-    IReadOnlyList<string>? PaquetesInexistentes = null,
-    int FilasSaltadasPaqueteInexistente = 0);
+    string? TipoArchivoRips = null,
+    // IMP-118: identificador del servicio (modo Actualizar), fila de la hoja y texto de una tarifa ilegible.
+    string? IdServicio = null, int Fila = 0, string? TarifaInvalida = null);
 
 /// <summary>Fila del Excel de aseguradoras. Todas las columnas salvo CODIGO / TIPO / NOMBRE
 /// son opcionales. El import hace MERGE por CODIGO (case-insensitive): si existe una
@@ -136,14 +121,14 @@ public interface IAseguradoraService
     Task<IReadOnlyList<ServicioDto>> ListServiciosAsync(Guid contratoId, string? filtro, CancellationToken ct = default);
     Task<ServicioDto?> SaveServicioAsync(SaveServicioRequest req, Guid actor, CancellationToken ct = default);
     Task<bool> DeleteServicioAsync(Guid id, Guid actor, CancellationToken ct = default);
+    /// <summary>IMP-118: lo que haria la carga en el modo escogido, sin guardar nada.</summary>
+    Task<ServicioCargaResultado> PrevisualizarCargaServiciosAsync(Guid contratoId, ServicioCargaModo modo, IReadOnlyList<ServicioImportRow> rows, CancellationToken ct = default);
+
     /// <summary>
-    /// Importa servicios al contrato desde filas de Excel. TS6: valida que la
-    /// columna MODULO exista en el catalogo dinamico tipos_servicio del tenant.
-    /// Filas con MODULO desconocido igualmente se importan (para no perder
-    /// datos) pero el DTO devuelve la lista de valores no reconocidos para que
-    /// la UI muestre un aviso al admin.
+    /// IMP-118: aplica la carga. Agregar crea los que no existen; Actualizar cambia los que existen y no crea ninguno.
+    /// Una celda vacia en Actualizar no cambia el dato. El MODULO desconocido se carga igual y se avisa (TS6).
     /// </summary>
-    Task<ServiciosImportResult> ImportServiciosAsync(Guid contratoId, IReadOnlyList<ServicioImportRow> rows, Guid actor, CancellationToken ct = default);
+    Task<ServicioCargaResultado> AplicarCargaServiciosAsync(Guid contratoId, ServicioCargaModo modo, IReadOnlyList<ServicioImportRow> rows, Guid actor, CancellationToken ct = default);
 
     /// <summary>Borra todos los servicios de un contrato. Devuelve cantidad borrada.
     /// Pensado para corregir un import erroneo (ej. cargar de nuevo sin codigo de

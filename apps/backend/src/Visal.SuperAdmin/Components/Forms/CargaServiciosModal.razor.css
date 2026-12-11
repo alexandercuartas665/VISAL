@@ -1,0 +1,58 @@
+.cs-fondo { position: fixed; inset: 0; background: rgba(15, 23, 42, .55); display: flex; align-items: center; justify-content: center; z-index: 1050; padding: 20px; animation: cs-aparece .2s ease-out; }
+.cs { --c: #64748b; --t: #f1f5f9; --b: #cbd5e1; background: #fff; border: 2px solid var(--b); border-radius: 14px; width: 100%; max-width: 820px; max-height: 92vh; display: flex; flex-direction: column; overflow: hidden; transition: border-color .45s; }
+.cs.ins, .cs-op.ins { --c: #1d4ed8; --t: #eff6ff; --b: #93c5fd; }
+.cs.act, .cs-op.act { --c: #b45309; --t: #fffbeb; --b: #fbbf24; }
+.cs-cab { display: flex; align-items: center; gap: 14px; padding: 14px 20px; background: var(--t); transition: background-color .45s; }
+.cs-cab-txt { flex: 1; min-width: 0; }
+.cs-cab h3 { margin: 0; font-size: 18px; font-weight: 700; color: #0f172a; }
+.cs-contrato { font-size: 12px; color: #475569; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cs-modo { font-size: 15px; font-weight: 700; color: var(--c); transition: color .45s; white-space: nowrap; }
+.cs-x { background: transparent; border: 0; font-size: 24px; line-height: 1; color: #64748b; cursor: pointer; padding: 0 4px; }
+.cs-x:hover { color: #0f172a; }
+.cs-cuerpo { padding: 16px 20px; overflow: auto; flex: 1; }
+.cs-candado { display: block; margin: 0 auto; background: none; border: 0; padding: 4px 20px; cursor: pointer; color: var(--c); border-radius: 14px; transition: color .45s; }
+.cs-candado svg { display: block; width: 150px; height: 164px; transition: width .45s, height .45s; }
+.cs-candado.chico svg { width: 72px; height: 79px; }
+.cs-candado:hover { filter: brightness(.92); }
+.cs-candado:focus-visible { outline: 3px solid var(--b); }
+.cs-arco { transform-origin: 92px 62px; transition: transform .5s cubic-bezier(.3, 1.4, .5, 1); }
+.cs-arco.abierto { transform: translateY(-9px) rotate(24deg); }
+.cs-pista { text-align: center; margin: 6px 0 14px; font-size: 15px; color: #334155; }
+.cs-pliegue { display: grid; grid-template-rows: 0fr; opacity: 0; visibility: hidden; transition: grid-template-rows .45s, opacity .45s, visibility .45s; }
+.cs-pliegue > div { overflow: hidden; min-height: 0; }
+.cs-pliegue.on { grid-template-rows: 1fr; opacity: 1; visibility: visible; }
+.cs-opciones { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 3px; }
+.cs-op { text-align: left; background: #fff; border: 2px solid #e2e8f0; border-radius: 12px; padding: 14px 16px; cursor: pointer; transition: border-color .3s, background-color .3s; }
+.cs-op b { display: block; font-size: 15px; color: var(--c); }
+.cs-op span { display: block; font-size: 13px; line-height: 1.4; color: #475569; }
+.cs-op:hover { border-color: var(--b); }
+.cs-op.sel { border-color: var(--c); background: var(--t); }
+.cs-archivo { margin-top: 14px; border: 2px dashed var(--b); border-radius: 12px; padding: 16px; text-align: center; font-size: 14px; color: #475569; transition: border-color .45s; }
+.cs-archivo-btns { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+.cs-btn-modo { background: var(--c); border-color: var(--c); color: #fff; font-weight: 600; margin: 0; cursor: pointer; transition: background-color .3s, border-color .3s; }
+.cs-btn-modo:hover, .cs-btn-modo:focus-within { filter: brightness(.92); color: #fff; }
+.cs-btn-modo:focus-within { outline: 3px solid var(--b); }
+.cs-ayuda { font-size: 12.5px; color: #64748b; margin-top: 8px; }
+.cs-error, .cs-aviso { margin: 12px 0 0; padding: 10px 12px; font-size: 13.5px; white-space: pre-wrap; }
+.cs-previa { margin-top: 16px; animation: cs-aparece .3s ease-out; }
+.cs-cuentas { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
+.cs-cuenta { font-size: 13px; padding: 3px 10px; border-radius: 8px; background: #f1f5f9; color: #334155; }
+.cs-cuenta.fuerte { background: var(--t); color: var(--c); font-weight: 700; }
+.cs-cuenta.mal { background: #fef2f2; color: #b91c1c; font-weight: 600; }
+.cs-tabla { max-height: 300px; overflow: auto; border: 1px solid #e2e8f0; border-radius: 8px; margin-top: 8px; }
+.cs-tabla table { margin: 0; font-size: 13px; }
+.cs-tabla th { position: sticky; top: 0; background: #f8fafc; white-space: nowrap; }
+.cs-cambio { line-height: 1.5; }
+.cs-cambio s { color: #94a3b8; }
+.cs-cambio b { color: var(--c); }
+.cs-campo { color: #64748b; }
+.cs-ojo { display: inline-block; margin-left: 6px; padding: 1px 8px; border-radius: 8px; background: #fef2f2; color: #b91c1c; font-size: 12px; font-weight: 600; }
+.cs-omitidas { margin-top: 12px; font-size: 13px; }
+.cs-omitidas summary { cursor: pointer; color: #b91c1c; }
+.cs-hecho { margin-bottom: 14px; padding: 14px 16px; border-radius: 12px; background: #ecfdf5; color: #065f46; font-size: 14px; text-align: center; animation: cs-aparece .3s ease-out; }
+.cs-hecho-resp { margin-top: 10px; font-size: 12.5px; }
+.cs-hecho-resp span { display: block; margin-top: 6px; }
+.cs-pie { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 12px 20px; border-top: 1px solid #e2e8f0; background: #f8fafc; }
+@keyframes cs-aparece { from { opacity: 0; } to { opacity: 1; } }
+@media (max-width: 560px) { .cs-opciones { grid-template-columns: minmax(0, 1fr); } }
+@media (prefers-reduced-motion: reduce) { .cs, .cs * , .cs-fondo { transition: none !important; animation: none !important; } }

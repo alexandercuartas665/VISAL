@@ -376,11 +376,7 @@
                                     }
                                 </select>
                                 <button class="btn btn-outline-primary btn-sm" @onclick="AddServicio">+ Servicio</button>
-                                <button class="btn btn-outline-secondary btn-sm" @onclick="DescargarPlantilla" disabled="@_busy" title="Descarga un Excel con las columnas esperadas y un ejemplo.">&#11015; Plantilla</button>
-                                <label class="btn btn-primary btn-sm mb-0">
-                                    Importar Excel
-                                    <InputFile OnChange="OnImportExcel" accept=".xlsx" style="display:none" />
-                                </label>
+                                <button class="btn btn-primary btn-sm" @onclick="() => _cargaOpen = true" disabled="@_busy" title="Agregar o actualizar los servicios de este contrato desde un archivo de Excel.">Cargar Excel</button>
                                 <button class="btn btn-outline-danger btn-sm" @onclick="BorrarTodosLosServicios" disabled="@(_busy || _contratoId is null)" title="Borra TODOS los servicios de este contrato. Util cuando hiciste un import incorrecto.">&#128465; Borrar todos</button>
                             </span>
                         </div>
@@ -456,7 +452,7 @@
                                     }
                                 </tbody>
                             </table>
-                            @if (_servicios.Count == 0) { <div class="ase-empty">Sin servicios. Importa el Excel o agrega manualmente.</div> }
+                            @if (_servicios.Count == 0) { <div class="ase-empty">Sin servicios. Carga el Excel o agrega manualmente.</div> }
                         </div>
                     </div>
                 }
@@ -465,6 +461,15 @@
         }
     </div>
 </div>
+
+@if (_cargaOpen && _contratoId is Guid cargaContrato)
+{
+    <CargaServiciosModal ContratoId="cargaContrato"
+                         Aseguradora="@_aNombre"
+                         CodigoContrato="@(_contratos.FirstOrDefault(c => c.Id == cargaContrato)?.CodigoContrato ?? "")"
+                         OnAplicado="LoadServicios"
+                         OnCerrar="() => _cargaOpen = false" />
+}
 
 @* ============ Modal RIPS Res 2275 + Valor Total (Fase 4 Facturacion) ============ *@
 @if (_ripsOpen && _ripsEdit is not null)
@@ -1045,170 +1050,14 @@
         CerrarRips();
     }
 
-    private async Task OnImportExcel(InputFileChangeEventArgs e)
-    {
-        _error = _ok = null;
-        if (_contratoId is not Guid id) { _error = "Selecciona un contrato antes de importar."; return; }
-        _busy = true;
-        try
-        {
-            var rows = new List<ServicioImportRow>();
-            using var ms = new MemoryStream();
-            await e.File.OpenReadStream(10L * 1024 * 1024).CopyToAsync(ms);
-            ms.Position = 0;
-            using var wb = new XLWorkbook(ms);
-            var ws = wb.Worksheet(1);
-            var map = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            foreach (var cell in ws.Row(1).CellsUsed())
-            {
-                map[cell.GetString().Trim()] = cell.Address.ColumnNumber;
-            }
-            string? Col(IXLRow r, string name) => map.TryGetValue(name, out var ci) ? r.Cell(ci).GetString().Trim() : null;
-            decimal? Num(IXLRow r, string name)
-            {
-                var v = Col(r, name);
-                return decimal.TryParse(v, NumberStyles.Any, CultureInfo.InvariantCulture, out var d) ? d : (decimal?)null;
-            }
-            var last = ws.LastRowUsed()?.RowNumber() ?? 1;
-            for (var i = 2; i <= last; i++)
-            {
-                var r = ws.Row(i);
-                // Alineacion 2026-08-01 al Excel EPS ASMET: la plantilla ahora
-                // exporta ademas COD MODALIDAD ATENCION / COD GRUPO SERVICIO /
-                // COD SERVICIO / COD FINALIDAD / COD OTRO SERVICIO. Se acepta
-                // tolerantemente cabeceras en formato ASMET (con espacios) y
-                // las cabeceras historicas del sistema (MODALIDAD FACT, etc).
-                string? PickCol(IXLRow rr, params string[] aliases)
-                {
-                    foreach (var a in aliases) { var v = Col(rr, a); if (!string.IsNullOrWhiteSpace(v)) { return v; } }
-                    return null;
-                }
-                var modalidadCod = PickCol(r, "COD MODALIDAD ATENCION", "MODALIDAD FACT", "MODALIDAD FACT.");
-                var grupoCod     = PickCol(r, "COD GRUPO SERVICIO", "GRUPO SERVICIO FACT", "GRUPO SERVICIO FACT.");
-                var servicioCod  = PickCol(r, "COD SERVICIO", "SERVICIO FACTURACION");
-                var finalidadCod = PickCol(r, "COD FINALIDAD", "FINALIDAD");
-                var otroServCod  = PickCol(r, "COD OTRO SERVICIO", "OTRO SERVICIO");
-                var tipoArchivo  = PickCol(r, "TIPO ARCHIVO", "TIPO_ARCHIVO", "TIPO ARCHIVO RIPS");
-                rows.Add(new ServicioImportRow(
-                    Col(r, "CONTRATO"), Col(r, "SEDE"), Col(r, "HISTORIA"),
-                    Col(r, "PAQUETE"),
-                    Col(r, "CODIGO_SERVICIO"),
-                    Col(r, "CODIGO_INTERNO"), Col(r, "DESCRIPCION"), Num(r, "TARIFA"), Col(r, "MODULO"),
-                    Col(r, "ESPECIALIDAD"), Col(r, "MODALIDAD"), Col(r, "CLASIFICACION"), Col(r, "OBSERVACIONES"),
-                    Finalidad: finalidadCod, CodOtroServicio: otroServCod,
-                    ModalidadFacturacion: modalidadCod,
-                    GrupoServicioFacturacion: grupoCod,
-                    ServicioFacturacion: servicioCod,
-                    TipoArchivoRips: tipoArchivo));
-            }
-            var res = await Svc.ImportServiciosAsync(id, rows, await Actor());
-            await LoadServicios();
-            var partes = new List<string> { $"{res.Importados} servicio(s) importado(s) desde Excel." };
-            if (res.PaquetesInexistentes is { Count: > 0 } paqInex)
-            {
-                // Paquetes que no existian en el catalogo: la fila NO se importo.
-                // El admin debe crearlos en /config/paquetes o corregir el codigo.
-                partes.Add($"BLOQUEADAS: {res.FilasSaltadasPaqueteInexistente} fila(s) con PAQUETE inexistente: "
-                    + string.Join(", ", paqInex));
-                _error = string.Join(" ", partes);
-                _ok = null;
-                return;
-            }
-            if (res.ModulosDesconocidos.Count > 0)
-            {
-                // TS6: los servicios se importaron igual, pero avisamos que
-                // algunos MODULO no matchean el catalogo.
-                partes.Add($"Aviso: {res.ModulosDesconocidos.Count} MODULO(s) no estan en el catalogo tipos_servicio: "
-                    + string.Join(", ", res.ModulosDesconocidos));
-            }
-            _ok = string.Join(" ", partes);
-        }
-        catch (Exception ex) { _error = "No se pudo importar el Excel: " + ex.Message; }
-        finally { _busy = false; }
-    }
+    // IMP-118: la carga por Excel vive en CargaServiciosModal (candado Agregar / Actualizar).
+    private bool _cargaOpen;
 
     private async Task<Guid> Actor()
     {
         if (AuthState is null) { return Guid.Empty; }
         var st = await AuthState;
         return Guid.TryParse(st.User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var id) ? id : Guid.Empty;
-    }
-
-    private async Task DescargarPlantilla()
-    {
-        _error = _ok = null;
-        _busy = true;
-        try
-        {
-            // Columnas EN EL MISMO ORDEN que espera OnImportExcel para que el
-            // usuario llene la plantilla y reimporte sin renombrar nada.
-            // Alineacion 2026-08-01 con Excel EPS ASMET: TIPO ARCHIVO informativo
-            // + 3 codigos facturacion (COD MODALIDAD ATENCION / COD GRUPO SERVICIO
-            // / COD SERVICIO) + COD FINALIDAD + COD OTRO SERVICIO.
-            var columnas = new (string Cabecera, string Significado, string Ejemplo)[]
-            {
-                ("CONTRATO",              "Codigo del contrato (informativo, no se importa).", "NAC-006-25-PGP"),
-                ("SEDE",                  "Sede o sucursal del servicio. Opcional.",            "IBAGUE"),
-                ("HISTORIA",              "Codigo del formato de historia clinica (HC-FO-XX). Conecta este servicio con la HC que se abre al atenderlo.", "HC-FO-08"),
-                ("PAQUETE",               "Codigo del paquete al que pertenece el servicio (ver /cfg-paquetes). Opcional: dejalo vacio si el servicio no esta agrupado en ningun paquete.", "E890167"),
-                ("CODIGO_SERVICIO",       "Codigo CUPS o interno del servicio.",                "890201"),
-                ("CODIGO_INTERNO",        "Codigo interno de la aseguradora. Opcional.",        "S001"),
-                ("DESCRIPCION",           "Descripcion del servicio que aparecera en el listado.", "HC-FO-08 FORMATO HC GENERAL VERSION 02"),
-                ("TARIFA",                "Valor unitario en pesos (solo numero, sin separadores).", "65000"),
-                ("MODULO",                "Modulo operativo: CONSULTA / TERAPIA / ENFERMERIA / EQUIPOS / INSUMOS.", "CONSULTA"),
-                ("TIPO ARCHIVO",          "Tipo de archivo RIPS del servicio (AC/AP/AT/AM). Dejar vacio para heredar del Modulo definido en /config/tipos-servicio; llenar solo si el servicio requiere un archivo distinto al default.", "AC"),
-                ("MODALIDAD",             "Modalidad de atencion en texto (ambulatoria, domiciliaria, etc.). Opcional.", "DOMICILIARIA"),
-                ("COD MODALIDAD ATENCION","Codigo Res 202/2021 modalidadAtencion (01 Intramural, 02 Extramural, 03 Extramural domiciliaria).", "03"),
-                ("COD GRUPO SERVICIO",    "Codigo Res 202/2021 grupoServicios (2 digitos).", "01"),
-                ("COD SERVICIO",          "Codigo Res 202/2021 codServicio (obligatorio para archivo AC).", "740"),
-                ("COD FINALIDAD",         "Codigo Res 202/2021 finalidadTecnologiaSalud (2 digitos).", "44"),
-                ("COD OTRO SERVICIO",     "Codigo Res 202/2021 codOtroServicio. Opcional.", ""),
-                ("ESPECIALIDAD",          "Especialidad medica si aplica. Opcional.",           "GENERAL"),
-                ("CLASIFICACION",         "Clasificacion interna. Opcional.",                   ""),
-                ("OBSERVACIONES",         "Notas libres. Opcional.",                            "")
-            };
-
-            using var wb = new XLWorkbook();
-            var ws = wb.Worksheets.Add("Servicios");
-            for (var i = 0; i < columnas.Length; i++)
-            {
-                ws.Cell(1, i + 1).Value = columnas[i].Cabecera;
-                ws.Cell(2, i + 1).Value = columnas[i].Ejemplo;
-            }
-            ws.Row(1).Style.Font.Bold = true;
-            ws.Row(1).Style.Fill.BackgroundColor = XLColor.LightGray;
-            ws.Columns().AdjustToContents();
-            ws.SheetView.FreezeRows(1);
-
-            var wsHelp = wb.Worksheets.Add("Instrucciones");
-            wsHelp.Cell(1, 1).Value = "Columna";
-            wsHelp.Cell(1, 2).Value = "Significado";
-            wsHelp.Row(1).Style.Font.Bold = true;
-            wsHelp.Row(1).Style.Fill.BackgroundColor = XLColor.LightGray;
-            for (var i = 0; i < columnas.Length; i++)
-            {
-                wsHelp.Cell(i + 2, 1).Value = columnas[i].Cabecera;
-                wsHelp.Cell(i + 2, 2).Value = columnas[i].Significado;
-            }
-            wsHelp.Column(1).Width = 22;
-            wsHelp.Column(2).Width = 90;
-            wsHelp.Cell(columnas.Length + 4, 1).Value = "NOTA:";
-            wsHelp.Cell(columnas.Length + 4, 1).Style.Font.Bold = true;
-            wsHelp.Cell(columnas.Length + 4, 2).Value =
-                "Borra la fila de ejemplo de la hoja 'Servicios' antes de importar. "
-                + "El campo HISTORIA es el unico que conecta el servicio con un formato de HC; "
-                + "si lo dejas vacio el servicio se podra asignar pero no abrira HC automaticamente.";
-
-            using var ms = new MemoryStream();
-            wb.SaveAs(ms);
-            var b64 = Convert.ToBase64String(ms.ToArray());
-            var dataUrl = "data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64," + b64;
-            await JS.InvokeVoidAsync("eval",
-                $"(()=>{{const a=document.createElement('a');a.href='{dataUrl}';a.download='plantilla-servicios-contrato.xlsx';document.body.appendChild(a);a.click();a.remove();}})()");
-            _ok = "Plantilla descargada.";
-        }
-        catch (Exception ex) { _error = "No se pudo generar la plantilla: " + ex.Message; }
-        finally { _busy = false; }
     }
 
     // ── Plantilla + Import de ASEGURADORAS (cabecera) ──

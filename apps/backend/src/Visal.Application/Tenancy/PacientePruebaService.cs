@@ -70,7 +70,7 @@ public interface IPacientePruebaService
     /// <summary>
     /// Borra toda la actividad clinica/operativa del paciente (historias y sus
     /// hijas, atenciones/turnos, notas, ordenes emitidas, firmas, encuestas, chat,
-    /// alertas, llamadas, RDA) conservando el paciente, su contrato/afiliacion y
+    /// alertas, llamadas, RDA, episodios) conservando el paciente, su contrato/afiliacion y
     /// sus contactos de emergencia. Solo procede si el paciente esta marcado como
     /// de prueba. Todo en una sola transaccion.
     /// </summary>
@@ -201,12 +201,56 @@ public sealed class PacientePruebaService(IApplicationDbContextFactory dbFactory
         var historias = await db.Database.ExecuteSqlInterpolatedAsync($@"
             DELETE FROM historias_clinicas WHERE paciente_id = {p}", ct);
 
+        // 3b) Episodios (Urgencias): episodio y atencion se apuntan mutuamente con FK
+        //     RESTRICT; se sueltan los dos lados antes de borrar cualquiera de ellos.
+        await db.Database.ExecuteSqlInterpolatedAsync($@"
+            UPDATE asignaciones SET episodio_id = NULL
+            WHERE paciente_id = {p} AND episodio_id IS NOT NULL", ct);
+        await db.Database.ExecuteSqlInterpolatedAsync($@"
+            UPDATE episodios SET asignacion_id = NULL, episodio_padre_id = NULL
+            WHERE paciente_id = {p}", ct);
+
         // 4) Atenciones/turnos: asignaciones cascadea turnos->sesiones->hcs; lotes
         //    cascadea asignaciones que aun cuelguen de un lote.
         var asignaciones = await db.Database.ExecuteSqlInterpolatedAsync($@"
             DELETE FROM asignaciones WHERE paciente_id = {p}", ct);
         var lotes = await db.Database.ExecuteSqlInterpolatedAsync($@"
             DELETE FROM asignacion_lotes WHERE paciente_id = {p}", ct);
+
+        // 4b) Episodios del paciente y lo que cuelga de ellos (todas FK RESTRICT). Si una ola
+        //     nueva agrega otra tabla hija, el test PacientePruebaLimpiezaPgTests lo avisa.
+        var episodios = 0;
+        episodios += await db.Database.ExecuteSqlInterpolatedAsync($@"
+            DELETE FROM triaje_muestras_concordancia
+            WHERE episodio_id IN (SELECT id FROM episodios WHERE paciente_id = {p})", ct);
+        episodios += await db.Database.ExecuteSqlInterpolatedAsync($@"
+            DELETE FROM triajes
+            WHERE episodio_id IN (SELECT id FROM episodios WHERE paciente_id = {p})", ct);
+        episodios += await db.Database.ExecuteSqlInterpolatedAsync($@"
+            DELETE FROM signos_vitales
+            WHERE episodio_id IN (SELECT id FROM episodios WHERE paciente_id = {p})", ct);
+        episodios += await db.Database.ExecuteSqlInterpolatedAsync($@"
+            DELETE FROM reevaluaciones_programadas
+            WHERE episodio_id IN (SELECT id FROM episodios WHERE paciente_id = {p})", ct);
+        episodios += await db.Database.ExecuteSqlInterpolatedAsync($@"
+            DELETE FROM alertas_clinicas
+            WHERE episodio_id IN (SELECT id FROM episodios WHERE paciente_id = {p})", ct);
+        episodios += await db.Database.ExecuteSqlInterpolatedAsync($@"
+            DELETE FROM codigos_activacion
+            WHERE episodio_id IN (SELECT id FROM episodios WHERE paciente_id = {p})", ct);
+        episodios += await db.Database.ExecuteSqlInterpolatedAsync($@"
+            DELETE FROM urgencias_ingresos
+            WHERE episodio_id IN (SELECT id FROM episodios WHERE paciente_id = {p})", ct);
+        episodios += await db.Database.ExecuteSqlInterpolatedAsync($@"
+            DELETE FROM episodio_ubicaciones
+            WHERE episodio_id IN (SELECT id FROM episodios WHERE paciente_id = {p})", ct);
+        episodios += await db.Database.ExecuteSqlInterpolatedAsync($@"
+            DELETE FROM episodio_participantes
+            WHERE episodio_id IN (SELECT id FROM episodios WHERE paciente_id = {p})", ct);
+        episodios += await db.Database.ExecuteSqlInterpolatedAsync($@"
+            DELETE FROM alertas_clinicas WHERE paciente_id = {p}", ct);
+        episodios += await db.Database.ExecuteSqlInterpolatedAsync($@"
+            DELETE FROM episodios WHERE paciente_id = {p}", ct);
 
         // 5) Otras tablas operativas ligadas al paciente.
         var firmas = await db.Database.ExecuteSqlInterpolatedAsync($@"
@@ -222,7 +266,7 @@ public sealed class PacientePruebaService(IApplicationDbContextFactory dbFactory
 
         await tx.CommitAsync(ct);
 
-        var otros = logs + notaDocs + chat + alertas + llamadas;
+        var otros = logs + notaDocs + chat + alertas + llamadas + episodios;
         return new PacientePruebaLimpiezaResultDto(
             Historias: historias,
             Atenciones: asignaciones + lotes,

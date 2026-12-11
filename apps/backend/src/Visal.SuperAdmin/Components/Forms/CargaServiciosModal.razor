@@ -1,0 +1,325 @@
+@using Visal.Application.Tenancy
+@inject IAseguradoraService Svc
+@inject IJSRuntime JS
+
+@*
+    IMP-118: carga de servicios de un contrato por Excel. El candado abre SIEMPRE cerrado y sin modo
+    escogido: hasta que el usuario no lo abra y escoja Agregar o Actualizar no existe el selector de
+    archivo. Escoger el archivo no guarda: primero muestra que va a pasar.
+*@
+
+<div class="cs-fondo">
+    <div class="cs @ClaseModo" role="dialog" aria-modal="true" aria-label="Cargar servicios del contrato">
+        <div class="cs-cab">
+            <div class="cs-cab-txt">
+                <div class="cs-contrato" title="@Aseguradora - @CodigoContrato">@Aseguradora &middot; @CodigoContrato</div>
+                <h3>Cargar servicios</h3>
+            </div>
+            <span class="cs-modo" aria-live="polite">@NombreModo</span>
+            <button class="cs-x" title="Cerrar" aria-label="Cerrar" disabled="@_busy" @onclick="OnCerrar">&times;</button>
+        </div>
+
+        <div class="cs-cuerpo">
+            <button type="button" class="cs-candado @(_previa is not null || _hecho is not null ? "chico" : "")" disabled="@_busy" @onclick="Candado"
+                    aria-label="@(_abierto ? "Cerrar el candado" : "Abrir el candado")" title="@(_abierto ? "Cerrar el candado" : "Abrir el candado")">
+                <svg viewBox="0 -18 126 138" aria-hidden="true">
+                    <g class="cs-arco @(_abierto ? "abierto" : "")"><path d="M34 62V42a29 29 0 0 1 58 0v20" fill="none" stroke="currentColor" stroke-width="11" stroke-linecap="round" /></g>
+                    <rect x="20" y="56" width="86" height="58" rx="12" fill="currentColor" />
+                    <circle cx="63" cy="80" r="8" fill="#fff" />
+                    <rect x="59.5" y="82" width="7" height="17" rx="3" fill="#fff" />
+                </svg>
+            </button>
+            <p class="cs-pista">@Pista</p>
+
+            @if (_hecho is not null)
+            {
+                <div class="cs-hecho" role="status">
+                    <strong>Listo. @TextoHecho</strong>
+                    <div>El candado quedo cerrado otra vez.</div>
+                    @if (_respaldo is not null)
+                    {
+                        <div class="cs-hecho-resp">
+                            <button class="btn btn-outline-secondary btn-sm" @onclick="DescargarRespaldo">Descargar como estaban antes</button>
+                            <span>Si algo salio mal, sube ese archivo en modo Actualizar y vuelven los valores anteriores. Los datos que estaban vacios y llenaste no se borran.</span>
+                        </div>
+                    }
+                </div>
+            }
+
+            <div class="cs-pliegue @(_abierto ? "on" : "")">
+                <div>
+                    <div class="cs-opciones" role="radiogroup" aria-label="Que vas a hacer">
+                        <button type="button" role="radio" class="cs-op ins @(_modo == ServicioCargaModo.Agregar ? "sel" : "")" aria-checked="@(_modo == ServicioCargaModo.Agregar ? "true" : "false")"
+                                disabled="@_busy" @onclick="() => Escoger(ServicioCargaModo.Agregar)">
+                            <b>+ Agregar nuevos</b>
+                            <span>Crea servicios. No toca los que ya estan.</span>
+                        </button>
+                        <button type="button" role="radio" class="cs-op act @(_modo == ServicioCargaModo.Actualizar ? "sel" : "")" aria-checked="@(_modo == ServicioCargaModo.Actualizar ? "true" : "false")"
+                                disabled="@_busy" @onclick="() => Escoger(ServicioCargaModo.Actualizar)">
+                            <b>&#8635; Actualizar existentes</b>
+                            <span>Cambia los datos de los que ya estan. No crea ninguno.</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="cs-archivo">
+                @if (_modo is null)
+                {
+                    <span>&#128274; Archivo bloqueado: falta escoger que vas a hacer</span>
+                }
+                else if (_rows is null)
+                {
+                    <div class="cs-archivo-btns">
+                        <button class="btn btn-outline-secondary btn-sm" disabled="@_busy" @onclick="Descargar">
+                            &#11015; @(_modo == ServicioCargaModo.Agregar ? "Descargar plantilla vacia" : "Descargar servicios actuales")
+                        </button>
+                        <label class="btn btn-sm cs-btn-modo @(_busy ? "disabled" : "")">
+                            @(_busy ? "Leyendo..." : "Escoger archivo")
+                            <InputFile @key="_llave" OnChange="OnArchivo" accept=".xlsx" disabled="@_busy"
+                                       style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;" />
+                        </label>
+                    </div>
+                    @if (_modo == ServicioCargaModo.Actualizar)
+                    {
+                        <div class="cs-ayuda">Descarga los servicios actuales, cambia lo que necesites y sube ese mismo archivo. Una celda vacia deja el dato como esta.</div>
+                    }
+                }
+                else
+                {
+                    <span>@_archivo</span>
+                    <button class="btn btn-link btn-sm p-0 ms-2" disabled="@_busy" @onclick="QuitarArchivo">Quitar</button>
+                }
+            </div>
+
+            @if (_error is not null) { <div class="alert alert-danger cs-error" role="alert">@_error</div> }
+
+            @if (_previa is not null)
+            {
+                <div class="cs-previa">
+                    <strong>Todavia no se ha guardado nada</strong>
+                    <div class="cs-cuentas">
+                        @if (_previa.Modo == ServicioCargaModo.Agregar) { <span class="cs-cuenta fuerte">@_previa.Nuevos se agregan</span> }
+                        else
+                        {
+                            <span class="cs-cuenta fuerte">@_previa.Cambian cambian</span>
+                            <span class="cs-cuenta">@_previa.SinCambios quedan igual</span>
+                        }
+                        @if (_previa.Omitidas > 0) { <span class="cs-cuenta mal">@_previa.Omitidas no se cargan</span> }
+                    </div>
+                    @foreach (var a in _previa.Avisos) { <div class="alert alert-warning cs-aviso">@a</div> }
+
+                    @if (_efectivas.Count > 0)
+                    {
+                        <div class="cs-tabla">
+                            <table class="table table-sm">
+                                <thead><tr><th>Fila</th><th>Codigo</th><th>Servicio</th><th>@(_previa.Modo == ServicioCargaModo.Agregar ? "Tarifa" : "Que cambia")</th></tr></thead>
+                                <tbody>
+                                    @foreach (var f in _efectivas.Take(Tope))
+                                    {
+                                        <tr>
+                                            <td>@f.Fila</td>
+                                            <td class="mono">@f.Codigo</td>
+                                            <td>@f.Descripcion</td>
+                                            <td>
+                                                @foreach (var c in f.Cambios)
+                                                {
+                                                    <div class="cs-cambio">
+                                                        @if (_previa.Modo == ServicioCargaModo.Actualizar)
+                                                        {
+                                                            <span class="cs-campo">@c.Campo:</span> <s>@(c.Antes ?? "(vacio)")</s> <span>&rarr;</span>
+                                                        }
+                                                        <b>@c.Despues</b>
+                                                        @if (c.Llamativo) { <span class="cs-ojo" title="Cambia mas del 50%. Revisa que no sobre o falte un cero.">Revisar: cambio grande</span> }
+                                                    </div>
+                                                }
+                                            </td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                        @if (_efectivas.Count > Tope) { <div class="cs-ayuda">Se muestran @Tope de @_efectivas.Count. Se cargan todos.</div> }
+                    }
+                    @if (_omitidas.Count > 0)
+                    {
+                        <details class="cs-omitidas" open="@(_efectivas.Count == 0)">
+                            <summary>Ver las @_omitidas.Count filas que no se cargan</summary>
+                            <div class="cs-tabla">
+                                <table class="table table-sm">
+                                    <thead><tr><th>Fila</th><th>Codigo</th><th>Servicio</th><th>Por que</th></tr></thead>
+                                    <tbody>
+                                        @foreach (var f in _omitidas.Take(Tope))
+                                        {
+                                            <tr><td>@f.Fila</td><td class="mono">@f.Codigo</td><td>@f.Descripcion</td><td>@f.Motivo</td></tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        </details>
+                    }
+                </div>
+            }
+        </div>
+
+        <div class="cs-pie">
+            <button class="btn btn-outline-secondary btn-sm" disabled="@_busy" @onclick="OnCerrar">@(_hecho is null ? "Cancelar" : "Cerrar")</button>
+            @if (_previa is not null)
+            {
+                @if (_previa.Efectivos > 0)
+                {
+                    <button class="btn btn-sm cs-btn-modo" disabled="@_busy" @onclick="Aplicar">@(_busy ? "Guardando..." : TextoAplicar)</button>
+                }
+                else { <span class="cs-ayuda">No hay nada para guardar.</span> }
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState>? AuthState { get; set; }
+    [Parameter, EditorRequired] public Guid ContratoId { get; set; }
+    [Parameter] public string Aseguradora { get; set; } = "";
+    [Parameter] public string CodigoContrato { get; set; } = "";
+    /// <summary>Se cargaron servicios: la pagina refresca su lista. El modal sigue abierto mostrando el resultado.</summary>
+    [Parameter] public EventCallback OnAplicado { get; set; }
+    [Parameter] public EventCallback OnCerrar { get; set; }
+
+    private const int Tope = 200;
+
+    private bool _abierto, _busy;
+    private ServicioCargaModo? _modo;
+    private string? _archivo, _error;
+    private Guid _llave = Guid.NewGuid();
+    private IReadOnlyList<ServicioImportRow>? _rows;
+    private ServicioCargaResultado? _previa, _hecho;
+    private List<ServicioCargaFila> _efectivas = new(), _omitidas = new();
+    private byte[]? _respaldo;
+
+    private string ClaseModo => _modo switch { ServicioCargaModo.Agregar => "ins", ServicioCargaModo.Actualizar => "act", _ => "" };
+    private string NombreModo => _modo switch
+    {
+        ServicioCargaModo.Agregar => "Modo agregar",
+        ServicioCargaModo.Actualizar => "Modo actualizacion",
+        _ => _abierto ? "Abierto" : "Cerrado",
+    };
+    private string Pista => _modo switch
+    {
+        ServicioCargaModo.Agregar => "Vas a crear servicios nuevos en este contrato",
+        ServicioCargaModo.Actualizar => "Vas a cambiar servicios que ya existen",
+        _ => _abierto ? "Escoge uno de los dos modos" : "Abre el candado para escoger que vas a hacer",
+    };
+    private string TextoAplicar => (_previa!.Modo == ServicioCargaModo.Agregar ? "Agregar " : "Actualizar ") + Servicios(_previa.Efectivos);
+    private string TextoHecho => _hecho!.Modo == ServicioCargaModo.Agregar
+        ? $"Se agregaron {Servicios(_hecho.Efectivos)}." : $"Se actualizaron {Servicios(_hecho.Efectivos)}.";
+    private static string Servicios(int n) => n == 1 ? "1 servicio" : $"{n} servicios";
+
+    private void Candado()
+    {
+        if (_busy) { return; }
+        _abierto = !_abierto;
+        _modo = null;
+        _hecho = null;
+        _respaldo = null;
+        LimpiarArchivo();
+    }
+
+    private void Escoger(ServicioCargaModo modo)
+    {
+        if (_busy || !_abierto || _modo == modo) { return; }
+        _modo = modo;
+        LimpiarArchivo(); // un archivo leido en un modo nunca se aplica en el otro
+    }
+
+    private void QuitarArchivo() { if (!_busy) { LimpiarArchivo(); } }
+
+    private void LimpiarArchivo()
+    {
+        _rows = null; _previa = null; _archivo = _error = null;
+        _efectivas = new(); _omitidas = new();
+        _llave = Guid.NewGuid();
+    }
+
+    private async Task OnArchivo(InputFileChangeEventArgs e)
+    {
+        if (_busy || !_abierto || _modo is not ServicioCargaModo modo) { return; }
+        _error = null;
+        _busy = true;
+        try
+        {
+            if (!e.File.Name.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase)) { throw new InvalidOperationException("El archivo debe ser de Excel (.xlsx)."); }
+            using var ms = new MemoryStream();
+            await e.File.OpenReadStream(10L * 1024 * 1024).CopyToAsync(ms);
+            ms.Position = 0;
+            var rows = ServicioCargaExcel.Leer(ms);
+            var previa = await Svc.PrevisualizarCargaServiciosAsync(ContratoId, modo, rows);
+            if (previa.Filas.Count == 0) { throw new InvalidOperationException("El archivo no trae servicios."); }
+            _rows = rows;
+            _archivo = e.File.Name;
+            _previa = previa;
+            // Primero lo que hay que mirar con cuidado.
+            _efectivas = previa.Filas.Where(f => f.Estado is ServicioCargaEstado.Nuevo or ServicioCargaEstado.Cambia)
+                .OrderByDescending(f => f.Cambios.Any(c => c.Llamativo)).ThenBy(f => f.Fila).ToList();
+            _omitidas = previa.Filas.Where(f => f.Estado == ServicioCargaEstado.Omitida).ToList();
+        }
+        catch (InvalidOperationException ex) { LimpiarArchivo(); _error = ex.Message; }
+        catch (Exception ex) { LimpiarArchivo(); _error = UiError.Tecnico("ASE", 901, ex); }
+        finally { _busy = false; }
+    }
+
+    private async Task Aplicar()
+    {
+        if (_busy || _rows is null || _previa is null || _modo is not ServicioCargaModo modo) { return; }
+        _error = null;
+        _busy = true;
+        try
+        {
+            var antes = modo == ServicioCargaModo.Actualizar ? await ServiciosActualesAsync() : null;
+            var res = await Svc.AplicarCargaServiciosAsync(ContratoId, modo, _rows, await ActorAsync());
+            LimpiarArchivo();
+            _hecho = res;
+            _respaldo = antes;
+            _abierto = false;
+            _modo = null;
+            await OnAplicado.InvokeAsync();
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+        catch (Exception ex) { _error = "No se guardo ningun servicio. " + UiError.Tecnico("ASE", 902, ex); }
+        finally { _busy = false; }
+    }
+
+    private async Task Descargar()
+    {
+        if (_busy || _modo is null) { return; }
+        _error = null;
+        _busy = true;
+        try
+        {
+            if (_modo == ServicioCargaModo.Agregar) { await BajarAsync(ServicioCargaExcel.Plantilla(), "plantilla-servicios-contrato.xlsx"); }
+            else { await BajarAsync(await ServiciosActualesAsync(), $"servicios-{NombreSeguro}.xlsx"); }
+        }
+        catch (Exception ex) { _error = UiError.Tecnico("ASE", 903, ex); }
+        finally { _busy = false; }
+    }
+
+    private async Task DescargarRespaldo()
+    {
+        if (_respaldo is not null) { await BajarAsync(_respaldo, $"servicios-{NombreSeguro}-antes.xlsx"); }
+    }
+
+    private async Task<byte[]> ServiciosActualesAsync() =>
+        ServicioCargaExcel.Exportar(await Svc.ListServiciosAsync(ContratoId, null), CodigoContrato);
+
+    private string NombreSeguro => new(CodigoContrato.Select(c => char.IsAsciiLetterOrDigit(c) ? c : '-').ToArray());
+
+    private async Task BajarAsync(byte[] archivo, string nombre) =>
+        await JS.InvokeVoidAsync("eval",
+            "(()=>{const a=document.createElement('a');a.href='data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,"
+            + Convert.ToBase64String(archivo) + $"';a.download='{nombre}';document.body.appendChild(a);a.click();a.remove();}})()");
+
+    private async Task<Guid> ActorAsync()
+    {
+        if (AuthState is null) { return Guid.Empty; }
+        return Guid.TryParse((await AuthState).User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var id) ? id : Guid.Empty;
+    }
+}

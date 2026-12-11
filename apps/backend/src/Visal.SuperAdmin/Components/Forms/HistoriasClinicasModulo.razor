@@ -277,7 +277,7 @@
                     @* IMP-110: el tipo de servicio puede bloquear el descarte (salvo administradores o permiso de excepcion). *@
                     <button class="btn btn-danger btn-sm" disabled="@(_schemaActual is null || _motivoBloqueoDescartar is not null)" @onclick="Descartar"
                             title="@(_motivoBloqueoDescartar ?? "Descartar (inactivar) esta historia clinica")">&#128465; Descartar</button>
-                    <button class="btn btn-outline-secondary btn-sm" disabled="@(_schemaActual is null)" @onclick="Cerrar"
+                    <button class="btn btn-outline-secondary btn-sm" disabled="@(_schemaActual is null || _cerrandoHc)" @onclick="Cerrar"
                             title="Cierra la historia clinica y la marca como Cerrada. Solo un administrador puede reabrirla despues.">
                         &#10004; Guardar definitivamente
                     </button>
@@ -2653,6 +2653,11 @@
         await RefrescarFirmasEnVivoAsync();
         if (h.Estado == "Abierta")
         {
+            // IMP-115: los campos bloqueados (p. ej. el sexo) toman el valor actual de la ficha.
+            if (PacienteActivo is PacienteAsignacionDto pacActual)
+            {
+                PacientePrefillHelper.RefrescarBloqueados(_valores, pacActual, _schemaActual, _prefillRoutesActual);
+            }
             var _valoresJsonDespuesCambios = SerializeValores(_valores);
             if (!string.Equals(_valoresJsonAntesCambios, _valoresJsonDespuesCambios, StringComparison.Ordinal))
             {
@@ -3518,7 +3523,20 @@
         _imprimirMsg = null;
     }
 
+    // IMP-116: candado contra el doble clic en "Guardar definitivamente".
+    private bool _cerrandoHc;
+
     private async Task Cerrar()
+    {
+        if (_cerrandoHc) { return; }
+        // La HC ya se cerro (clic en cola): no hay nada que guardar.
+        if (_historiaSel is HistoriaRow hYa && !string.Equals(hYa.Estado, "Abierta", StringComparison.OrdinalIgnoreCase)) { return; }
+        _cerrandoHc = true;
+        try { await CerrarCoreAsync(); }
+        finally { _cerrandoHc = false; }
+    }
+
+    private async Task CerrarCoreAsync()
     {
         // IMP-66: orden secuencial al cerrar. Se valida ANTES de confirmar y de la auditoria IA
         // (no se gastan tokens en una HC que no se va a poder cerrar).

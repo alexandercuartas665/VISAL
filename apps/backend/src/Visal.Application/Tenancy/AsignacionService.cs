@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Visal.Application.Common;
+using Visal.Application.Episodios;
 using Visal.Domain.Common;
 using Visal.Domain.Entities;
 using Visal.Domain.Enums;
@@ -499,6 +500,7 @@ public sealed class AsignacionService(ITenantContext tenant, IAuditWriter audit,
             tenantId: a.TenantId,
             reason: string.IsNullOrWhiteSpace(motivo) ? null : motivo.Trim());
 
+        await EpisodioAsignacion.DesligarAsync(db, a.Id, ct);
         db.Asignaciones.Remove(a);
         await db.SaveChangesAsync(ct);
         return true;
@@ -2368,6 +2370,7 @@ public sealed class AsignacionService(ITenantContext tenant, IAuditWriter audit,
         // Barre artefactos clinicos (si forzar) + sesiones + turnos, y luego la
         // asignacion. Todo en el mismo SaveChangesAsync (transaccion implicita).
         await BorrarTurnosConCascadaAsync(db, turnoIds, forzar, ct);
+        await EpisodioAsignacion.DesligarAsync(db, asig.Id, ct);
         db.Asignaciones.Remove(asig);
         await db.SaveChangesAsync(ct);
         return true;
@@ -2535,7 +2538,11 @@ public sealed class AsignacionService(ITenantContext tenant, IAuditWriter audit,
         // se elimina tambien la asignacion para no dejar una coordinacion vacia.
         var quedanTurnos = await db.AsignacionTurnos
             .AnyAsync(t => t.AsignacionId == asignacionId && !turnoIds.Contains(t.Id), ct);
-        if (!quedanTurnos) { db.Asignaciones.Remove(asig); }
+        if (!quedanTurnos)
+        {
+            await EpisodioAsignacion.DesligarAsync(db, asig.Id, ct);
+            db.Asignaciones.Remove(asig);
+        }
 
         await db.SaveChangesAsync(ct);
         return true;
@@ -2580,7 +2587,11 @@ public sealed class AsignacionService(ITenantContext tenant, IAuditWriter audit,
         // tambien la asignacion para no dejar una coordinacion vacia.
         var quedanTurnos = await db.AsignacionTurnos
             .AnyAsync(t => t.AsignacionId == asignacionId && !turnoIds.Contains(t.Id), ct);
-        if (!quedanTurnos) { db.Asignaciones.Remove(asig); }
+        if (!quedanTurnos)
+        {
+            await EpisodioAsignacion.DesligarAsync(db, asig.Id, ct);
+            db.Asignaciones.Remove(asig);
+        }
 
         await db.SaveChangesAsync(ct);
         return true;

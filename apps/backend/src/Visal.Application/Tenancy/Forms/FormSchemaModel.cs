@@ -125,6 +125,14 @@ public sealed class FormNode
     [JsonPropertyName("editableConPrefill")]
     public bool EditableConPrefill { get; set; }
 
+    /// <summary>
+    /// IMP-115: si true, el campo SIEMPRE sale bloqueado: su valor viene de la ficha de
+    /// admision (ruta de prefill "paciente") y nadie lo cambia en la nota. Si el dato esta
+    /// mal, se corrige en Admision. Manda sobre <see cref="EditableConPrefill"/>.
+    /// </summary>
+    [JsonPropertyName("bloqueadoConPrefill")]
+    public bool BloqueadoConPrefill { get; set; }
+
     // ── Calculado ──
     [JsonPropertyName("formula")]
     public string? Formula { get; set; }

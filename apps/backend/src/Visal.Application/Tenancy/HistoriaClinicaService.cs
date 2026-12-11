@@ -755,6 +755,9 @@ public sealed class HistoriaClinicaService(
         {
             throw new InvalidOperationException("No se puede cerrar una historia inactiva.");
         }
+        // IMP-116: cerrar una HC ya Cerrada no hace nada. Un segundo "Guardar definitivamente"
+        // (doble clic, otra pestana) llega con el formulario ya vacio y borraba la nota.
+        if (e.Estado == HistoriaClinicaEstado.Cerrada) { return true; }
         // IMP-66: orden secuencial tambien al CERRAR (no solo al abrir). Tras una reapertura
         // en bloque no se puede cerrar la sesion N con anteriores del mismo profesional abiertas.
         if (e.Estado == HistoriaClinicaEstado.Abierta && atencionOrden is not null)

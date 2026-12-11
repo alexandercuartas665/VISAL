@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Visal.Application.Common;
+using Visal.Application.Episodios;
 using Visal.Domain.Entities;
 using Visal.Domain.Enums;
 
@@ -486,6 +487,7 @@ public sealed class AsignacionAgendasService(
             if (asig is not null)
             {
                 var loteId = asig.LoteId;
+                await EpisodioAsignacion.DesligarAsync(db, asig.Id, ct);
                 db.Asignaciones.Remove(asig);
                 await db.SaveChangesAsync(ct);
                 var enLote = await db.Asignaciones.CountAsync(a => a.LoteId == loteId, ct);

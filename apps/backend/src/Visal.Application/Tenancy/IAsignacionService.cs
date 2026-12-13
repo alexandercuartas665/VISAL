@@ -708,11 +708,13 @@ public interface IAsignacionService
     /// La asignacion vuelve al estado "no coordinado": se puede volver a coordinar
     /// (o eliminar del lote desde /asignacion).
     /// </summary>
-    /// <param name="forzar">Si es true, borra tambien la actividad clinica downstream
-    /// (historias clinicas + sus hijos + notas de turno) para poder eliminar una
-    /// coordinacion que YA tiene sesiones/atencion. Destructivo: la UI lo usa solo
-    /// tras doble confirmacion.</param>
-    Task<bool> EliminarCoordinacionAsync(Guid asignacionId, Guid actor, bool forzar = false, CancellationToken ct = default);
+    /// <remarks>IMP-119: nunca borra historias clinicas. Si alguna HC ligada sigue Abierta o
+    /// Cerrada se rechaza nombrando los HC-XXXXXX; las Inactivas se conservan desligadas.</remarks>
+    Task<bool> EliminarCoordinacionAsync(Guid asignacionId, Guid actor, CancellationToken ct = default);
+
+    /// <summary>IMP-119: historias clinicas ligadas a la coordinacion (por sesion o por nota), para
+    /// que el dialogo de eliminar diga cuales hay que descartar antes.</summary>
+    Task<IReadOnlyList<HcLigadaDto>> ListarHcsLigadasCoordinacionAsync(Guid asignacionId, CancellationToken ct = default);
 
     /// <summary>
     /// Historial de eliminaciones de coordinaciones del tenant (auditoria), mas
@@ -733,23 +735,21 @@ public interface IAsignacionService
 
     /// <summary>
     /// Elimina de una coordinacion SOLO los turnos (y su cascada) de un
-    /// profesional. Con <paramref name="forzar"/>=false se rechaza si ese
-    /// profesional ya tiene HC/notas; con true arrastra los artefactos clinicos.
+    /// profesional. Se rechaza si ese profesional tiene HC Abierta o Cerrada (IMP-119);
+    /// las HC Inactivas se conservan desligadas.
     /// Si era el ultimo profesional, elimina tambien la asignacion vacia.
     /// </summary>
     Task<bool> EliminarProfesionalDeCoordinacionAsync(
-        Guid asignacionId, Guid profesionalId, Guid actor, bool forzar = false,
-        CancellationToken ct = default);
+        Guid asignacionId, Guid profesionalId, Guid actor, CancellationToken ct = default);
 
     /// <summary>
     /// Elimina de una coordinacion los turnos (y su cascada) de VARIOS profesionales
-    /// seleccionados a la vez, en una sola transaccion. Con
-    /// <paramref name="forzar"/>=false rechaza si alguno tiene HC/notas. Si se
+    /// seleccionados a la vez, en una sola transaccion. Rechaza si alguno tiene HC
+    /// Abierta o Cerrada (IMP-119); las Inactivas se conservan desligadas. Si se
     /// seleccionan todos los profesionales, elimina tambien la asignacion.
     /// </summary>
     Task<bool> EliminarProfesionalesDeCoordinacionAsync(
-        Guid asignacionId, IReadOnlyList<Guid> profesionalIds, Guid actor,
-        bool forzar = false, CancellationToken ct = default);
+        Guid asignacionId, IReadOnlyList<Guid> profesionalIds, Guid actor, CancellationToken ct = default);
 
     /// <summary>
     /// Lista los turnos de una asignacion coordinada para el flujo "Reasignar doctor",

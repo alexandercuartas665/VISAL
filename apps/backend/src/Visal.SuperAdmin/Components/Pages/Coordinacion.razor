@@ -441,7 +441,7 @@ else if (_tabSel == "Coordinaciones")
             <div class="cd-coord-h">
                 <div>
                     <div class="ase-card-h" style="margin-bottom:2px;">Coordinaciones eliminables</div>
-                    <div class="small text-muted">Asignaciones ya coordinadas (con turnos programados) pero sin ninguna atencion iniciada. Se pueden eliminar completas mientras no exista ninguna historia clinica ni nota — abierta, cerrada o descartada. El sistema re-valida al momento de eliminar para evitar carreras.</div>
+                    <div class="small text-muted">Asignaciones ya coordinadas (con turnos programados). Las historias clinicas nunca se borran: si hay alguna abierta o cerrada hay que descartarla primero; las descartadas se conservan y solo pierden el enlace con la coordinacion. El sistema re-valida al momento de eliminar.</div>
                 </div>
                 <div style="display:flex;gap:8px;align-items:flex-start;">
                     <button class="btn btn-outline-secondary btn-sm" @onclick="ToggleHistorial" disabled="@_cargandoHistorial"
@@ -654,19 +654,7 @@ else if (_tabSel == "Coordinaciones")
                                     </label>
                                 }
                             </div>
-                            @if (AlgunoSelConAtencion)
-                            {
-                                <div class="alert alert-danger small mt-2 mb-2 py-1">
-                                    Alguno de los seleccionados tiene <strong>atencion clinica</strong>: se borraran sus HC,
-                                    revisiones, ordenes y notas. Irreversible.
-                                </div>
-                                <div class="form-check mb-1">
-                                    <input class="form-check-input" type="checkbox" id="profForzarChk" @bind="_profForzarConfirm" />
-                                    <label class="form-check-label small text-danger fw-600" for="profForzarChk">
-                                        Entiendo que se eliminaran datos clinicos de forma permanente.
-                                    </label>
-                                </div>
-                            }
+                            <HcsLigadasAviso Activas="HcsActivasAlcance" Conservadas="HcsInactivasAlcance" />
                             @if (_coordEliminarErr is not null)
                             {
                                 <div class="alert alert-danger small mt-2 mb-0">@_coordEliminarErr</div>
@@ -675,32 +663,13 @@ else if (_tabSel == "Coordinaciones")
                         else
                         {
                             @* ===== UN SOLO PROFESIONAL: eliminar toda la coordinacion ===== *@
-                            @if (_coordEliminar.TieneAtencion)
-                            {
-                                <div class="alert alert-danger small mb-2">
-                                    <strong>Atencion:</strong> esta coordinacion YA tiene actividad clinica
-                                    (@_coordEliminar.SesionesCompletadas sesion(es) completada(s)). Al eliminarla se
-                                    borraran tambien las <strong>historias clinicas</strong>, revisiones, ordenes y notas
-                                    medicas asociadas. Esta accion es <strong>irreversible</strong>.
-                                </div>
-                            }
-                            else
-                            {
-                                <div class="alert alert-warning small mb-2">
-                                    Esta operacion elimina la asignacion y todos sus turnos/sesiones. No es reversible.
-                                </div>
-                            }
+                            <div class="alert alert-warning small mb-2">
+                                Esta operacion elimina la asignacion y todos sus turnos/sesiones. No es reversible.
+                                Las historias clinicas nunca se borran.
+                            </div>
+                            <HcsLigadasAviso Activas="HcsActivasAlcance" Conservadas="HcsInactivasAlcance" />
                             <label class="small fw-600">Para confirmar, escribe <code>ELIMINAR</code>:</label>
                             <input class="form-control form-control-sm" @bind="_coordConfirmText" @bind:event="oninput" />
-                            @if (_coordEliminar.TieneAtencion)
-                            {
-                                <div class="form-check mt-2">
-                                    <input class="form-check-input" type="checkbox" id="coordForzarChk" @bind="_coordForzarConfirm" />
-                                    <label class="form-check-label small text-danger fw-600" for="coordForzarChk">
-                                        Entiendo que se eliminaran historias clinicas y notas medicas de forma permanente.
-                                    </label>
-                                </div>
-                            }
                             @if (_coordEliminarErr is not null)
                             {
                                 <div class="alert alert-danger small mt-2 mb-0">@_coordEliminarErr</div>
@@ -712,15 +681,15 @@ else if (_tabSel == "Coordinaciones")
                         @if (_coordProfesionales.Count > 1)
                         {
                             <button class="btn btn-danger btn-sm" @onclick="EliminarSeleccionadosAsync"
-                                    disabled="@(_profBusy || _profSeleccionados.Count == 0 || (AlgunoSelConAtencion && !_profForzarConfirm))">
+                                    disabled="@(_profBusy || _profSeleccionados.Count == 0 || HcsActivasAlcance.Count > 0)">
                                 @(_profBusy ? "Eliminando..." : $"Eliminar seleccionados ({_profSeleccionados.Count})")
                             </button>
                         }
                         else
                         {
                             <button class="btn btn-danger btn-sm" @onclick="ConfirmarEliminarCoord"
-                                    disabled="@(_coordEliminarBusy || _coordConfirmText != "ELIMINAR" || (_coordEliminar.TieneAtencion && !_coordForzarConfirm))">
-                                @(_coordEliminarBusy ? "Eliminando..." : (_coordEliminar.TieneAtencion ? "Eliminar con datos clinicos" : "Confirmar eliminacion"))
+                                    disabled="@(_coordEliminarBusy || _coordConfirmText != "ELIMINAR" || HcsActivasAlcance.Count > 0)">
+                                @(_coordEliminarBusy ? "Eliminando..." : "Confirmar eliminacion")
                             </button>
                         }
                     </div>
@@ -2520,18 +2489,22 @@ else if (_tabSel == "Cierre de periodos")
     private bool _coordEliminarBusy;
     private string? _coordEliminarErr;
     private bool _coIncluirConAtencion;
-    private bool _coordForzarConfirm;
+    // IMP-119: HC ligadas a la coordinacion. Las activas bloquean; las descartadas se conservan desligadas.
+    private List<HcLigadaDto> _hcsLigadas = new();
     // Borrado por profesional (cuando la coordinacion tiene varios).
     private List<ProfesionalCoordinacionDto> _coordProfesionales = new();
     private HashSet<Guid> _profSeleccionados = new();
-    private bool _profForzarConfirm;
     private bool _profBusy;
 
     private bool TodosProfSeleccionados =>
         _coordProfesionales.Count > 0 && _profSeleccionados.Count == _coordProfesionales.Count;
 
-    private bool AlgunoSelConAtencion =>
-        _coordProfesionales.Any(p => _profSeleccionados.Contains(p.ProfesionalId) && p.TieneAtencion);
+    /// <summary>HC del alcance del borrado: todas, o las de los profesionales seleccionados.</summary>
+    private IEnumerable<HcLigadaDto> HcsAlcance => _coordProfesionales.Count > 1
+        ? _hcsLigadas.Where(h => _profSeleccionados.Contains(h.ProfesionalId))
+        : _hcsLigadas;
+    private List<HcLigadaDto> HcsActivasAlcance => HcsAlcance.Where(h => h.Activa).ToList();
+    private List<HcLigadaDto> HcsInactivasAlcance => HcsAlcance.Where(h => !h.Activa).ToList();
 
     private async Task CargarCoordinaciones()
     {
@@ -2574,11 +2547,10 @@ else if (_tabSel == "Cierre de periodos")
     {
         _coordEliminar = c;
         _coordConfirmText = "";
-        _coordForzarConfirm = false;
         _coordEliminarErr = null;
         _coordProfesionales = new();
         _profSeleccionados = new();
-        _profForzarConfirm = false;
+        _hcsLigadas = new();
         // Carga los profesionales de la coordinacion para permitir el borrado
         // selectivo cuando hay mas de uno.
         try
@@ -2586,6 +2558,7 @@ else if (_tabSel == "Cierre de periodos")
             _coordProfesionales = (await Svc.ListarProfesionalesDeCoordinacionAsync(c.AsignacionId)).ToList();
         }
         catch { _coordProfesionales = new(); }
+        await CargarHcsLigadasAsync(c.AsignacionId);
     }
 
     private void CerrarModalEliminarCoord()
@@ -2593,25 +2566,27 @@ else if (_tabSel == "Cierre de periodos")
         if (_coordEliminarBusy || _profBusy) { return; }
         _coordEliminar = null;
         _coordConfirmText = "";
-        _coordForzarConfirm = false;
         _coordEliminarErr = null;
         _coordProfesionales = new();
         _profSeleccionados = new();
-        _profForzarConfirm = false;
+        _hcsLigadas = new();
+    }
+
+    private async Task CargarHcsLigadasAsync(Guid asignacionId)
+    {
+        try { _hcsLigadas = (await Svc.ListarHcsLigadasCoordinacionAsync(asignacionId)).ToList(); }
+        catch (Exception ex) { _hcsLigadas = new(); _coordEliminarErr = "No se pudieron revisar las historias clinicas: " + ex.Message; }
     }
 
     private void ToggleProf(Guid profId)
     {
         if (!_profSeleccionados.Remove(profId)) { _profSeleccionados.Add(profId); }
-        // Si al deseleccionar quedan solo seleccionados sin atencion, resetea el check.
-        if (!AlgunoSelConAtencion) { _profForzarConfirm = false; }
     }
 
     private void ToggleTodosProf()
     {
         if (TodosProfSeleccionados) { _profSeleccionados.Clear(); }
         else { _profSeleccionados = _coordProfesionales.Select(p => p.ProfesionalId).ToHashSet(); }
-        if (!AlgunoSelConAtencion) { _profForzarConfirm = false; }
     }
 
     // Abre/cierra el panel de historial; al abrir (o si ya estaba abierto) recarga.
@@ -2636,15 +2611,14 @@ else if (_tabSel == "Cierre de periodos")
     private async Task EliminarSeleccionadosAsync()
     {
         if (_coordEliminar is null || _profSeleccionados.Count == 0) { return; }
-        if (AlgunoSelConAtencion && !_profForzarConfirm) { return; }
+        if (HcsActivasAlcance.Count > 0) { return; }
         _profBusy = true; _coordEliminarErr = null;
         try
         {
             var asigId = _coordEliminar.AsignacionId;
             var seleccionados = _profSeleccionados.ToList();
             var todos = seleccionados.Count == _coordProfesionales.Count;
-            await Svc.EliminarProfesionalesDeCoordinacionAsync(
-                asigId, seleccionados, _actorId, AlgunoSelConAtencion);
+            await Svc.EliminarProfesionalesDeCoordinacionAsync(asigId, seleccionados, _actorId);
 
             if (todos)
             {
@@ -2657,8 +2631,8 @@ else if (_tabSel == "Cierre de periodos")
             {
                 // Refresca los profesionales restantes y la lista.
                 _profSeleccionados = new();
-                _profForzarConfirm = false;
                 _coordProfesionales = (await Svc.ListarProfesionalesDeCoordinacionAsync(asigId)).ToList();
+                await CargarHcsLigadasAsync(asigId);
                 _ok = $"{seleccionados.Count} profesional(es) eliminado(s) de la coordinacion.";
                 await CargarCoordinaciones();
                 // Si tras recargar la coordinacion ya no aplica, cierra el modal.
@@ -2674,13 +2648,12 @@ else if (_tabSel == "Cierre de periodos")
     private async Task ConfirmarEliminarCoord()
     {
         if (_coordEliminar is null || _coordConfirmText != "ELIMINAR") { return; }
-        // Con actividad clinica se exige ademas el check de reconocimiento (forzar).
-        if (_coordEliminar.TieneAtencion && !_coordForzarConfirm) { return; }
+        // IMP-119: con HC activas no se intenta (el servidor tambien lo rechaza).
+        if (HcsActivasAlcance.Count > 0) { return; }
         _coordEliminarBusy = true; _coordEliminarErr = null;
         try
         {
-            await Svc.EliminarCoordinacionAsync(
-                _coordEliminar.AsignacionId, _actorId, _coordEliminar.TieneAtencion);
+            await Svc.EliminarCoordinacionAsync(_coordEliminar.AsignacionId, _actorId);
             var eliminadoId = _coordEliminar.AsignacionId;
             _coordEliminar = null;
             _coordConfirmText = "";
@@ -2688,7 +2661,11 @@ else if (_tabSel == "Cierre de periodos")
             _ok = "Coordinacion eliminada correctamente.";
             if (_mostrarHistorial) { await CargarHistorial(); }
         }
-        catch (InvalidOperationException ex) { _coordEliminarErr = ex.Message; }
+        catch (InvalidOperationException ex)
+        {
+            _coordEliminarErr = ex.Message;
+            if (_coordEliminar is not null) { await CargarHcsLigadasAsync(_coordEliminar.AsignacionId); }
+        }
         catch (Exception ex) { _coordEliminarErr = "Error inesperado: " + ex.Message; }
         finally { _coordEliminarBusy = false; }
     }

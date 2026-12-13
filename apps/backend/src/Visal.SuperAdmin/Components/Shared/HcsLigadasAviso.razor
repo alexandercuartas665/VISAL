@@ -1,0 +1,33 @@
+@using Visal.Application.Tenancy
+
+@*
+    IMP-119: aviso del dialogo de eliminar coordinacion. Las HC activas bloquean (hay que descartarlas
+    a mano antes); las ya descartadas se conservan desligadas. Nunca se borra una historia clinica.
+*@
+
+@if (Activas.Count > 0)
+{
+    <div class="alert alert-danger small mt-2 mb-2" role="alert">
+        <strong>No se puede eliminar todavia.</strong>
+        @(Activas.Count == 1 ? "Esta historia clinica sigue activa:" : $"Estas {Activas.Count} historias clinicas siguen activas:")
+        <div class="my-1">
+            @foreach (var h in Activas)
+            {
+                <span class="badge bg-danger me-1" title="@h.Estado">@h.Codigo</span>
+            }
+        </div>
+        Descartalas manualmente desde Atencion u Ordenes Clinicas y vuelve a intentarlo.
+    </div>
+}
+else if (Conservadas.Count > 0)
+{
+    <div class="alert alert-info small mt-2 mb-2">
+        @(Conservadas.Count == 1 ? "1 historia clinica descartada se conserva" : $"{Conservadas.Count} historias clinicas descartadas se conservan"):
+        quedan inactivas y solo se quita su enlace con la coordinacion.
+    </div>
+}
+
+@code {
+    [Parameter] public IReadOnlyList<HcLigadaDto> Activas { get; set; } = Array.Empty<HcLigadaDto>();
+    [Parameter] public IReadOnlyList<HcLigadaDto> Conservadas { get; set; } = Array.Empty<HcLigadaDto>();
+}

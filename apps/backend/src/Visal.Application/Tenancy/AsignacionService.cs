@@ -18,7 +18,7 @@ public sealed class AsignacionService(ITenantContext tenant, IAuditWriter audit,
     /// auditoria de eliminacion: identifica paciente/servicio/sede/turnos sin
     /// depender de joins posteriores (el registro debe ser legible aunque la
     /// asignacion ya no exista).</summary>
-    private async Task<object> SnapshotCoordinacionAsync(IApplicationDbContext db, Asignacion asig, int turnos, bool forzar,
+    private async Task<object> SnapshotCoordinacionAsync(IApplicationDbContext db, Asignacion asig, int turnos, int hcsConservadas,
         IReadOnlyList<Guid>? profesionalIds, CancellationToken ct)
     {
         var pac = await db.Pacientes.AsNoTracking()
@@ -39,7 +39,9 @@ public sealed class AsignacionService(ITenantContext tenant, IAuditWriter audit,
             sede = asig.Sucursal,
             contratoCodigo = asig.ContratoCodigo,
             turnosEliminados = turnos,
-            conDatosClinicos = forzar,
+            // IMP-119: ya no se borran datos clinicos; las HC descartadas se conservan desligadas.
+            conDatosClinicos = false,
+            hcsConservadas,
             profesionalIds
         };
     }
@@ -2306,129 +2308,56 @@ public sealed class AsignacionService(ITenantContext tenant, IAuditWriter audit,
         return result;
     }
 
-    public async Task<bool> EliminarCoordinacionAsync(Guid asignacionId, Guid actor, bool forzar = false, CancellationToken ct = default)
+    public async Task<bool> EliminarCoordinacionAsync(Guid asignacionId, Guid actor, CancellationToken ct = default)
     {
         using var db = dbFactory.Create();
-        // Helper local: chequea si la asignacion tiene HC o nota downstream.
-        // Se usa dos veces: al entrar (rechazo temprano) y justo antes del
-        // delete (guarda contra carreras entre lista y borrado).
-        async Task<string?> ValidarAsync()
-        {
-            // Solo las HC Abierta/Cerrada bloquean: una Inactiva (descartada) la limpia
-            // el guard central de BorrarTurnosConCascadaAsync sin dejar huerfanas.
-            var tieneHc = await db.AsignacionTurnoSesionHcs.AsNoTracking()
-                .AnyAsync(pv => pv.Sesion!.AsignacionTurno!.AsignacionId == asignacionId
-                             && pv.HistoriaClinica!.Estado != HistoriaClinicaEstado.Inactiva, ct);
-            if (tieneHc) { return "No se puede eliminar: alguna sesion de esta coordinacion ya tiene historia clinica registrada."; }
-
-            var turnoIdsLocal = await db.AsignacionTurnos.AsNoTracking()
-                .Where(t => t.AsignacionId == asignacionId)
-                .Select(t => t.Id)
-                .ToListAsync(ct);
-            var tieneNota = turnoIdsLocal.Count > 0 && await db.NotasMedicas.AsNoTracking()
-                .AnyAsync(n => n.AsignacionTurnoId != null && turnoIdsLocal.Contains(n.AsignacionTurnoId!.Value), ct);
-            if (tieneNota) { return "No se puede eliminar: algun turno de esta coordinacion ya tiene notas medicas."; }
-            return null;
-        }
-
-        // PASO 1 - Validacion previa (feedback rapido antes de cargar todo).
-        // En modo forzar se OMITE: el usuario pidio explicitamente eliminar una
-        // coordinacion que ya tiene atencion (HC/notas), asumiendo la cascada.
-        if (!forzar)
-        {
-            var err1 = await ValidarAsync();
-            if (err1 is not null) { throw new InvalidOperationException(err1); }
-        }
-
         var asig = await db.Asignaciones.FirstOrDefaultAsync(a => a.Id == asignacionId, ct);
         if (asig is null) { return false; }
-
-        // PASO 2 - Re-validacion justo antes del delete: entre listar y borrar
-        // pudo haberse creado una HC/nota; sin re-check quedaria un delete
-        // parcial huerfano de la HC. Tambien se omite en modo forzar.
-        if (!forzar)
-        {
-            var err2 = await ValidarAsync();
-            if (err2 is not null)
-            {
-                throw new InvalidOperationException(
-                    "No se puede eliminar: durante el proceso aparecio actividad clinica en esta coordinacion. Recarga la lista e intenta de nuevo.");
-            }
-        }
 
         var turnoIds = await db.AsignacionTurnos
             .Where(t => t.AsignacionId == asignacionId)
             .Select(t => t.Id)
             .ToListAsync(ct);
 
+        // IMP-119: rechaza si hay HC Abierta/Cerrada ligada; las Inactivas se conservan desligadas.
+        // El chequeo corre justo antes del delete, en el mismo contexto del SaveChanges.
+        var conservadas = await BorrarTurnosConCascadaAsync(db, asig, turnoIds, actor, "esta coordinacion", ct);
+
         // Auditoria de accion destructiva (quien/cuando/que) — se agrega al mismo
         // contexto para persistir dentro de la transaccion del delete.
-        var snapshot = await SnapshotCoordinacionAsync(db, asig, turnoIds.Count, forzar, null, ct);
+        var snapshot = await SnapshotCoordinacionAsync(db, asig, turnoIds.Count, conservadas, null, ct);
         audit.Write(actor, "coordinacion.delete", nameof(Asignacion), asignacionId,
             previousValue: snapshot, newValue: null, tenantId: tenant.TenantId);
 
-        // Barre artefactos clinicos (si forzar) + sesiones + turnos, y luego la
-        // asignacion. Todo en el mismo SaveChangesAsync (transaccion implicita).
-        await BorrarTurnosConCascadaAsync(db, turnoIds, forzar, ct);
         await EpisodioAsignacion.DesligarAsync(db, asig.Id, ct);
         db.Asignaciones.Remove(asig);
         await db.SaveChangesAsync(ct);
         return true;
     }
 
-    /// <summary>
-    /// Borra un conjunto de turnos con su cascada (sesiones -> turnos) de forma SEGURA:
-    /// nunca deja una HC huerfana (Refuerzo 5).
-    ///
-    /// - Sin <paramref name="forzar"/>: si alguna sesion de estos turnos tiene una HC
-    ///   Abierta o Cerrada ligada, LANZA (no se puede desligar una atencion real). Si las
-    ///   unicas HC ligadas son Inactivas (descartadas), las limpia (pivote + HC) para no
-    ///   violar la FK RESTRICT del pivote ni dejar basura.
-    /// - Con <paramref name="forzar"/>: barre los artefactos clinicos de TODAS las HC
-    ///   ligadas (ruta explicita que si borra HC) + las notas por turno.
-    ///
-    /// Siempre borra el pivote sesion-HC ANTES que la sesion (la FK sesion_id del pivote
-    /// es ON DELETE RESTRICT). NO llama a SaveChanges: el caller compone la transaccion.
-    /// </summary>
-    private async Task BorrarTurnosConCascadaAsync(
-        IApplicationDbContext db, IReadOnlyList<Guid> turnoIds, bool forzar, CancellationToken ct)
+    public async Task<IReadOnlyList<HcLigadaDto>> ListarHcsLigadasCoordinacionAsync(Guid asignacionId, CancellationToken ct = default)
     {
-        if (turnoIds.Count == 0) { return; }
-
-        // HC ligadas a las sesiones de estos turnos (via pivote), con su estado.
-        var hcsLigadas = await db.AsignacionTurnoSesionHcs.AsNoTracking()
-            .Where(pv => turnoIds.Contains(pv.Sesion!.AsignacionTurnoId))
-            .Select(pv => new { pv.HistoriaClinicaId, pv.HistoriaClinica!.Estado })
-            .Distinct()
+        using var db = dbFactory.Create();
+        var turnoIds = await db.AsignacionTurnos.AsNoTracking()
+            .Where(t => t.AsignacionId == asignacionId)
+            .Select(t => t.Id)
             .ToListAsync(ct);
+        return await ArtefactosClinicosCleanup.HcsLigadasAsync(db, turnoIds, ct);
+    }
 
-        if (!forzar)
-        {
-            // Guard CENTRAL: ninguna HC Abierta/Cerrada puede perder su enlace -> se bloquea.
-            var bloqueantes = hcsLigadas.Count(x => x.Estado != HistoriaClinicaEstado.Inactiva);
-            if (bloqueantes > 0)
-            {
-                throw new InvalidOperationException(
-                    $"No se puede eliminar: hay {bloqueantes} historia(s) clinica(s) ligada(s). " +
-                    "Descartelas/inactivelas o reasigne primero.");
-            }
+    /// <summary>
+    /// Borra un conjunto de turnos con su cascada (sesiones -> turnos) SIN destruir historias
+    /// clinicas (IMP-119): si alguna HC ligada sigue Abierta o Cerrada LANZA nombrando los
+    /// consecutivos; las Inactivas se desligan y se conservan (ver <see cref="ArtefactosClinicosCleanup"/>).
+    /// Devuelve cuantas HC se conservaron. NO llama a SaveChanges: el caller compone la transaccion.
+    /// </summary>
+    private async Task<int> BorrarTurnosConCascadaAsync(
+        IApplicationDbContext db, Asignacion asig, IReadOnlyList<Guid> turnoIds, Guid actor, string que, CancellationToken ct)
+    {
+        if (turnoIds.Count == 0) { return 0; }
 
-            // Solo quedan Inactivas (o ninguna): limpiarlas (pivote + HC) para no violar la
-            // FK RESTRICT al borrar la sesion ni dejar huerfanas.
-            var inactivasIds = hcsLigadas.Select(x => x.HistoriaClinicaId).Distinct().ToList();
-            await ArtefactosClinicosCleanup.BorrarHcsAsync(db, inactivasIds, ct);
-        }
-        else
-        {
-            // Forzar: barrer artefactos clinicos de TODAS las HC ligadas + notas por turno.
-            var hcIds = hcsLigadas.Select(x => x.HistoriaClinicaId).Distinct().ToList();
-            await ArtefactosClinicosCleanup.BorrarHcsAsync(db, hcIds, ct);
-
-            var notas = await db.NotasMedicas
-                .Where(n => n.AsignacionTurnoId != null && turnoIds.Contains(n.AsignacionTurnoId!.Value))
-                .ToListAsync(ct);
-            db.NotasMedicas.RemoveRange(notas);
-        }
+        var conservadas = await ArtefactosClinicosCleanup.DesligarHcsDeTurnosAsync(db, turnoIds, actor,
+            $"Desligada al eliminar la coordinacion {CodigoPublico.Asignacion(asig.Consecutivo)}", audit, que, ct);
 
         // Cascada base: sesiones -> turnos (ya sin pivotes que violen RESTRICT).
         var sesiones = await db.AsignacionTurnoSesiones
@@ -2440,6 +2369,7 @@ public sealed class AsignacionService(ITenantContext tenant, IAuditWriter audit,
             .Where(t => turnoIds.Contains(t.Id))
             .ToListAsync(ct);
         db.AsignacionTurnos.RemoveRange(turnos);
+        return conservadas;
     }
 
     public async Task<IReadOnlyList<ProfesionalCoordinacionDto>> ListarProfesionalesDeCoordinacionAsync(
@@ -2502,8 +2432,7 @@ public sealed class AsignacionService(ITenantContext tenant, IAuditWriter audit,
     }
 
     public async Task<bool> EliminarProfesionalDeCoordinacionAsync(
-        Guid asignacionId, Guid profesionalId, Guid actor, bool forzar = false,
-        CancellationToken ct = default)
+        Guid asignacionId, Guid profesionalId, Guid actor, CancellationToken ct = default)
     {
         using var db = dbFactory.Create();
         var asig = await db.Asignaciones.FirstOrDefaultAsync(a => a.Id == asignacionId, ct);
@@ -2516,23 +2445,12 @@ public sealed class AsignacionService(ITenantContext tenant, IAuditWriter audit,
             .ToListAsync(ct);
         if (turnoIds.Count == 0) { return false; }
 
-        // Sin forzar: rechazar si esos turnos ya tienen HC o nota.
-        if (!forzar)
-        {
-            var tieneHc = await db.AsignacionTurnoSesionHcs.AsNoTracking()
-                .AnyAsync(pv => turnoIds.Contains(pv.Sesion!.AsignacionTurnoId)
-                             && pv.HistoriaClinica!.Estado != HistoriaClinicaEstado.Inactiva, ct);
-            if (tieneHc) { throw new InvalidOperationException("No se puede eliminar: este profesional ya tiene historias clinicas en la coordinacion."); }
-            var tieneNota = await db.NotasMedicas.AsNoTracking()
-                .AnyAsync(n => n.AsignacionTurnoId != null && turnoIds.Contains(n.AsignacionTurnoId!.Value), ct);
-            if (tieneNota) { throw new InvalidOperationException("No se puede eliminar: este profesional ya tiene notas medicas en la coordinacion."); }
-        }
+        // IMP-119: HC Abierta/Cerrada bloquea; las Inactivas se conservan desligadas.
+        var conservadas = await BorrarTurnosConCascadaAsync(db, asig, turnoIds, actor, "este profesional de la coordinacion", ct);
 
-        var snapshot = await SnapshotCoordinacionAsync(db, asig, turnoIds.Count, forzar, new[] { profesionalId }, ct);
+        var snapshot = await SnapshotCoordinacionAsync(db, asig, turnoIds.Count, conservadas, new[] { profesionalId }, ct);
         audit.Write(actor, "coordinacion.delete-profesional", nameof(Asignacion), asignacionId,
             previousValue: snapshot, newValue: null, tenantId: tenant.TenantId);
-
-        await BorrarTurnosConCascadaAsync(db, turnoIds, forzar, ct);
 
         // Si el profesional era el ultimo (la coordinacion se queda sin turnos),
         // se elimina tambien la asignacion para no dejar una coordinacion vacia.
@@ -2549,8 +2467,7 @@ public sealed class AsignacionService(ITenantContext tenant, IAuditWriter audit,
     }
 
     public async Task<bool> EliminarProfesionalesDeCoordinacionAsync(
-        Guid asignacionId, IReadOnlyList<Guid> profesionalIds, Guid actor, bool forzar = false,
-        CancellationToken ct = default)
+        Guid asignacionId, IReadOnlyList<Guid> profesionalIds, Guid actor, CancellationToken ct = default)
     {
         using var db = dbFactory.Create();
         if (profesionalIds is null || profesionalIds.Count == 0) { return false; }
@@ -2566,22 +2483,12 @@ public sealed class AsignacionService(ITenantContext tenant, IAuditWriter audit,
             .ToListAsync(ct);
         if (turnoIds.Count == 0) { return false; }
 
-        if (!forzar)
-        {
-            var tieneHc = await db.AsignacionTurnoSesionHcs.AsNoTracking()
-                .AnyAsync(pv => turnoIds.Contains(pv.Sesion!.AsignacionTurnoId)
-                             && pv.HistoriaClinica!.Estado != HistoriaClinicaEstado.Inactiva, ct);
-            if (tieneHc) { throw new InvalidOperationException("No se puede eliminar: alguno de los profesionales seleccionados ya tiene historias clinicas en la coordinacion."); }
-            var tieneNota = await db.NotasMedicas.AsNoTracking()
-                .AnyAsync(n => n.AsignacionTurnoId != null && turnoIds.Contains(n.AsignacionTurnoId!.Value), ct);
-            if (tieneNota) { throw new InvalidOperationException("No se puede eliminar: alguno de los profesionales seleccionados ya tiene notas medicas en la coordinacion."); }
-        }
+        // IMP-119: HC Abierta/Cerrada bloquea; las Inactivas se conservan desligadas.
+        var conservadas = await BorrarTurnosConCascadaAsync(db, asig, turnoIds, actor, "los profesionales seleccionados de la coordinacion", ct);
 
-        var snapshot = await SnapshotCoordinacionAsync(db, asig, turnoIds.Count, forzar, idsSel, ct);
+        var snapshot = await SnapshotCoordinacionAsync(db, asig, turnoIds.Count, conservadas, idsSel, ct);
         audit.Write(actor, "coordinacion.delete-profesional", nameof(Asignacion), asignacionId,
             previousValue: snapshot, newValue: null, tenantId: tenant.TenantId);
-
-        await BorrarTurnosConCascadaAsync(db, turnoIds, forzar, ct);
 
         // Si se eliminaron TODOS los profesionales (no quedan turnos), se borra
         // tambien la asignacion para no dejar una coordinacion vacia.

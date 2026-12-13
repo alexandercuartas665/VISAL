@@ -10,7 +10,8 @@ namespace Visal.Application.Tenancy.Agendas;
 public sealed class AsignacionAgendasService(
     IApplicationDbContextFactory dbFactory,
     IFestivosColombiaService festivos,
-    IAsignacionService asignaciones) : IAsignacionAgendasService
+    IAsignacionService asignaciones,
+    IAuditWriter? audit = null) : IAsignacionAgendasService
 {
     public async Task<IReadOnlyList<ServicioConAgendaDto>> ListarServiciosConAgendaAsync(CancellationToken ct = default)
     {
@@ -450,31 +451,15 @@ public sealed class AsignacionAgendasService(
         var turno = await db.AsignacionTurnos.FirstOrDefaultAsync(t => t.Id == asignacionTurnoId, ct);
         if (turno is null) { return false; }
 
-        // BLINDAJE: no cancelar una cita cuyo turno ya tiene una historia clinica
-        // registrada. Borrar el turno cascada la sesion y el pivote HC<->sesion, lo que
-        // dejaba la HC HUERFANA (sin asignacion, sin codigo de servicio) — la atencion
-        // ya ocurrio y no se puede desligar sin corromper la trazabilidad de facturacion.
-        // Mismo criterio que el borrado de coordinacion (EliminarProfesionalDeCoordinacion).
-        var tieneHc = await db.AsignacionTurnoSesionHcs.AsNoTracking()
-            .AnyAsync(pv => pv.Sesion!.AsignacionTurnoId == asignacionTurnoId
-                         && pv.HistoriaClinica!.Estado != HistoriaClinicaEstado.Inactiva, ct);
-        if (tieneHc)
-        {
-            throw new InvalidOperationException(
-                "No se puede cancelar la cita: ya tiene una historia clinica registrada (atendida). " +
-                "Si la atencion fue un error, descarta/inactiva la historia clinica primero.");
-        }
-
-        // Aqui solo pueden quedar HC Inactivas (descartadas) ligadas: las Abierta/Cerrada
-        // ya bloquearon arriba. Con la FK sesion_id del pivote en RESTRICT (Refuerzo 5),
-        // hay que limpiarlas (pivote + HC) ANTES de borrar el turno, que cascada la sesion;
-        // si no, el delete chocaria con RESTRICT. Asi queda sin huerfanas ni basura.
-        var inactivasIds = await db.AsignacionTurnoSesionHcs.AsNoTracking()
-            .Where(pv => pv.Sesion!.AsignacionTurnoId == asignacionTurnoId)
-            .Select(pv => pv.HistoriaClinicaId)
-            .Distinct()
-            .ToListAsync(ct);
-        await ArtefactosClinicosCleanup.BorrarHcsAsync(db, inactivasIds, ct);
+        // IMP-119: cancelar la cita nunca borra historias clinicas. Si el turno tiene una HC Abierta o
+        // Cerrada (por la sesion o por una nota) se rechaza nombrandola; si solo tiene HC Inactivas
+        // (descartadas) se desligan y se conservan. El pivote se quita antes de borrar el turno, que
+        // cascada la sesion (FK sesion_id del pivote en RESTRICT, Refuerzo 5).
+        var consecutivo = await db.Asignaciones.AsNoTracking()
+            .Where(a => a.Id == turno.AsignacionId).Select(a => a.Consecutivo).FirstOrDefaultAsync(ct);
+        await ArtefactosClinicosCleanup.DesligarHcsDeTurnosAsync(db, [asignacionTurnoId], actor,
+            $"Desligada al cancelar la cita de la coordinacion {Visal.Domain.Common.CodigoPublico.Asignacion(consecutivo)}",
+            audit, "la cita", ct);
 
         var asigId = turno.AsignacionId;
         db.AsignacionTurnos.Remove(turno);

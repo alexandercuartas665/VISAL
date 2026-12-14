@@ -9324,6 +9324,10 @@ namespace Visal.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("paciente_id");
 
+                    b.Property<Guid?>("ReferenciaId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("referencia_id");
+
                     b.Property<Guid>("TenantId")
                         .HasColumnType("uuid")
                         .HasColumnName("tenant_id");
@@ -9350,6 +9354,9 @@ namespace Visal.Infrastructure.Persistence.Migrations
                     b.HasIndex("PacienteId")
                         .HasDatabaseName("ix_paciente_ingresos_pad_paciente_id");
 
+                    b.HasIndex("ReferenciaId")
+                        .HasDatabaseName("ix_paciente_ingresos_pad_referencia_id");
+
                     b.HasIndex("TenantId", "FechaIngreso")
                         .HasDatabaseName("ix_paciente_ingresos_pad_tenant_id_fecha_ingreso");
 
@@ -9370,6 +9377,10 @@ namespace Visal.Infrastructure.Persistence.Migrations
                         .HasMaxLength(120)
                         .HasColumnType("character varying(120)")
                         .HasColumnName("codigo_aceptacion");
+
+                    b.Property<Guid?>("ContratoAseguradoraId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("contrato_aseguradora_id");
 
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone")
@@ -16959,7 +16970,15 @@ namespace Visal.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasConstraintName("fk_paciente_ingresos_pad_pacientes_paciente_id");
 
+                    b.HasOne("Visal.Domain.Entities.PacienteReferencia", "Referencia")
+                        .WithMany()
+                        .HasForeignKey("ReferenciaId")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("fk_paciente_ingresos_pad_paciente_referencias_referencia_id");
+
                     b.Navigation("Paciente");
+
+                    b.Navigation("Referencia");
                 });
 
             modelBuilder.Entity("Visal.Domain.Entities.PacienteReferencia", b =>

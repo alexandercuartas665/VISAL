@@ -2336,8 +2336,11 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
             b.HasOne(x => x.Paciente).WithMany()
                 .HasForeignKey(x => x.PacienteId).OnDelete(DeleteBehavior.Cascade);
             b.Property(x => x.Condicion).HasMaxLength(120);
+            b.HasOne(x => x.Referencia).WithMany()
+                .HasForeignKey(x => x.ReferenciaId).OnDelete(DeleteBehavior.SetNull);
             b.HasIndex(x => new { x.TenantId, x.PacienteId });
             b.HasIndex(x => new { x.TenantId, x.FechaIngreso });
+            b.HasIndex(x => x.ReferenciaId);
         });
     }
 

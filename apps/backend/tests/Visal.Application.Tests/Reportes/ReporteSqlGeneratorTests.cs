@@ -41,6 +41,43 @@ public sealed class ReporteSqlGeneratorTests
     }
 
     [Fact]
+    public void Cruce_de_dos_niveles_se_une_a_su_padre_con_tenant()
+    {
+        // "paciente.sede.nombre" desde la referencia: t1 = paciente (unido a t0), t2 = sede (unida a t1).
+        var q = Crear().Generar(ReporteHojaDef.Detalle("Ref", "referencia_paciente",
+        [
+            new ReporteColumnaDef("paciente.numero_documento", "ID"),
+            new ReporteColumnaDef("paciente.sede.nombre", "Sede"),
+        ]));
+
+        Assert.Contains("LEFT JOIN \"pacientes\" AS t1 ON t1.\"id\" = t0.\"paciente_id\" AND t1.\"tenant_id\" = @_tenantId", q.Sql);
+        Assert.Contains("LEFT JOIN \"sucursales\" AS t2 ON t2.\"id\" = t1.\"sede_atencion_id\" AND t2.\"tenant_id\" = @_tenantId", q.Sql);
+        Assert.Contains("t2.\"nombre\" AS \"Sede\"", q.Sql);
+    }
+
+    [Fact]
+    public void Cruce_inverso_toma_un_solo_ingreso_y_no_multiplica_filas()
+    {
+        var q = Crear().Generar(ReporteHojaDef.Detalle("Ref", "referencia_paciente",
+        [
+            new ReporteColumnaDef("fecha_comentan"),
+            new ReporteColumnaDef("ingreso.ingreso", "Ingreso"),
+            new ReporteColumnaDef("ingreso.motivo_ingreso.nombre", "Motivo"),
+        ]));
+
+        Assert.Contains("LEFT JOIN LATERAL (SELECT t1i.* FROM \"paciente_ingresos_pad\" AS t1i WHERE t1i.\"referencia_id\" = t0.\"id\" AND t1i.\"tenant_id\" = @_tenantId ORDER BY t1i.\"created_at\" DESC LIMIT 1) AS t1 ON TRUE", q.Sql);
+        Assert.Contains("ON t2.\"id\" = t1.\"motivo_ingreso_id\"", q.Sql);
+    }
+
+    [Fact]
+    public void Cruce_anidado_desconocido_falla()
+    {
+        var ex = Assert.Throws<InvalidOperationException>(() => Crear().Generar(ReporteHojaDef.Detalle("Ref", "referencia_paciente",
+            [new ReporteColumnaDef("paciente.no_existe.nombre")])));
+        Assert.Contains("paciente.no_existe", ex.Message);
+    }
+
+    [Fact]
     public void Filtro_va_parametrizado_y_no_concatena_el_valor()
     {
         var q = Crear().Generar(ReporteHojaDef.Detalle("Base", "paciente",

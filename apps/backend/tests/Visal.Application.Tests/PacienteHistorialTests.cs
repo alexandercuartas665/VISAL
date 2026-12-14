@@ -201,4 +201,37 @@ public sealed class PacienteHistorialTests
         Assert.Equal(2, await db.PacienteReferencias.CountAsync(x => x.PacienteId == saved.Id));
         Assert.Equal(1, await db.PacienteIngresosPad.CountAsync(x => x.PacienteId == saved.Id));
     }
+    [Fact]
+    public async Task Un_ingreso_nuevo_se_enlaza_a_la_referencia_vigente_y_guarda_el_contrato_del_evento()
+    {
+        await using var db = NewCtx();
+        var p = await NuevoPaciente(db);
+        var h = Hist(db);
+        var eps = Guid.NewGuid();
+        await h.GuardarReferenciaAsync(new GuardarReferenciaRequest(null, p.Id, null, "A1", Utc(2026, 3, 1), null));
+        var r2 = await h.GuardarReferenciaAsync(new GuardarReferenciaRequest(null, p.Id, null, "A2", Utc(2026, 9, 1), null, eps));
+
+        var ing = await h.GuardarIngresoAsync(new GuardarIngresoPadRequest(null, p.Id, true, null, new DateOnly(2026, 9, 2), null, null, null, null, null));
+
+        var ings = await h.ListarIngresosAsync(p.Id);
+        var x = Assert.Single(ings);
+        Assert.Equal(ing, x.Id);
+        Assert.Equal(r2, x.ReferenciaId);                 // la vigente (Fecha Comentan mas reciente)
+        Assert.Equal(Utc(2026, 9, 1), x.ReferenciaFechaComentan);
+        var refs = await h.ListarReferenciasAsync(p.Id);
+        Assert.Equal(eps, refs.Single(r => r.Id == r2).ContratoAseguradoraId);
+    }
+
+    [Fact]
+    public async Task No_se_puede_enlazar_un_ingreso_a_la_referencia_de_otro_paciente()
+    {
+        await using var db = NewCtx();
+        var p = await NuevoPaciente(db);
+        var otro = await NuevoPaciente(db);
+        var h = Hist(db);
+        var refOtro = await h.GuardarReferenciaAsync(new GuardarReferenciaRequest(null, otro.Id, null, "B1", Utc(2026, 9, 1), null));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            h.GuardarIngresoAsync(new GuardarIngresoPadRequest(null, p.Id, true, null, null, null, null, null, null, null, refOtro)));
+    }
 }

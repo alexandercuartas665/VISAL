@@ -95,12 +95,16 @@ public sealed record ReportableFieldDef(
 /// <param name="TargetEntityKey">Key de la entidad reportable destino.</param>
 /// <param name="LocalPropertyName">Propiedad FK en la entidad base (ej. "PacienteId").</param>
 /// <param name="TargetKeyPropertyName">Propiedad clave en el destino (default "Id").</param>
+/// <param name="Inversa">Cruce INVERSO 1:1: el DESTINO guarda la FK hacia la base (LocalPropertyName =
+/// clave de la base, TargetKeyPropertyName = FK en el destino). Se une solo el destino mas reciente
+/// (LATERAL ... LIMIT 1) para no multiplicar filas. Ej.: referencia -> su ingreso.</param>
 public sealed record ReportableRelationDef(
     string Key,
     string Label,
     string TargetEntityKey,
     string LocalPropertyName,
-    string TargetKeyPropertyName = "Id");
+    string TargetKeyPropertyName = "Id",
+    bool Inversa = false);
 
 /// <summary>
 /// Entidad reportable del modelo semantico curado. Mapea a un tipo CLR (y por tanto,
@@ -291,11 +295,22 @@ public sealed class ReportSemanticModel : IReportSemanticModel
                 new("mes_comentan", "Mes", nameof(PacienteReferencia.FechaComentan), ReportFieldKind.Text, Derivacion: ReportDerivacion.AnioMes),
                 new("sla_minutos", "Mins (SLA)", nameof(PacienteReferencia.SlaMinutos), ReportFieldKind.Integer),
                 new("codigo_aceptacion", "Codigo de Aceptacion", nameof(PacienteReferencia.CodigoAceptacion), ReportFieldKind.Text),
+                // Partes de las fechas en hora local (columnas D/E y G/H de la hoja Ingreso de Pacientes).
+                new("comentan_hora", "Comentan (24 H)", nameof(PacienteReferencia.FechaComentan), ReportFieldKind.Integer, Derivacion: ReportDerivacion.Hora24),
+                new("comentan_minuto", "Comentan (Minutos)", nameof(PacienteReferencia.FechaComentan), ReportFieldKind.Integer, Derivacion: ReportDerivacion.Minuto),
+                new("respuesta_hora", "Respuesta (24 H)", nameof(PacienteReferencia.FechaRespuesta), ReportFieldKind.Integer, Derivacion: ReportDerivacion.Hora24),
+                new("respuesta_minuto", "Respuesta (Minutos)", nameof(PacienteReferencia.FechaRespuesta), ReportFieldKind.Integer, Derivacion: ReportDerivacion.Minuto),
             ],
             Relations =
             [
                 new("paciente", "Paciente", "paciente", nameof(PacienteReferencia.PacienteId)),
                 new("ips_comenta", "EPS/IPS que comenta", "aseguradora", nameof(PacienteReferencia.IpsComentaId)),
+                // Contrato del evento (aseguradora con la que llega esta referencia).
+                new("contrato", "Contrato del evento", "aseguradora", nameof(PacienteReferencia.ContratoAseguradoraId)),
+                // Ingreso que sale de esta referencia (inverso: el ingreso guarda ReferenciaId). Si hay
+                // varios, se toma el mas reciente. Una fila del Censo = referencia + su ingreso.
+                new("ingreso", "Ingreso de la referencia", "ingreso_pad_paciente", nameof(PacienteReferencia.Id),
+                    nameof(PacienteIngresoPad.ReferenciaId), Inversa: true),
             ],
         };
         var ingresoPad = new ReportableEntityDef
@@ -319,6 +334,7 @@ public sealed class ReportSemanticModel : IReportSemanticModel
             [
                 new("paciente", "Paciente", "paciente", nameof(PacienteIngresoPad.PacienteId)),
                 new("motivo_ingreso", "Motivo de ingreso", "catalogo_paciente", nameof(PacienteIngresoPad.MotivoIngresoId)),
+                new("referencia", "Referencia del ingreso", "referencia_paciente", nameof(PacienteIngresoPad.ReferenciaId)),
             ],
         };
 

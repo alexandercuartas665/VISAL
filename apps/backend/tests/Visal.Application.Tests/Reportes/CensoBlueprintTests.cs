@@ -222,10 +222,11 @@ public sealed class CensoBlueprintTests
         var req = CensoBlueprint.Crear();
         var gen = Generador();
 
-        // Las hojas que muestran "Contrato" (Base de Pacientes e Ingreso de Pacientes) ya NO leen la
-        // columna escalar contrato_principal (en desuso / nula): traen el codigo del contrato principal
-        // (orden=1) via subconsulta a paciente_contratos -> contratos_aseguradora, acotada por tenant.
-        foreach (var nombre in new[] { "Base de Pacientes", "Ingreso de Pacientes" })
+        // "Base de Pacientes" ya NO lee la columna escalar contrato_principal (en desuso / nula): trae
+        // el codigo del contrato principal (orden=1) via subconsulta a paciente_contratos ->
+        // contratos_aseguradora, acotada por tenant. ("Ingreso de Pacientes" muestra el contrato DEL
+        // EVENTO de cada referencia: ver La_hoja_de_ingreso_sale_del_historico_de_referencias.)
+        foreach (var nombre in new[] { "Base de Pacientes" })
         {
             var hoja = req.Hojas.Single(h => h.Nombre == nombre);
             var sql = gen.Generar(hoja).Sql;
@@ -236,6 +237,33 @@ public sealed class CensoBlueprintTests
             // Ya no lee el escalar en desuso Paciente.ContratoPrincipal.
             Assert.DoesNotContain("contrato_principal", sql);
         }
+    }
+
+    [Fact]
+    public void La_hoja_de_ingreso_sale_del_historico_de_referencias()
+    {
+        // Una fila por EVENTO: base = paciente_referencias; su ingreso por cruce inverso 1:1 (LATERAL,
+        // el mas reciente) y los datos del paciente / su sede por cruces de 2 niveles. Cada join va
+        // acotado por tenant y el contrato es el del evento (contrato_aseguradora_id), no el de la ficha.
+        var hoja = CensoBlueprint.Crear().Hojas.Single(h => h.Nombre == "Ingreso de Pacientes");
+        Assert.Equal("referencia_paciente", hoja.EntidadKey);
+        var sql = Generador().Generar(hoja).Sql;
+
+        Assert.Contains("FROM \"paciente_referencias\" AS t0", sql);
+        Assert.Contains("LEFT JOIN LATERAL (SELECT", sql);
+        Assert.Contains("\"paciente_ingresos_pad\"", sql);
+        Assert.Contains("\"referencia_id\" = t0.\"id\"", sql);
+        Assert.Contains("\"contrato_aseguradora_id\"", sql);
+        Assert.Contains("\"sede_atencion_id\"", sql);
+        Assert.Contains("t0.\"tenant_id\" = @_tenantId", sql);
+        Assert.DoesNotContain("paciente_contratos", sql);
+        // 8 cruces (paciente, sede, ips, contrato, clasificacion, ingreso, motivo, departamento): todos
+        // los de tablas de tenant llevan su filtro; solo "departamento" es catalogo global (DIVIPOLA).
+        // Base + 7 cruces de tenant = 8 filtros: ninguna fuga entre agencias por los cruces anidados.
+        var joins = System.Text.RegularExpressions.Regex.Matches(sql, "JOIN").Count;
+        var tenants = System.Text.RegularExpressions.Regex.Matches(sql, "\"tenant_id\" = @_tenantId").Count;
+        Assert.Equal(8, joins);
+        Assert.Equal(8, tenants);
     }
 
     [Fact]

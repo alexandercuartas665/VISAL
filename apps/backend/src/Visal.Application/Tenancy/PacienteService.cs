@@ -301,16 +301,21 @@ public sealed class PacienteService : IPacienteService
         await db.SaveChangesAsync(ct);
 
         // IMP-81: sin historico y con datos -> se siembra el primer registro (paciente nuevo / importacion).
+        Guid? refSembradaId = null;
         if (!tieneRefs && (p.IpsComentaId is not null || !string.IsNullOrWhiteSpace(p.CodigoAceptacion) || p.FechaComentan is not null
                 || p.FechaAtencion is not null))
         {
-            db.PacienteReferencias.Add(new PacienteReferencia
+            var refSemilla = new PacienteReferencia
             {
                 TenantId = p.TenantId, PacienteId = p.Id, IpsComentaId = p.IpsComentaId,
                 CodigoAceptacion = string.IsNullOrWhiteSpace(p.CodigoAceptacion) ? null : p.CodigoAceptacion,
                 FechaComentan = p.FechaComentan, FechaRespuesta = p.FechaAtencion, SlaMinutos = p.SlaIngresoMinutos,
-            });
+                // Contrato del evento: el de la ficha al sembrar (primer registro del historico).
+                ContratoAseguradoraId = p.AseguradoraId,
+            };
+            db.PacienteReferencias.Add(refSemilla);
             await db.SaveChangesAsync(ct);
+            refSembradaId = refSemilla.Id;
         }
         if (!tieneIngs && (p.Ingreso is not null || !string.IsNullOrWhiteSpace(p.MotivoNoIngreso)
                 || p.FechaIngresoPad is not null || p.FechaEgresoPad is not null || p.OpIngresoDias is not null
@@ -323,6 +328,10 @@ public sealed class PacienteService : IPacienteService
                 DiasEstancia = p.Ingreso == false ? null : CalcularDiasEstancia(p.FechaIngresoPad, p.FechaEgresoPad), OpIngresoDias = p.OpIngresoDias,
                 MotivoIngresoId = p.MotivoIngresoId, UsuarioIngresoId = p.UsuarioIngresoId,
                 UsuarioIngresoNombre = p.UsuarioIngresoNombre, Condicion = p.Condicion,
+                // El ingreso sembrado cuelga de la referencia vigente (la recien sembrada o la que ya habia).
+                ReferenciaId = refSembradaId ?? await db.PacienteReferencias.Where(x => x.PacienteId == p.Id)
+                    .OrderByDescending(x => x.FechaComentan.HasValue).ThenByDescending(x => x.FechaComentan).ThenByDescending(x => x.CreatedAt)
+                    .Select(x => (Guid?)x.Id).FirstOrDefaultAsync(ct),
             });
             await db.SaveChangesAsync(ct);
         }

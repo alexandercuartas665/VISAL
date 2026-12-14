@@ -38,7 +38,8 @@ public sealed class PacienteHistorialService(IApplicationDbContextFactory dbFact
     {
         using var db = dbFactory.Create();
         var refs = await db.PacienteReferencias.AsNoTracking().Where(x => x.PacienteId == pacienteId).ToListAsync(ct);
-        var ipsIds = refs.Where(r => r.IpsComentaId.HasValue).Select(r => r.IpsComentaId!.Value).Distinct().ToList();
+        var ipsIds = refs.Where(r => r.IpsComentaId.HasValue).Select(r => r.IpsComentaId!.Value)
+            .Concat(refs.Where(r => r.ContratoAseguradoraId.HasValue).Select(r => r.ContratoAseguradoraId!.Value)).Distinct().ToList();
         var ips = await db.Aseguradoras.AsNoTracking().Where(a => ipsIds.Contains(a.Id))
             .ToDictionaryAsync(a => a.Id, a => a.Nombre, ct);
         var vig = ReferenciaVigente(refs, r => r.FechaComentan, r => r.CreatedAt);
@@ -47,7 +48,8 @@ public sealed class PacienteHistorialService(IApplicationDbContextFactory dbFact
             .Select(r => new PacienteReferenciaDto(r.Id, r.IpsComentaId,
                 r.IpsComentaId is Guid g && ips.TryGetValue(g, out var n) ? n : null,
                 r.CodigoAceptacion, r.FechaComentan, r.FechaRespuesta, r.SlaMinutos,
-                vig is not null && vig.Id == r.Id))
+                vig is not null && vig.Id == r.Id,
+                r.ContratoAseguradoraId, r.ContratoAseguradoraId is Guid c && ips.TryGetValue(c, out var cn) ? cn : null))
             .ToList();
     }
 
@@ -59,11 +61,14 @@ public sealed class PacienteHistorialService(IApplicationDbContextFactory dbFact
         var mot = await db.CatalogosPaciente.AsNoTracking().Where(c => motIds.Contains(c.Id))
             .ToDictionaryAsync(c => c.Id, c => c.Nombre, ct);
         var vig = IngresoVigente(ings, r => r.FechaIngreso, r => r.CreatedAt);
+        var refFechas = await db.PacienteReferencias.AsNoTracking().Where(x => x.PacienteId == pacienteId)
+            .ToDictionaryAsync(x => x.Id, x => x.FechaComentan, ct);
         return OrdenIngresos(ings, r => r.FechaIngreso, r => r.CreatedAt)
             .Select(r => new PacienteIngresoPadDto(r.Id, r.Ingreso, r.MotivoNoIngreso, r.FechaIngreso, r.FechaEgreso,
                 r.Ingreso == false ? null : PacienteService.CalcularDiasEstancia(r.FechaIngreso, r.FechaEgreso) ?? r.DiasEstancia, r.OpIngresoDias,
                 r.MotivoIngresoId, r.MotivoIngresoId is Guid g && mot.TryGetValue(g, out var n) ? n : null,
-                r.UsuarioIngresoId, r.UsuarioIngresoNombre, r.Condicion, vig is not null && vig.Id == r.Id))
+                r.UsuarioIngresoId, r.UsuarioIngresoNombre, r.Condicion, vig is not null && vig.Id == r.Id,
+                r.ReferenciaId, r.ReferenciaId is Guid rid && refFechas.TryGetValue(rid, out var fc) ? fc : null))
             .ToList();
     }
 
@@ -90,6 +95,7 @@ public sealed class PacienteHistorialService(IApplicationDbContextFactory dbFact
         r.FechaComentan = req.FechaComentan;
         r.FechaRespuesta = req.FechaRespuesta;
         r.SlaMinutos = Sla(req.FechaComentan, req.FechaRespuesta);
+        r.ContratoAseguradoraId = req.ContratoAseguradoraId;
         await db.SaveChangesAsync(ct);
         await EspejarAsync(db, pac, ct);
         return r.Id;
@@ -139,6 +145,25 @@ public sealed class PacienteHistorialService(IApplicationDbContextFactory dbFact
         r.OpIngresoDias = req.OpIngresoDias;
         r.MotivoIngresoId = req.MotivoIngresoId;
         r.Condicion = string.IsNullOrWhiteSpace(req.Condicion) ? null : req.Condicion.Trim();
+        // Referencia de la que sale el ingreso (fila del Censo). Debe ser del mismo paciente; si no se
+        // indica en un ingreso NUEVO, se enlaza a la referencia vigente. Al editar se respeta lo elegido.
+        if (req.ReferenciaId is Guid refId)
+        {
+            if (!await db.PacienteReferencias.AnyAsync(x => x.Id == refId && x.PacienteId == pac.Id, ct))
+            {
+                throw new InvalidOperationException("La referencia elegida no pertenece al paciente.");
+            }
+            r.ReferenciaId = refId;
+        }
+        else if (req.Id is null)
+        {
+            var refs = await db.PacienteReferencias.AsNoTracking().Where(x => x.PacienteId == pac.Id).ToListAsync(ct);
+            r.ReferenciaId = ReferenciaVigente(refs, x => x.FechaComentan, x => x.CreatedAt)?.Id;
+        }
+        else
+        {
+            r.ReferenciaId = null;
+        }
         r.UsuarioIngresoId = req.UsuarioIngresoId;
         r.UsuarioIngresoNombre = null;
         if (req.UsuarioIngresoId is Guid uid)

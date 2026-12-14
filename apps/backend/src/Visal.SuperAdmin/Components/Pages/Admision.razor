@@ -1100,13 +1100,14 @@
                 @if (!_histEdit)
                 {
                     <table class="table table-sm hist-tbl">
-                        <thead><tr><th></th><th>EPS/IPS que comenta</th><th>Cod. aceptacion</th><th>Fecha Comentan</th><th>Fecha de Respuesta</th><th>Mins</th><th></th></tr></thead>
+                        <thead><tr><th></th><th>EPS/IPS que comenta</th><th>Contrato</th><th>Cod. aceptacion</th><th>Fecha Comentan</th><th>Fecha de Respuesta</th><th>Mins</th><th></th></tr></thead>
                         <tbody>
                         @foreach (var x in _histRefs)
                         {
                             <tr class="@(x.Vigente ? "hist-vig" : "")">
                                 <td>@(x.Vigente ? "Vigente" : "")</td>
                                 <td>@(x.IpsComentaNombre ?? "-")</td>
+                                <td>@(x.ContratoNombre ?? "-")</td>
                                 <td>@(x.CodigoAceptacion ?? "-")</td>
                                 <td>@FmtFh(x.FechaComentan)</td>
                                 <td>@FmtFh(x.FechaRespuesta)</td>
@@ -1120,7 +1121,7 @@
                                 </td>
                             </tr>
                         }
-                        @if (_histRefs.Count == 0) { <tr><td colspan="7" class="text-muted">Sin referencias registradas.</td></tr> }
+                        @if (_histRefs.Count == 0) { <tr><td colspan="8" class="text-muted">Sin referencias registradas.</td></tr> }
                         </tbody>
                     </table>
                     @if (!EsCerrado) { <button class="btn btn-primary btn-sm" @onclick="NuevaRef">+ Agregar referencia</button> }
@@ -1130,6 +1131,12 @@
                     <div class="ase-form">
                         <div class="ase-f"><label>EPS/IPS que comenta</label>
                             <select class="form-select form-select-sm" @bind="_rIps">
+                                <option value="">Seleccione Elemento</option>
+                                @foreach (var a in _aseguradorasTodas) { <option value="@a.Id">@a.Nombre (@a.Codigo)</option> }
+                            </select>
+                        </div>
+                        <div class="ase-f"><label>Contrato</label>
+                            <select class="form-select form-select-sm" @bind="_rContrato">
                                 <option value="">Seleccione Elemento</option>
                                 @foreach (var a in _aseguradorasTodas) { <option value="@a.Id">@a.Nombre (@a.Codigo)</option> }
                             </select>
@@ -1149,12 +1156,13 @@
                 @if (!_histEdit)
                 {
                     <table class="table table-sm hist-tbl">
-                        <thead><tr><th></th><th>Ingreso</th><th>Motivo de no ingreso</th><th>Fecha ingreso PAD</th><th>Fecha egreso PAD</th><th>Dias estancia</th><th>Op. ingreso</th><th>Motivo de ingreso</th><th>Usuario del ingreso</th><th>Condicion</th><th></th></tr></thead>
+                        <thead><tr><th></th><th>Referencia</th><th>Ingreso</th><th>Motivo de no ingreso</th><th>Fecha ingreso PAD</th><th>Fecha egreso PAD</th><th>Dias estancia</th><th>Op. ingreso</th><th>Motivo de ingreso</th><th>Usuario del ingreso</th><th>Condicion</th><th></th></tr></thead>
                         <tbody>
                         @foreach (var x in _histIngs)
                         {
                             <tr class="@(x.Vigente ? "hist-vig" : "")">
                                 <td>@(x.Vigente ? "Vigente" : "")</td>
+                                <td style="white-space:nowrap;">@(x.ReferenciaId is null ? "-" : FmtFh(x.ReferenciaFechaComentan))</td>
                                 <td>@(x.Ingreso is bool b ? (b ? "SI" : "NO") : "-")</td>
                                 <td>@(x.MotivoNoIngreso ?? "")</td>
                                 <td>@(x.FechaIngreso?.ToString("dd/MM/yyyy") ?? "-")</td>
@@ -1173,7 +1181,7 @@
                                 </td>
                             </tr>
                         }
-                        @if (_histIngs.Count == 0) { <tr><td colspan="11" class="text-muted">Sin ingresos registrados.</td></tr> }
+                        @if (_histIngs.Count == 0) { <tr><td colspan="12" class="text-muted">Sin ingresos registrados.</td></tr> }
                         </tbody>
                     </table>
                     @if (!EsCerrado) { <button class="btn btn-primary btn-sm" @onclick="NuevoIng">+ Agregar ingreso</button> }
@@ -1181,6 +1189,15 @@
                 else
                 {
                     <div class="ase-form">
+                        <div class="ase-f" style="grid-column: span 2;"><label>Referencia (Fecha Comentan)</label>
+                            <select class="form-select form-select-sm" @bind="_iRef">
+                                <option value="">Sin referencia</option>
+                                @foreach (var r in _histRefs)
+                                {
+                                    <option value="@r.Id">@FmtFh(r.FechaComentan) - @(r.IpsComentaNombre ?? "sin EPS/IPS")</option>
+                                }
+                            </select>
+                        </div>
                         <div class="ase-f"><label>Ingreso</label>
                             <select class="form-select form-select-sm" @bind="_iIngresoSn">
                                 <option value="">Seleccione</option><option value="SI">SI</option><option value="NO">NO</option>
@@ -2008,7 +2025,8 @@
     private bool IngBloq => _histIngs.Count > 0;
     private const string HistTip = "Se edita en el boton 'Referencias e ingresos' (historico)";
     private bool _histModal, _histEdit; private string _histTab = "ref"; private string? _histError;
-    private Guid? _rId; private string _rIps = ""; private string? _rCod; private DateTime? _rComenta, _rRespuesta;
+    private Guid? _rId; private string _rIps = "", _rContrato = ""; private string? _rCod; private DateTime? _rComenta, _rRespuesta;
+    private string _iRef = "";
     private Guid? _iId; private string _iIngresoSn = ""; private string? _iMotivoNo; private DateOnly? _iIngreso, _iEgreso; private int? _iOp; private string _iMotivo = "", _iUsuario = ""; private string? _iCondicion;
 
     private static string FmtFh(DateTimeOffset? f) => f is DateTimeOffset v ? v.ToOffset(Bog).ToString("dd/MM/yyyy HH:mm") : "-";
@@ -2031,12 +2049,13 @@
     private void NuevaRef()
     {
         _rId = null; _rIps = ""; _rCod = _codAceptSedeLogin; _rComenta = _rRespuesta = null;
+        _rContrato = _aseId; // contrato del evento: por defecto la aseguradora actual de la ficha
         _histError = null; _histEdit = true;
     }
 
     private void EditarRef(PacienteReferenciaDto x)
     {
-        _rId = x.Id; _rIps = x.IpsComentaId?.ToString() ?? ""; _rCod = x.CodigoAceptacion;
+        _rId = x.Id; _rIps = x.IpsComentaId?.ToString() ?? ""; _rCod = x.CodigoAceptacion; _rContrato = x.ContratoAseguradoraId?.ToString() ?? "";
         _rComenta = x.FechaComentan?.ToOffset(Bog).DateTime; _rRespuesta = x.FechaRespuesta?.ToOffset(Bog).DateTime;
         _histError = null; _histEdit = true;
     }
@@ -2048,7 +2067,8 @@
         try
         {
             await HistSvc.GuardarReferenciaAsync(new GuardarReferenciaRequest(_rId, pid,
-                Guid.TryParse(_rIps, out var ips) ? ips : null, _rCod, AOffset(_rComenta), AOffset(_rRespuesta)));
+                Guid.TryParse(_rIps, out var ips) ? ips : null, _rCod, AOffset(_rComenta), AOffset(_rRespuesta),
+                Guid.TryParse(_rContrato, out var con) ? con : null));
             _histEdit = false;
             await RefrescarEspejoAsync();
         }
@@ -2066,12 +2086,15 @@
 
     private void NuevoIng()
     {
+        // Un ingreso nuevo cuelga por defecto de la referencia vigente (la lista viene ordenada).
+        _iRef = (_histRefs.FirstOrDefault(r => r.Vigente) ?? _histRefs.FirstOrDefault())?.Id.ToString() ?? "";
         _iId = null; _iIngresoSn = ""; _iMotivoNo = null; _iIngreso = _iEgreso = null; _iOp = null; _iMotivo = ""; _iUsuario = ""; _iCondicion = null;
         _histError = null; _histEdit = true;
     }
 
     private void EditarIng(PacienteIngresoPadDto x)
     {
+        _iRef = x.ReferenciaId?.ToString() ?? "";
         _iId = x.Id; _iIngresoSn = x.Ingreso is bool b ? (b ? "SI" : "NO") : ""; _iMotivoNo = x.MotivoNoIngreso; _iIngreso = x.FechaIngreso; _iEgreso = x.FechaEgreso; _iOp = x.OpIngresoDias;
         _iMotivo = x.MotivoIngresoId?.ToString() ?? ""; _iUsuario = x.UsuarioIngresoId?.ToString() ?? ""; _iCondicion = x.Condicion;
         _histError = null; _histEdit = true;
@@ -2085,7 +2108,8 @@
         {
             await HistSvc.GuardarIngresoAsync(new GuardarIngresoPadRequest(_iId, pid,
                 _iIngresoSn == "SI" ? true : _iIngresoSn == "NO" ? false : null, _iMotivoNo, _iIngreso, _iEgreso, _iOp,
-                Guid.TryParse(_iMotivo, out var m) ? m : null, Guid.TryParse(_iUsuario, out var u) ? u : null, _iCondicion));
+                Guid.TryParse(_iMotivo, out var m) ? m : null, Guid.TryParse(_iUsuario, out var u) ? u : null, _iCondicion,
+                Guid.TryParse(_iRef, out var rf) ? rf : null));
             _histEdit = false;
             await RefrescarEspejoAsync();
         }

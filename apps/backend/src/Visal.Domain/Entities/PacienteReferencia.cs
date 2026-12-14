@@ -26,4 +26,10 @@ public class PacienteReferencia : TenantEntity
 
     /// <summary>Minutos entre comentan y respuesta (derivado; null si falta alguna).</summary>
     public int? SlaMinutos { get; set; }
+
+    /// <summary>
+    /// Contrato del evento: aseguradora con la que llega ESTA referencia (FK a aseguradoras). Es el
+    /// contrato en el momento de la referencia, no el contrato principal actual del paciente.
+    /// </summary>
+    public Guid? ContratoAseguradoraId { get; set; }
 }

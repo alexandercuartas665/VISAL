@@ -3,21 +3,25 @@ namespace Visal.Application.Tenancy;
 /// <summary>IMP-81: referencia (remision) del paciente, con marca de la vigente.</summary>
 public sealed record PacienteReferenciaDto(
     Guid Id, Guid? IpsComentaId, string? IpsComentaNombre, string? CodigoAceptacion,
-    DateTimeOffset? FechaComentan, DateTimeOffset? FechaRespuesta, int? SlaMinutos, bool Vigente);
+    DateTimeOffset? FechaComentan, DateTimeOffset? FechaRespuesta, int? SlaMinutos, bool Vigente,
+    Guid? ContratoAseguradoraId = null, string? ContratoNombre = null);
 
 /// <summary>IMP-81: ingreso PAD del paciente, con marca del vigente.</summary>
 public sealed record PacienteIngresoPadDto(
     Guid Id, bool? Ingreso, string? MotivoNoIngreso, DateOnly? FechaIngreso, DateOnly? FechaEgreso, int? DiasEstancia, int? OpIngresoDias,
     Guid? MotivoIngresoId, string? MotivoIngresoNombre, Guid? UsuarioIngresoId, string? UsuarioIngresoNombre,
-    string? Condicion, bool Vigente);
+    string? Condicion, bool Vigente,
+    Guid? ReferenciaId = null, DateTimeOffset? ReferenciaFechaComentan = null);
 
 public sealed record GuardarReferenciaRequest(
     Guid? Id, Guid PacienteId, Guid? IpsComentaId, string? CodigoAceptacion,
-    DateTimeOffset? FechaComentan, DateTimeOffset? FechaRespuesta);
+    DateTimeOffset? FechaComentan, DateTimeOffset? FechaRespuesta,
+    Guid? ContratoAseguradoraId = null);
 
 public sealed record GuardarIngresoPadRequest(
     Guid? Id, Guid PacienteId, bool? Ingreso, string? MotivoNoIngreso, DateOnly? FechaIngreso, DateOnly? FechaEgreso, int? OpIngresoDias,
-    Guid? MotivoIngresoId, Guid? UsuarioIngresoId, string? Condicion);
+    Guid? MotivoIngresoId, Guid? UsuarioIngresoId, string? Condicion,
+    Guid? ReferenciaId = null);
 
 /// <summary>
 /// IMP-81: historico de referencias e ingresos PAD del paciente. Cada cambio recalcula el registro

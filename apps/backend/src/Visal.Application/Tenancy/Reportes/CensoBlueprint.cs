@@ -13,8 +13,8 @@ namespace Visal.Application.Tenancy.Reportes;
 ///  4. Indice de Morbilidad (agregado: conteo + % del total, ordenado)
 ///  5. Consolidado Encuesta (agregado + pivote por mes)
 ///
-/// La hoja "Ingreso de Pacientes" se llena desde la bitacora (modulo Bitacora de Ingresos,
-/// Ola 4b); mientras no haya registros capturados, sale vacia.
+/// La hoja "Ingreso de Pacientes" sale del historico de referencias + su ingreso (IMP-81 + enlace
+/// ingreso->referencia 2026-12-14): una fila por evento, no por paciente.
 /// </summary>
 public static class CensoBlueprint
 {
@@ -145,53 +145,56 @@ public static class CensoBlueprint
             ],
         };
 
-    // Hoja "Ingreso de Pacientes": sale de la ADMISION (entidad paciente), no de la bitacora.
-    // Mapea 1:1 las columnas del Excel canonico (A..AB) usando los campos del paciente, los cruces
-    // (IPS, clasificacion, departamento de residencia) y campos DERIVADOS de las dos fechas (mes,
-    // hora y minuto de "comentan" y de "respuesta"), que el generador calcula en hora local sin
-    // columnas nuevas. K "Departamento" (operativo: Valle/Cauca) viene del cruce a la sede
-    // (Sucursal.Departamento). P "Motivo de no ingreso" y Q "Observaciones de Motivo de NO
-    // Ingreso" apuntan al MISMO campo (Paciente.MotivoNoIngreso = el motivo que se captura cuando
-    // Ingreso=NO); se muestran las dos columnas para igualar el Excel (28 cols A..AB).
+    // Hoja "Ingreso de Pacientes": sale del HISTORICO de referencias (una fila por evento = una
+    // referencia + su ingreso), no de la ficha del paciente (que solo guarda la copia del vigente).
+    // Mapea 1:1 las columnas del Excel canonico (A..AB). Rutas de cruce:
+    //  - referencia: fechas, partes de hora/minuto (hora local), Mins (SLA), IPS que comenta y el
+    //    Contrato DEL EVENTO (cruce "contrato" = aseguradora con la que llego esa referencia).
+    //  - ingreso (cruce inverso 1:1, el ingreso guarda ReferenciaId): Ingreso SI/NO, motivo de no
+    //    ingreso, responsable, condicion y motivo de ingreso.
+    //  - paciente (y paciente.sede / paciente.clasif_paciente / paciente.departamento): identificacion,
+    //    direccion y el Departamento operativo (Valle/Cauca) de la sede.
+    // P "Motivo de no ingreso" y Q "Observaciones de Motivo de NO Ingreso" apuntan al MISMO campo
+    // (decision del usuario 2026-12-14: solo se guarda el motivo de la lista).
     private static ReporteHojaDef IngresoPacientes() =>
-        ReporteHojaDef.Detalle("Ingreso de Pacientes", "paciente",
+        ReporteHojaDef.Detalle("Ingreso de Pacientes", "referencia_paciente",
             columnas:
             [
                 new("mes_comentan", "Mes"),                       // A
-                new("sla_ingreso_minutos", "Mins"),              // B
+                new("sla_minutos", "Mins"),                       // B
                 new("fecha_comentan", "Fecha Comentan Paciente"), // C
                 new("comentan_hora", "Comentan (24 H)"),         // D
                 new("comentan_minuto", "Comentan (Minutos)"),    // E
-                new("fecha_atencion", "Fecha Respuesta"),        // F
+                new("fecha_respuesta", "Fecha Respuesta"),       // F
                 new("respuesta_hora", "Respuesta (24 H)"),       // G
                 new("respuesta_minuto", "Respuesta (Minutos)"),  // H
                 new("ips_comenta.nombre", "IPS que comenta"),    // I
-                new("usuario_ingreso", "Responsable del Ingreso"), // J
-                new("sede.departamento", "Departamento"),        // K (operativo: Valle/Cauca)
-                new("contrato_principal", "Contrato"),           // L
-                new("clasif_paciente.nombre", "Clasificacion"),  // M
-                new("condicion", "Condicion"),                   // N
-                new("ingreso", "Ingreso"),                       // O
-                new("motivo_ingreso.nombre", "Motivo de ingreso"), // O2 (catalogo configurable)
-                new("motivo_no_ingreso", "Motivo de no ingreso"), // P
-                new("motivo_no_ingreso", "Observaciones de Motivo de NO Ingreso"), // Q (mismo campo)
-                new("tipo_documento", "Tipo ID"),                // R
-                new("numero_documento", "ID"),                   // S
-                new("primer_apellido", "Primer Apellido"),       // T
-                new("segundo_apellido", "Segundo Apellido"),     // U
-                new("primer_nombre", "Primer Nombre"),           // V
-                new("segundo_nombre", "Segundo Nombre"),         // W
-                new("direccion", "Direccion"),                   // X
-                new("barrio", "Barrio"),                         // Y
-                new("telefono", "Telefono Paciente"),            // Z
-                new("departamento.nombre", "Departamento"),      // AA
-                new("ciudad", "Ciudad"),                         // AB
+                new("ingreso.usuario_ingreso", "Responsable del Ingreso"), // J
+                new("paciente.sede.departamento", "Departamento"), // K (operativo: Valle/Cauca)
+                new("contrato.nombre", "Contrato"),              // L (contrato del evento)
+                new("paciente.clasif_paciente.nombre", "Clasificacion"), // M
+                new("ingreso.condicion", "Condicion"),           // N
+                new("ingreso.ingreso", "Ingreso"),               // O
+                new("ingreso.motivo_ingreso.nombre", "Motivo de ingreso"), // O2 (catalogo configurable)
+                new("ingreso.motivo_no_ingreso", "Motivo de no ingreso"), // P
+                new("ingreso.motivo_no_ingreso", "Observaciones de Motivo de NO Ingreso"), // Q (mismo campo)
+                new("paciente.tipo_documento", "Tipo ID"),       // R
+                new("paciente.numero_documento", "ID"),          // S
+                new("paciente.primer_apellido", "Primer Apellido"),   // T
+                new("paciente.segundo_apellido", "Segundo Apellido"), // U
+                new("paciente.primer_nombre", "Primer Nombre"),       // V
+                new("paciente.segundo_nombre", "Segundo Nombre"),     // W
+                new("paciente.direccion", "Direccion"),          // X
+                new("paciente.barrio", "Barrio"),                // Y
+                new("paciente.telefono", "Telefono Paciente"),   // Z
+                new("paciente.departamento.nombre", "Departamento"), // AA
+                new("paciente.ciudad", "Ciudad"),                // AB
             ],
             filtros:
             [
-                new("sede_id", ReporteFiltroOp.Eq, ParamClave: ParamSede),
+                new("paciente.sede_id", ReporteFiltroOp.Eq, ParamClave: ParamSede),
                 new("fecha_comentan", ReporteFiltroOp.Between, ParamClave: ParamRangoFecha),
-                new("numero_documento", ReporteFiltroOp.Eq, ParamClave: ParamPaciente),
+                new("paciente.numero_documento", ReporteFiltroOp.Eq, ParamClave: ParamPaciente),
             ],
             orden: [new("fecha_comentan")]);
 

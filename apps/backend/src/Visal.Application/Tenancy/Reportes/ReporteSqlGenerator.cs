@@ -108,18 +108,32 @@ public sealed class ReporteSqlGenerator(
         // ---- FROM + JOINs ----
         var baseEt = Et(baseEntity.ClrType);
         sb.Append($" FROM {TableRef(baseEt)} AS t0");
-        foreach (var (relKey, alias) in relAliases)
+        // Los cruces van en orden de ruta (el padre antes que el hijo): "paciente" antes de
+        // "paciente.sede". Cada uno se une a su PADRE (t0 para los de primer nivel).
+        foreach (var c in relAliases.EnOrden)
         {
-            var rel = baseEntity.FindRelation(relKey)!;
-            var target = semantic.Find(rel.TargetEntityKey)
-                ?? throw new InvalidOperationException($"El cruce '{relKey}' apunta a una entidad desconocida: '{rel.TargetEntityKey}'.");
-            var targetEt = Et(target.ClrType);
-            var fkCol = Col(baseEt, rel.LocalPropertyName);
-            var pkCol = Col(targetEt, rel.TargetKeyPropertyName);
-            sb.Append($" LEFT JOIN {TableRef(targetEt)} AS {alias} ON {alias}.{Q(pkCol)} = t0.{Q(fkCol)}");
-            if (EsTenantScoped(target))
+            var rel = c.Relacion;
+            var parentEt = Et(c.Padre.ClrType);
+            var targetEt = Et(c.Destino.ClrType);
+            var localCol = Col(parentEt, rel.LocalPropertyName);
+            var targetCol = Col(targetEt, rel.TargetKeyPropertyName);
+            var tenantCond = EsTenantScoped(c.Destino) ? $" AND {{0}}.{Q(TenantColumn(targetEt))} = {TenantParam}" : "";
+            if (rel.Inversa)
             {
-                sb.Append($" AND {alias}.{Q(TenantColumn(targetEt))} = {TenantParam}");
+                // Cruce INVERSO 1:1 (el destino guarda la FK hacia el padre). Para no multiplicar filas
+                // se toma SOLO el destino mas reciente (created_at) via LATERAL ... LIMIT 1.
+                var orden = targetEt.FindProperty("CreatedAt") is not null
+                    ? $" ORDER BY {{0}}.{Q(Col(targetEt, "CreatedAt"))} DESC" : "";
+                var inner = c.Alias + "i";
+                sb.Append($" LEFT JOIN LATERAL (SELECT {inner}.* FROM {TableRef(targetEt)} AS {inner}" +
+                          $" WHERE {inner}.{Q(targetCol)} = {c.AliasPadre}.{Q(localCol)}" +
+                          string.Format(tenantCond, inner) + string.Format(orden, inner) +
+                          $" LIMIT 1) AS {c.Alias} ON TRUE");
+            }
+            else
+            {
+                sb.Append($" LEFT JOIN {TableRef(targetEt)} AS {c.Alias} ON {c.Alias}.{Q(targetCol)} = {c.AliasPadre}.{Q(localCol)}");
+                sb.Append(string.Format(tenantCond, c.Alias));
             }
         }
 
@@ -185,10 +199,10 @@ public sealed class ReporteSqlGenerator(
 
     private sealed record Resuelto(string Expr, ReportableFieldDef Field, bool EsBase);
 
-    private Resuelto Resolver(ReportableEntityDef baseEntity, IReadOnlyDictionary<string, string> relAliases, string campoRef)
+    private Resuelto Resolver(ReportableEntityDef baseEntity, Cruces relAliases, string campoRef)
     {
-        var (relKey, fieldKey) = PartirRef(campoRef);
-        if (relKey is null)
+        var (relPath, fieldKey) = PartirRef(campoRef);
+        if (relPath is null)
         {
             var field = FindFieldAug(baseEntity, fieldKey)
                 ?? throw new InvalidOperationException($"Campo desconocido '{fieldKey}' en la entidad '{baseEntity.Key}'.");
@@ -196,14 +210,13 @@ public sealed class ReporteSqlGenerator(
         }
         else
         {
-            var rel = baseEntity.FindRelation(relKey)
-                ?? throw new InvalidOperationException($"Cruce desconocido '{relKey}' en la entidad '{baseEntity.Key}'.");
-            var target = semantic.Find(rel.TargetEntityKey)
-                ?? throw new InvalidOperationException($"El cruce '{relKey}' apunta a una entidad desconocida.");
-            var field = FindFieldAug(target, fieldKey)
-                ?? throw new InvalidOperationException($"Campo desconocido '{fieldKey}' en el cruce '{relKey}'.");
-            var alias = relAliases[relKey];
-            return new Resuelto(Expr(alias, target.ClrType, field), field, false);
+            if (!relAliases.PorRuta.TryGetValue(relPath, out var c))
+            {
+                throw new InvalidOperationException($"Cruce desconocido '{relPath}' en la entidad '{baseEntity.Key}'.");
+            }
+            var field = FindFieldAug(c.Destino, fieldKey)
+                ?? throw new InvalidOperationException($"Campo desconocido '{fieldKey}' en el cruce '{relPath}'.");
+            return new Resuelto(Expr(c.Alias, c.Destino.ClrType, field), field, false);
         }
     }
 
@@ -286,7 +299,7 @@ public sealed class ReporteSqlGenerator(
     }
 
     private (string Expr, string TituloDefault) ExprAgregado(
-        ReportableEntityDef baseEntity, IReadOnlyDictionary<string, string> relAliases, ReporteAgregadoDef a)
+        ReportableEntityDef baseEntity, Cruces relAliases, ReporteAgregadoDef a)
     {
         if (a.Func == ReporteAgregadoFunc.Count && a.CampoRef is null)
         {
@@ -332,7 +345,7 @@ public sealed class ReporteSqlGenerator(
     }
 
     private string ResolverOrden(
-        ReportableEntityDef baseEntity, IReadOnlyDictionary<string, string> relAliases, ReporteHojaDef hoja, string campoRef)
+        ReportableEntityDef baseEntity, Cruces relAliases, ReporteHojaDef hoja, string campoRef)
     {
         // Si el ref coincide con el titulo de un agregado de la hoja, ordenar por ese alias.
         if (hoja.Modo == ReporteHojaModo.Agregado)
@@ -562,7 +575,19 @@ public sealed class ReporteSqlGenerator(
 
     // ================= alias de cruces =================
 
-    private Dictionary<string, string> AsignarAliasDeCruces(ReportableEntityDef baseEntity, ReporteHojaDef hoja)
+    /// <summary>Un cruce usado por la hoja: ruta ("paciente" o "paciente.sede"), su alias SQL, el alias
+    /// del padre al que se une (t0 = base) y las entidades padre/destino.</summary>
+    private sealed record Cruce(string Ruta, string Alias, string AliasPadre, ReportableRelationDef Relacion,
+        ReportableEntityDef Padre, ReportableEntityDef Destino);
+
+    /// <summary>Cruces de una hoja: en orden de ruta (padre antes que hijo) y por ruta.</summary>
+    private sealed class Cruces
+    {
+        public List<Cruce> EnOrden { get; } = new();
+        public Dictionary<string, Cruce> PorRuta { get; } = new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private Cruces AsignarAliasDeCruces(ReportableEntityDef baseEntity, ReporteHojaDef hoja)
     {
         var refs = new List<string>();
         refs.AddRange(hoja.Columnas.Select(c => c.CampoRef));
@@ -571,32 +596,49 @@ public sealed class ReporteSqlGenerator(
         refs.AddRange(hoja.Orden.Select(c => c.CampoRef));
         refs.AddRange(hoja.Agregados.Where(a => a.CampoRef is not null).Select(a => a.CampoRef!));
 
-        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var cruces = new Cruces();
         var i = 1;
         foreach (var rf in refs)
         {
-            var (relKey, _) = PartirRef(rf);
-            if (relKey is null || map.ContainsKey(relKey))
+            var (relPath, _) = PartirRef(rf);
+            if (relPath is null)
             {
                 continue;
             }
-            // Valida que el cruce exista antes de darle alias.
-            if (baseEntity.FindRelation(relKey) is null)
+            // Recorre la ruta nivel por nivel ("paciente", luego "paciente.sede"), validando cada
+            // cruce sobre la entidad alcanzada y dando alias solo a los que aun no lo tienen.
+            var padre = baseEntity;
+            var aliasPadre = "t0";
+            var ruta = "";
+            foreach (var relKey in relPath.Split('.'))
             {
-                throw new InvalidOperationException($"Cruce desconocido '{relKey}' en la entidad '{baseEntity.Key}'.");
+                ruta = ruta.Length == 0 ? relKey : ruta + "." + relKey;
+                if (!cruces.PorRuta.TryGetValue(ruta, out var c))
+                {
+                    var rel = padre.FindRelation(relKey)
+                        ?? throw new InvalidOperationException($"Cruce desconocido '{ruta}' en la entidad '{baseEntity.Key}'.");
+                    var destino = semantic.Find(rel.TargetEntityKey)
+                        ?? throw new InvalidOperationException($"El cruce '{ruta}' apunta a una entidad desconocida: '{rel.TargetEntityKey}'.");
+                    c = new Cruce(ruta, "t" + i++, aliasPadre, rel, padre, destino);
+                    cruces.PorRuta[ruta] = c;
+                    cruces.EnOrden.Add(c);
+                }
+                padre = c.Destino;
+                aliasPadre = c.Alias;
             }
-            map[relKey] = "t" + i++;
         }
-        return map;
+        return cruces;
     }
 
-    private static (string? RelKey, string FieldKey) PartirRef(string campoRef)
+    // "campo" -> (null, campo); "paciente.nombre" -> ("paciente", nombre);
+    // "paciente.sede.nombre" -> ("paciente.sede", nombre): la ruta es todo menos el ultimo segmento.
+    private static (string? RelPath, string FieldKey) PartirRef(string campoRef)
     {
         if (string.IsNullOrWhiteSpace(campoRef))
         {
             throw new InvalidOperationException("Referencia de campo vacia.");
         }
-        var dot = campoRef.IndexOf('.');
+        var dot = campoRef.LastIndexOf('.');
         return dot < 0 ? (null, campoRef) : (campoRef[..dot], campoRef[(dot + 1)..]);
     }
 

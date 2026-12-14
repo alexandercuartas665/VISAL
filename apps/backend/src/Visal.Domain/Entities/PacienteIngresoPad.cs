@@ -13,6 +13,13 @@ public class PacienteIngresoPad : TenantEntity
     public Guid PacienteId { get; set; }
     public Paciente? Paciente { get; set; }
 
+    /// <summary>
+    /// Referencia de la que sale este ingreso (una fila del Censo = referencia + su ingreso). Null en
+    /// ingresos sin referencia conocida. Al borrar la referencia el ingreso se conserva (SetNull).
+    /// </summary>
+    public Guid? ReferenciaId { get; set; }
+    public PacienteReferencia? Referencia { get; set; }
+
     /// <summary>Decision de ingreso: SI ingresa / NO ingresa / sin definir.</summary>
     public bool? Ingreso { get; set; }
 

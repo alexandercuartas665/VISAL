@@ -96,6 +96,11 @@ public sealed class TipologiaArchivoService : ITipologiaArchivoService
         using var db = _dbFactory.Create();
         var entity = await db.TipologiaArchivos.FirstOrDefaultAsync(x => x.Id == id, ct);
         if (entity is null) { return false; }
+        // IMP-122: si algun formulario la exige, borrarla quitaria la exigencia sin avisar.
+        if (await db.FormDocumentosRequeridos.AsNoTracking().AnyAsync(x => x.TipologiaArchivoId == id, ct))
+        {
+            throw new InvalidOperationException("Hay formularios que exigen esta tipologia. Quitala primero en Formularios > Documentos que se deben anexar.");
+        }
         // Las subcategorias cuelgan con FK cascade; EF/BD las borra con la tipologia.
         db.TipologiaArchivos.Remove(entity);
         await db.SaveChangesAsync(ct);

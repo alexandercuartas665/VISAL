@@ -81,6 +81,7 @@ public interface IApplicationDbContext : System.IDisposable, System.IAsyncDispos
     DbSet<HistoriaClinicaSuministroMedicamento> HistoriaClinicaSuministroMedicamentos { get; }
     DbSet<AsistenteChatMensaje> AsistenteChatMensajes { get; }
     DbSet<RelacionFormulario> RelacionesFormulario { get; }
+    DbSet<FormDocumentoRequerido> FormDocumentosRequeridos { get; }
     DbSet<HistoriaClinicaEscala> HistoriaClinicaEscalas { get; }
     DbSet<HistoriaClinicaDocumento> HistoriaClinicaDocumentos { get; }
     DbSet<Medicamento> Medicamentos { get; }

@@ -12,6 +12,7 @@
 @inject INotaMedicaService NotaSvc
 @inject IAtencionColumnaConfigService ColSvc
 @inject ICatalogoTipoServicioService TipoSvcCat
+@inject IDocumentosRequeridosService DocReqSvc
 @inject IJSRuntime JS
 @implements IDisposable
 
@@ -50,8 +51,20 @@ else
 {
     <div class="ase-card">
         <div class="at-tabs">
-            <button class="at-tab sel">Pacientes</button>
+            <button class="at-tab @(_tabFirmas ? "" : "sel")" @onclick="() => _tabFirmas = false">Pacientes</button>
+            <button class="at-tab @(_tabFirmas ? "sel" : "")" @onclick="() => _tabFirmas = true">
+                Firmas pendientes
+                @if (CuentaDebe > 0) { <span class="at-tab-n">@CuentaDebe</span> }
+            </button>
         </div>
+        @if (_tabFirmas)
+        {
+            <FirmasPendientes Deuda="_deuda" Error="@_deudaError" Mes="@_mesTrabajoKey" Meses="OpcionesMes()"
+                              MesChanged="OnMesFirmasAsync" OnSubido="CargarDeudaAsync" />
+        }
+        else
+        {
+        <text>
 
         <div class="ase-form at-filtros">
             <div class="ase-f"><label>Profesional</label><input class="form-control form-control-sm asg-ro" readonly value="@_nombreProf" /></div>
@@ -81,7 +94,7 @@ else
             </div>
             <div class="at-fbar-sort" title="Muestra los servicios cuya vigencia (según la asignación) cae en el mes seleccionado. Por defecto, el mes actual.">
                 <span class="at-fbar-sort-lbl">Mes:</span>
-                <select @bind="_mesTrabajoKey">
+                <select @bind="_mesTrabajoKey" @bind:after="CargarDeudaAsync">
                     @foreach (var op in OpcionesMes())
                     {
                         <option value="@op.Key">@op.Label</option>
@@ -353,6 +366,8 @@ else
                 }
             </div>
         }
+        </text>
+        }
     </div>
 }
 
@@ -517,8 +532,10 @@ else
 
 <style>
     .at-tabs { display: flex; border-bottom: 1px solid #e2e8f0; }
-    .at-tab { padding: 10px 18px; background: none; border: none; border-bottom: 2px solid #1565c0; color: #1565c0; font-weight: 600; cursor: default; }
-    .at-tab.sel { background: #f8fafc; }
+    .at-tab { padding: 10px 18px; background: none; border: none; border-bottom: 2px solid transparent; color: #64748b; font-weight: 600; cursor: pointer; }
+    .at-tab:hover { color: #1565c0; }
+    .at-tab.sel { background: #f8fafc; border-bottom-color: #1565c0; color: #1565c0; }
+    .at-tab-n { background: #dc2626; color: #fff; border-radius: 999px; font-size: 11px; padding: 1px 7px; margin-left: 4px; }
     .at-filtros { padding: 14px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
     .at-filtros .ase-f-wide { grid-column: span 2; }
     .at-filtros label { font-size: 11px; color: #475569; font-weight: 600; text-transform: uppercase; }
@@ -1019,6 +1036,34 @@ else
 
     protected override async Task OnInitializedAsync() => await Cargar();
 
+    // ===== IMP-122: deuda de documentos exigidos por el formulario (lista de firmas) =====
+    private bool _tabFirmas;
+    private DeudaDocumentosDto? _deuda;
+    private string? _deudaError;
+    private Guid _usuarioId;
+    private int CuentaDebe => _deuda?.Pendientes.Count(p => p.Estado == EstadoDocumentoRequerido.Debe) ?? 0;
+
+    private async Task CargarDeudaAsync()
+    {
+        var mesPedido = _mesTrabajoKey;
+        try
+        {
+            var mes = MesSel();
+            var deuda = await DocReqSvc.GetDeudaAsync(_usuarioId, mes?.anio, mes?.mes);
+            if (mesPedido != _mesTrabajoKey) { return; } // ya se pidio otro mes
+            _deuda = deuda;
+            _deudaError = null;
+        }
+        catch (Exception ex) { _deuda = null; _deudaError = "No se pudieron cargar las firmas pendientes: " + ex.Message; }
+    }
+
+    private async Task OnMesFirmasAsync(string? mes)
+    {
+        _mesTrabajoKey = mes ?? "todos";
+        _deuda = null;
+        await CargarDeudaAsync();
+    }
+
     private async Task Cargar()
     {
         _error = _ok = null;
@@ -1076,6 +1121,8 @@ else
             // la pantalla y quien ya completo todo no podia pasar a "Terminado"/"Todos" para
             // ver lo que atendio. El aviso de pantalla completa queda solo para no vinculados.
             _modulos = _todos.Count > 0 || _tieneProfesionalVinculado || _esAdmin;
+            _usuarioId = puId;
+            await CargarDeudaAsync();
         }
         catch (Exception ex) { _error = "Error: " + ex.Message; }
     }
@@ -1177,6 +1224,9 @@ else
         // tipo de servicio (1a sesion en dias desde coordinacion; siguientes en horas).
         new ColDef("oportunidad",   "Oportunidad",     "Oportu-<br/>nidad",                       14),
         new ColDef("completado",    "Completado",     "Completado",                              14),
+        // IMP-122: estado del documento que exige el formulario (lista de firmas). Solo aparece si
+        // algun formulario exige documentos.
+        new ColDef("firmas",        "Firmas",          "Firmas",                                  14),
         new ColDef("tipo_doc_pac",  "TipoDocPac",      "Tipo<br/>DocPac",                        15),
         new ColDef("no_doc_pac",    "NoDocPac",        "NoDocPac",                                16),
         new ColDef("nom_paciente",  "NomPaciente",     "Paciente",                                17),
@@ -1205,7 +1255,7 @@ else
         get
         {
             var cfgDict = _configColumnas.ToDictionary(c => c.ColumnaKey, c => c);
-            var items = _columnasDefault.Select(d =>
+            var items = _columnasDefault.Where(d => d.Key != "firmas" || _deuda?.HayConfiguracion == true).Select(d =>
             {
                 cfgDict.TryGetValue(d.Key, out var ov);
                 var visible = ov?.Visible ?? true;
@@ -1423,6 +1473,20 @@ else
                 __b.AddAttribute(seq++, "class", s.Completado ? "at-pill-done" : "at-pill-no");
                 __b.AddContent(seq++, s.Completado ? "COMPLETO" : "NO");
                 __b.CloseElement();
+                __b.CloseElement();
+                break;
+            case "firmas":
+                __b.OpenElement(seq++, "td");
+                __b.AddAttribute(seq++, "data-label", label);
+                if (_deuda is not null && _deuda.Celdas.TryGetValue((s.AsignacionTurnoId, s.SessionNo), out var firma))
+                {
+                    __b.OpenElement(seq++, "span");
+                    __b.AddAttribute(seq++, "class", FirmasPendientes.ClaseEstado(firma.Estado));
+                    __b.AddAttribute(seq++, "title", firma.Detalle);
+                    __b.AddContent(seq++, firma.Texto);
+                    __b.CloseElement();
+                }
+                else { __b.AddContent(seq++, "-"); }
                 __b.CloseElement();
                 break;
             case "tipo_doc_pac":

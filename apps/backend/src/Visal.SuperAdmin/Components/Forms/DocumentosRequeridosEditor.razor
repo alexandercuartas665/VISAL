@@ -1,0 +1,242 @@
+@using Visal.Application.Tenancy
+@using Visal.Domain.Entities
+@inject IDocumentosRequeridosService Svc
+@inject ITipologiaArchivoService TipSvc
+
+@*
+   IMP-122: ventana "Documentos que se deben anexar" del editor de formularios. La abre el boton de
+   la barra. En un formulario ya guardado, "Guardar" aplica de una vez; en uno nuevo, los renglones
+   esperan a que la pagina guarde el formulario (GuardarPendientesAsync).
+*@
+
+@if (_abierto)
+{
+    <div class="fb-modal-backdrop"></div>
+    <div class="fb-modal" style="width:900px;" role="dialog" aria-modal="true" aria-labelledby="dre-tit">
+        <div class="fb-modal-h">
+            <h3 id="dre-tit">Documentos que se deben anexar</h3>
+            <button type="button" class="fb-modal-close" aria-label="Cerrar" @onclick="Cancelar" disabled="@_guardando">&times;</button>
+        </div>
+        <div class="fb-modal-b" style="padding:14px 18px;">
+        <div class="dre-h">
+            <span>
+                @if (FormatosBase.Count > 0)
+                {
+                    <text>Este formato es la evolucion de @string.Join(", ", FormatosBase): configuralo en ese formato base y aqui se hereda.</text>
+                }
+                else
+                {
+                    <text>Se exigen al cerrar la historia en la sesion que toca. Las evoluciones de este formato lo heredan.</text>
+                }
+            </span>
+            <button type="button" class="dre-btn" @onclick="Agregar" disabled="@(_tipologias.Count == 0)">+ Agregar documento</button>
+        </div>
+        @if (_error is not null) { <div class="dre-err">@_error</div> }
+        @if (_errorGuardar is not null) { <div class="dre-err">@_errorGuardar</div> }
+        @if (_filas.Count == 0 && _error is null)
+        {
+            <div class="dre-vacio">Este formulario no exige documentos.</div>
+        }
+        @foreach (var f in _filas)
+        {
+            <div class="dre-row" @key="f">
+                <div class="dre-f">
+                    <label>Categoria</label>
+                    <select value="@f.TipologiaId" @onchange="e => CambiarCategoria(f, e)">
+                        <option value="@Guid.Empty">-- Elige --</option>
+                        @foreach (var t in _tipologias.Where(t => t.Activo || t.Id == f.TipologiaId))
+                        {
+                            <option value="@t.Id">@t.Nombre</option>
+                        }
+                    </select>
+                </div>
+                <div class="dre-f">
+                    <label>Momento</label>
+                    <select @bind="f.Momento">
+                        <option value="@MomentoDocumentoRequerido.AlTerminar">Al terminar el servicio</option>
+                        <option value="@MomentoDocumentoRequerido.CadaSesion">En cada sesion</option>
+                        <option value="@MomentoDocumentoRequerido.PrimeraSesion">En la primera sesion</option>
+                    </select>
+                </div>
+                <div class="dre-f dre-subs">
+                    <label>Subcategorias validas @(f.Subcategorias.Count == 0 ? "(cualquiera)" : $"({f.Subcategorias.Count})")</label>
+                    <div class="dre-chips">
+                        @foreach (var s in SubcatsDe(f))
+                        {
+                            <button type="button" class="dre-chip @(f.Subcategorias.Contains(s.Id) ? "on" : "")"
+                                    aria-pressed="@(f.Subcategorias.Contains(s.Id) ? "true" : "false")"
+                                    @onclick="() => Alternar(f, s.Id)">@s.Nombre</button>
+                        }
+                    </div>
+                </div>
+                <button type="button" class="dre-x" title="Quitar" aria-label="Quitar documento" @onclick="() => _filas.Remove(f)">&times;</button>
+            </div>
+        }
+        </div>
+        <div class="fb-modal-f" style="padding:12px 18px; border-top:1px solid #e2e8f0; display:flex; gap:8px; justify-content:flex-end;">
+            <button type="button" class="dre-btn" @onclick="Cancelar" disabled="@_guardando">Cancelar</button>
+            <button type="button" class="dre-btn dre-btn-ok" @onclick="AceptarAsync" disabled="@(_guardando || _error is not null)">
+                @(_guardando ? "Guardando..." : FormDefinitionId is null ? "Listo" : "Guardar")
+            </button>
+        </div>
+    </div>
+}
+
+<style>
+    .dre-h { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 13px; }
+    .dre-h span { color: var(--muted-foreground); font-size: 12.5px; }
+    .dre-vacio { color: var(--muted-foreground); font-size: 13px; text-align: center; padding: 26px 0; }
+    .dre-btn { padding: 6px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); font-size: 12.5px; font-weight: 600; cursor: pointer; color: var(--foreground); white-space: nowrap; }
+    .dre-btn:hover { border-color: var(--primary); color: var(--primary); }
+    .dre-btn:disabled { opacity: .6; cursor: default; }
+    .dre-btn-ok, .dre-btn-ok:hover { background: var(--primary); border-color: var(--primary); color: #fff; }
+    .dre-err { color: #b91c1c; font-size: 12.5px; margin-top: 6px; }
+    .dre-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border); }
+    .dre-f { display: flex; flex-direction: column; gap: 4px; min-width: 190px; }
+    .dre-f label { font-size: 11px; font-weight: 700; color: var(--muted-foreground); text-transform: uppercase; letter-spacing: .04em; }
+    .dre-f select { padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; font-size: 13px; background: var(--card); color: var(--foreground); }
+    .dre-subs { flex: 1 0 100%; order: 1; }
+    .dre-chips { display: flex; flex-wrap: wrap; gap: 5px; max-height: 240px; overflow-y: auto; }
+    .dre-chip { border: 1px solid var(--border); background: var(--card); color: var(--foreground); border-radius: 999px; font-size: 11.5px; padding: 3px 10px; cursor: pointer; }
+    .dre-chip.on { background: var(--primary); border-color: var(--primary); color: #fff; }
+    .dre-x { border: 0; background: none; color: #dc2626; font-size: 20px; line-height: 1; cursor: pointer; padding: 18px 4px 0; margin-left: auto; }
+</style>
+
+@code {
+    /// <summary>Formulario abierto. Null = nuevo, aun sin guardar.</summary>
+    [Parameter] public Guid? FormDefinitionId { get; set; }
+    /// <summary>Codigos de los formatos base que usan este formato como evolucion.</summary>
+    [Parameter] public IReadOnlyList<string> FormatosBase { get; set; } = Array.Empty<string>();
+
+    /// <summary>Usuario que guarda.</summary>
+    [Parameter, EditorRequired] public Func<Task<Guid>> Actor { get; set; } = null!;
+    /// <summary>Cambio la cantidad de documentos: la pagina repinta el boton.</summary>
+    [Parameter] public EventCallback OnCambio { get; set; }
+
+    /// <summary>Cuantos documentos exige el formulario abierto.</summary>
+    public int Cantidad => _abierto ? _antes.Count : _filas.Count;
+
+    private sealed class Fila
+    {
+        public Guid? Id { get; init; }
+        public Guid TipologiaId { get; set; }
+        public HashSet<Guid> Subcategorias { get; init; } = new();
+        public MomentoDocumentoRequerido Momento { get; set; }
+    }
+
+    private List<TipologiaArchivoDto> _tipologias = new();
+    private List<Fila> _filas = new();
+    private Guid? _cargado;
+    private List<Fila> _antes = new(); // copia para Cancelar
+    private string? _error;        // no se pudo leer: guardar borraria lo configurado
+    private string? _errorGuardar;
+    private bool _abierto;
+    private bool _guardando;
+    private bool _sinGuardar;      // renglones de un formulario nuevo, pendientes de que se guarde
+
+    protected override async Task OnInitializedAsync()
+    {
+        try { _tipologias = (await TipSvc.ListAsync()).ToList(); }
+        catch (Exception ex) { _error = "No se pudieron cargar las categorias: " + ex.Message; }
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (FormDefinitionId == _cargado) { return; }
+        await CargarAsync();
+    }
+
+    private async Task CargarAsync()
+    {
+        _cargado = FormDefinitionId;
+        _filas = new();
+        _error = null;
+        _sinGuardar = false;
+        if (FormDefinitionId is not Guid id) { return; }
+        try
+        {
+            var filas = await LeerAsync(id);
+            if (_cargado == id) { _filas = filas; } // si no, se abrio otro formulario mientras cargaba
+        }
+        catch (Exception ex) { _error = "No se pudieron cargar los documentos: " + ex.Message; }
+        await OnCambio.InvokeAsync();
+    }
+
+    public void Abrir()
+    {
+        _antes = _filas.Select(Copiar).ToList();
+        _errorGuardar = null;
+        _abierto = true;
+        StateHasChanged();
+    }
+
+    private void Cancelar()
+    {
+        _filas = _antes;
+        _abierto = false;
+    }
+
+    private async Task AceptarAsync()
+    {
+        _errorGuardar = null;
+        if (_filas.Any(f => f.TipologiaId == Guid.Empty)) { _errorGuardar = "Elige la categoria de cada documento."; return; }
+        if (FormDefinitionId is not Guid id) { _sinGuardar = true; }
+        else
+        {
+            _guardando = true;
+            try { await PersistirAsync(id, await Actor()); }
+            catch (Exception ex) { _errorGuardar = "No se pudo guardar: " + ex.Message; return; }
+            finally { _guardando = false; }
+        }
+        _abierto = false;
+        await OnCambio.InvokeAsync();
+    }
+
+    private static Fila Copiar(Fila f) => new() { Id = f.Id, TipologiaId = f.TipologiaId, Subcategorias = f.Subcategorias.ToHashSet(), Momento = f.Momento };
+
+    /// <summary>Vacia los renglones al empezar un formulario nuevo.</summary>
+    public void Limpiar() { _filas = new(); _cargado = null; _error = null; _sinGuardar = false; StateHasChanged(); }
+
+    /// <summary>Guarda los renglones que esperaban a que el formulario nuevo existiera. Si no hay, no hace nada.</summary>
+    public async Task GuardarPendientesAsync(Guid formDefinitionId, Guid actor)
+    {
+        if (!_sinGuardar) { return; }
+        _cargado = formDefinitionId; // el cambio de parametro no debe recargar y perder los renglones
+        await PersistirAsync(formDefinitionId, actor);
+        _sinGuardar = false;
+    }
+
+    private async Task PersistirAsync(Guid formDefinitionId, Guid actor)
+    {
+        await Svc.GuardarPorFormularioAsync(formDefinitionId,
+            _filas.Select(f => new GuardarDocumentoRequeridoRequest(f.Id, f.TipologiaId, f.Subcategorias.ToList(), f.Momento)).ToList(), actor);
+        _filas = await LeerAsync(formDefinitionId);
+    }
+
+    private async Task<List<Fila>> LeerAsync(Guid id) =>
+        (await Svc.ListarPorFormularioAsync(id)).Select(d => new Fila
+        {
+            Id = d.Id, TipologiaId = d.TipologiaArchivoId, Subcategorias = d.SubcategoriaIds.ToHashSet(), Momento = d.Momento,
+        }).ToList();
+
+    private IEnumerable<SubcategoriaArchivoDto> SubcatsDe(Fila f) =>
+        _tipologias.FirstOrDefault(t => t.Id == f.TipologiaId)?.Subcategorias
+            .Where(s => s.Activo || f.Subcategorias.Contains(s.Id)) ?? Enumerable.Empty<SubcategoriaArchivoDto>();
+
+    private void Agregar()
+    {
+        var firmas = _tipologias.FirstOrDefault(t => t.Activo && string.Equals(t.Nombre, "Lista de firmas", StringComparison.OrdinalIgnoreCase));
+        _filas.Add(new Fila { TipologiaId = _filas.Count == 0 && firmas is not null ? firmas.Id : Guid.Empty });
+    }
+
+    private static void CambiarCategoria(Fila f, ChangeEventArgs e)
+    {
+        f.TipologiaId = Guid.TryParse(e.Value?.ToString(), out var id) ? id : Guid.Empty;
+        f.Subcategorias.Clear(); // pertenecian a la categoria anterior
+    }
+
+    private static void Alternar(Fila f, Guid sub)
+    {
+        if (!f.Subcategorias.Remove(sub)) { f.Subcategorias.Add(sub); }
+    }
+}

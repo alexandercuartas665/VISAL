@@ -19,20 +19,31 @@ public sealed class RdaReintentoWorker : BackgroundService
 {
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<RdaReintentoWorker> _log;
+    private readonly IWorkersExternosFeature _externos;
     // Cadencia del chequeo. El intervalo real por evento lo controla la config del tenant
     // (ReintentoIntervaloMin); este loop solo despierta a mirar quien ya cumplio su espera.
     private static readonly TimeSpan LoopDelay = TimeSpan.FromMinutes(2);
 
-    public RdaReintentoWorker(IServiceScopeFactory scopeFactory, ILogger<RdaReintentoWorker> log)
+    /// <summary>Espera antes del primer ciclo (los tests la ponen en cero).</summary>
+    public TimeSpan EsperaInicial { get; init; } = TimeSpan.FromSeconds(45);
+
+    public RdaReintentoWorker(IServiceScopeFactory scopeFactory, ILogger<RdaReintentoWorker> log, IWorkersExternosFeature externos)
     {
         _scopeFactory = scopeFactory;
         _log = log;
+        _externos = externos;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        _log.LogInformation("RdaReintentoWorker arrancado.");
-        try { await Task.Delay(TimeSpan.FromSeconds(45), stoppingToken); } catch { return; }
+        // IMP-123: en un VISAL local no debe correr (efectos reales fuera de VISAL).
+        if (!_externos.Habilitados)
+        {
+            _log.LogWarning("RdaReintentoWorker: APAGADO ({Origen}).", _externos.Origen);
+            return;
+        }
+        _log.LogInformation("RdaReintentoWorker: ENCENDIDO ({Origen}).", _externos.Origen);
+        try { await Task.Delay(EsperaInicial, stoppingToken); } catch { return; }
 
         while (!stoppingToken.IsCancellationRequested)
         {

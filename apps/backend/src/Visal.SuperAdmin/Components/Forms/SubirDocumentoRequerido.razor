@@ -1,0 +1,106 @@
+@using Microsoft.AspNetCore.Components.Forms
+@using Visal.Application.Tenancy
+@inject INotaMedicaService NotaSvc
+@inject ITipologiaArchivoService TipSvc
+@inject IWebHostEnvironment Env
+
+@*
+   IMP-122: sube un documento exigido (ej. "Lista de firmas") a una historia, con la categoria ya
+   puesta. Si el formulario acepta varias subcategorias, se elige una antes de subir.
+*@
+
+<div class="sdr">
+    @if (_opciones.Count > 1)
+    {
+        <select class="form-select form-select-sm sdr-sub" @bind="_subcategoria" disabled="@_subiendo" aria-label="Subcategoria">
+            <option value="">-- Elige la subcategoria --</option>
+            @foreach (var s in _opciones)
+            {
+                <option value="@s">@s</option>
+            }
+        </select>
+    }
+    <label class="sdr-btn @(PuedeSubir ? "" : "sdr-off")" title="@(PuedeSubir ? "PDF o imagen, maximo 20 MB" : "Elige primero la subcategoria")">
+        @(_subiendo ? "Subiendo..." : "Subir archivo")
+        <InputFile OnChange="OnFileAsync" accept="@string.Join(",", Extensiones)" disabled="@(!PuedeSubir)" class="sdr-file" />
+    </label>
+</div>
+@if (_error is not null) { <div class="sdr-err">@_error</div> }
+
+<style>
+    .sdr { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    .sdr-sub { width: auto; max-width: 260px; font-size: 12px; }
+    .sdr-btn { display: inline-flex; align-items: center; background: #1565c0; color: #fff; font-size: 12px; font-weight: 600; border-radius: 6px; padding: 5px 12px; cursor: pointer; margin: 0; white-space: nowrap; }
+    .sdr-btn:hover { background: #0d47a1; }
+    .sdr-off { background: #94a3b8; cursor: not-allowed; }
+    .sdr-off:hover { background: #94a3b8; }
+    .sdr-file { display: none; }
+    .sdr-err { color: #b91c1c; font-size: 12px; margin-top: 4px; }
+</style>
+
+@code {
+    private static readonly string[] Extensiones = { ".pdf", ".png", ".jpg", ".jpeg", ".webp" };
+    private const long MaxBytes = 20L * 1024 * 1024;
+
+    [Parameter, EditorRequired] public Guid HistoriaClinicaId { get; set; }
+    [Parameter, EditorRequired] public Guid PacienteId { get; set; }
+    [Parameter, EditorRequired] public string Categoria { get; set; } = "";
+    /// <summary>Subcategorias validas. Vacio = cualquiera (se ofrecen las de la categoria, opcionales).</summary>
+    [Parameter] public IReadOnlyList<string> Subcategorias { get; set; } = Array.Empty<string>();
+    [Parameter] public EventCallback OnSubido { get; set; }
+
+    private IReadOnlyList<string> _opciones = Array.Empty<string>();
+    private string _subcategoria = "";
+    private bool _subiendo;
+    private string? _error;
+
+    // La subcategoria solo es obligatoria cuando el formulario la restringe.
+    private bool PuedeSubir => !_subiendo && (Subcategorias.Count == 0 || _subcategoria.Length > 0);
+
+    protected override async Task OnInitializedAsync()
+    {
+        _opciones = Subcategorias;
+        if (Subcategorias.Count == 1) { _subcategoria = Subcategorias[0]; }
+        if (Subcategorias.Count > 0) { return; }
+        try
+        {
+            var tip = (await TipSvc.ListAsync(soloActivos: true)).FirstOrDefault(t => t.Nombre == Categoria);
+            _opciones = tip?.Subcategorias.Select(s => s.Nombre).ToList() ?? (IReadOnlyList<string>)Array.Empty<string>();
+        }
+        catch { /* la subcategoria es opcional aqui: se puede subir sin ella */ }
+    }
+
+    private async Task OnFileAsync(InputFileChangeEventArgs e)
+    {
+        _error = null;
+        var f = e.File;
+        var ext = Path.GetExtension(f.Name).ToLowerInvariant();
+        if (!Extensiones.Contains(ext)) { _error = "Solo se aceptan archivos PDF o imagenes."; return; }
+        if (f.Size > MaxBytes) { _error = "El archivo pesa mas de 20 MB."; return; }
+
+        _subiendo = true;
+        var dir = Path.Combine(Env.WebRootPath, "uploads", "notas");
+        var nombre = $"{Guid.NewGuid()}{ext}";
+        var ruta = Path.Combine(dir, nombre);
+        try
+        {
+            Directory.CreateDirectory(dir);
+            await using (var destino = File.Create(ruta))
+            await using (var origen = f.OpenReadStream(MaxBytes))
+            {
+                await origen.CopyToAsync(destino);
+            }
+            await NotaSvc.AdjuntarDocumentoHcAsync(new AdjuntarDocumentoHcRequest(
+                HistoriaClinicaId, PacienteId, f.Name, $"/uploads/notas/{nombre}", f.ContentType, f.Size,
+                Categoria, Anotaciones: null, _subcategoria.Length == 0 ? null : _subcategoria), Guid.Empty);
+        }
+        catch (Exception ex)
+        {
+            try { File.Delete(ruta); } catch { /* el archivo a medias no queda registrado en la historia */ }
+            _error = "No se pudo subir el archivo: " + ex.Message;
+            return;
+        }
+        finally { _subiendo = false; }
+        await OnSubido.InvokeAsync();
+    }
+}

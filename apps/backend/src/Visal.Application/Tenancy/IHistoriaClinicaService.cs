@@ -221,6 +221,11 @@ public interface IHistoriaClinicaService
     /// cuando la auditoria al cerrar no alcanzo a terminar y debe seguir en segundo plano.</summary>
     Task<bool> CerrarAsync(Guid id, string valoresJson, Guid actor, PreRevisionAlCerrar preRevision, CancellationToken ct = default);
 
+    /// <summary>IMP-122: igual que el anterior; <paramref name="motivoSinDocumentos"/> permite cerrar sin los
+    /// documentos que exige el formulario si el usuario tiene el permiso de excepcion. Sin motivo o sin
+    /// permiso lanza <see cref="CierreSinDocumentosException"/>.</summary>
+    Task<bool> CerrarAsync(Guid id, string valoresJson, Guid actor, PreRevisionAlCerrar preRevision, string? motivoSinDocumentos, CancellationToken ct = default);
+
     /// <summary>Evalua el control de fecha de atencion de la HC (lee su FechaAtencion persistida).
     /// Lo llama la UI tras cada autoguardado para pedir el token cuando la fecha se sale del limite.
     /// <paramref name="actor"/> (opcional): si tiene el permiso historias.sin-control-cierre (o es

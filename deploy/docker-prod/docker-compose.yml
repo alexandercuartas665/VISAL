@@ -38,6 +38,8 @@ services:
       # IMP-106: interruptor de Urgencias (Capa 8) por entorno. APAGADO por defecto (PROD). PRUEBAS lo enciende en
       # /opt/visal/docker-compose.override.yml (este compose no se sube al servidor). Ver README seccion 6.
       VISAL_URGENCIAS_HABILITADO: "${VISAL_URGENCIAS_HABILITADO:-false}"
+      # IMP-123: alertas de WhatsApp, reintentos RDA y buzones de correo. Vacio = ENCENDIDOS (Production).
+      VISAL_WORKERS_EXTERNOS_HABILITADOS: "${VISAL_WORKERS_EXTERNOS_HABILITADOS:-}"
       # Confianza al proxy global (TLS terminado afuera).
       ASPNETCORE_FORWARDEDHEADERS_ENABLED: "true"
       # Zona horaria del contenedor: sin esta variable Linux corre en UTC y

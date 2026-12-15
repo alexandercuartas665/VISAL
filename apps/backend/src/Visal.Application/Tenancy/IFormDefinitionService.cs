@@ -9,7 +9,8 @@ public sealed record FormDefinitionDto(
     string? Tipo,
     bool Activo,
     DateTimeOffset? UpdatedAt,
-    string? CodigoSecundario = null);
+    string? CodigoSecundario = null,
+    string? FormatoEvolucionCodigo = null);
 
 /// <summary>Detalle completo (incluye el esquema JSON del disenador y las rutas de prefill).</summary>
 public sealed record FormDefinitionDetailDto(

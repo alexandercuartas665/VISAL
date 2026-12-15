@@ -25,6 +25,10 @@ public static class PermisosUsuario
     /// bloqueado en /config/tipos-servicio. Owner/Admin/rol Administrador lo tienen implicito.</summary>
     public const string DescartarBloqueado = "historias.descartar-bloqueado";
 
+    /// <summary>IMP-122: cerrar una HC sin el documento que exige su formulario (ej. la lista de
+    /// firmas), escribiendo el motivo. Owner/Admin lo tienen implicito.</summary>
+    public const string CerrarSinFirmas = "historias.cerrar-sin-firmas";
+
     /// <summary>
     /// True si el usuario tiene el permiso <paramref name="modulo"/> (Ver) en su rol, o es
     /// Owner/Admin del tenant. Usuario sin fila en tenant_users (super admin de plataforma o

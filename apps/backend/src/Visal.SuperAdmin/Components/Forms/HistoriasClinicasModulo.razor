@@ -23,6 +23,7 @@
 @inject IEscalaService EscSvc
 @inject IDocumentoHcService DocSvc
 @inject INotaMedicaService NotaSvc
+@inject IDocumentosRequeridosService DocReqSvc
 @inject IHcMenuConfigService MenuHcSvc
 @inject IFirmaResolverService FirmaResolverSvc
 @inject IWebHostEnvironment Env
@@ -1253,6 +1254,58 @@
     .aud-fb-box textarea { width:100%; min-height:70px; font-size:12.5px; border:1px solid #cbd5e1; border-radius:6px; padding:6px 8px; }
     .aud-fb-box-act { display:flex; justify-content:flex-end; gap:6px; margin-top:6px; }
 </style>
+
+@* ===== IMP-122: documentos que exige el formulario para cerrar (lista de firmas) ===== *@
+@if (_docShow && _docHc is HistoriaRow hcDoc && PacienteActivo is PacienteAsignacionDto pacDoc)
+{
+    <div class="aud-backdrop"></div>
+    <div class="aud-modal" role="dialog" aria-modal="true" aria-labelledby="doc-req-tit">
+        <div class="aud-head aud-head-warn">
+            <div>
+                <div class="aud-title" id="doc-req-tit">@(_docFaltan.Count == 0 ? "Documento cargado" : "Falta un documento para cerrar la historia")</div>
+                <div class="aud-sub">Lo que escribiste ya quedo guardado. La historia sigue abierta.</div>
+            </div>
+        </div>
+        <div class="aud-body">
+            @foreach (var d in _docFaltan)
+            {
+                <div class="aud-nota" @key="d.RequisitoId">
+                    <b>@d.Categoria</b>
+                    <div class="aud-sub">@MomentoDocTexto(d.Momento)</div>
+                    @if (d.ArchivosOtraSubcategoria > 0)
+                    {
+                        <div class="aud-fb-err">Ya hay @d.ArchivosOtraSubcategoria archivo(s) de esta categoria, pero sin una subcategoria valida para este formulario.</div>
+                    }
+                    <div style="margin-top:8px;">
+                        <SubirDocumentoRequerido HistoriaClinicaId="hcDoc.Id" PacienteId="pacDoc.Id" Categoria="@d.Categoria"
+                                                 Subcategorias="@d.Subcategorias" OnSubido="OnDocumentoSubidoAsync" />
+                    </div>
+                </div>
+            }
+            @if (_docFaltan.Count == 0)
+            {
+                <div class="aud-nota">Ya puedes continuar con el cierre de la historia.</div>
+            }
+            else if (_docPuedeSin)
+            {
+                <label class="aud-lbl" for="doc-req-motivo">Tienes permiso para cerrar sin el documento. Escribe el motivo:</label>
+                <textarea id="doc-req-motivo" class="aud-sol-txt" @bind="_docMotivoTxt" @bind:event="oninput" maxlength="500"></textarea>
+            }
+            @if (_docError is not null) { <div class="aud-fb-err">@_docError</div> }
+        </div>
+        <div class="aud-foot">
+            <button class="btn btn-outline-secondary btn-sm" @onclick="CancelarDocumentos">Volver a la historia</button>
+            @if (_docFaltan.Count == 0)
+            {
+                <button class="btn btn-primary btn-sm" @onclick="ContinuarCierreAsync">Continuar con el cierre</button>
+            }
+            else if (_docPuedeSin)
+            {
+                <button class="btn btn-outline-danger btn-sm" disabled="@string.IsNullOrWhiteSpace(_docMotivoTxt)" @onclick="CerrarSinDocumentoAsync">Cerrar sin el documento</button>
+            }
+        </div>
+    </div>
+}
 
 @* ===== Auditoria IA al cerrar ("Guardar definitivamente") ===== *@
 @if (_audShow)
@@ -3551,6 +3604,8 @@
                 return;
             }
         }
+        // IMP-122: documentos exigidos por el formulario en esta sesion. Tambien antes de la auditoria IA.
+        if (_historiaSel is HistoriaRow hDoc && await PedirDocumentosAsync(hDoc)) { return; }
         // IMP-71: si el coordinador aprobo con una observacion que aun no ha visto, mostrarla primero
         // ("Entendido, continuar" vuelve a entrar aqui y sigue con el cierre).
         if (_historiaSel is HistoriaRow hObs && await MostrarObsNuevasAsync(hObs.Id, Cerrar)) { return; }
@@ -3596,8 +3651,10 @@
 
             try
             {
-                await HcSvc.CerrarAsync(h.Id, SerializeValores(_valores), await ResolverActorAsync());
+                await HcSvc.CerrarAsync(h.Id, SerializeValores(_valores), await ResolverActorAsync(),
+                    Visal.Application.Tenancy.PreRevisionAlCerrar.SegunPolitica, MotivoSinDocumento(h.Id));
             }
+            catch (CierreSinDocumentosException ex) { await AvisarFaltaDocumentoAsync(h, ex); return; }
             catch (Visal.Application.Tenancy.CierreRequiereAutorizacionException ex)
             {
                 // La fecha de atencion excede el limite y no hay autorizacion: pedir token
@@ -3617,8 +3674,82 @@
         LimpiarTrasCierre();
     }
 
+    // ---- IMP-122: documentos exigidos por el formulario (lista de firmas) ----
+    private bool _docShow;
+    private HistoriaRow? _docHc;
+    private IReadOnlyList<DocumentoFaltanteCierreDto> _docFaltan = Array.Empty<DocumentoFaltanteCierreDto>();
+    private bool _docPuedeSin;
+    private string _docMotivoTxt = "";
+    private string? _docError;
+    // Motivo ya aceptado para cerrar ESTA historia sin el documento (sobrevive a la auditoria IA y al token).
+    private (Guid HcId, string Motivo)? _docMotivo;
+
+    private string? MotivoSinDocumento(Guid hcId) => _docMotivo is { } m && m.HcId == hcId ? m.Motivo : null;
+
+    private static string MomentoDocTexto(Visal.Domain.Entities.MomentoDocumentoRequerido m) => m switch
+    {
+        Visal.Domain.Entities.MomentoDocumentoRequerido.CadaSesion => "Se exige en cada sesion.",
+        Visal.Domain.Entities.MomentoDocumentoRequerido.PrimeraSesion => "Se exige en la primera sesion.",
+        _ => "Con esta sesion terminas el servicio: sube el documento firmado.",
+    };
+
+    /// <summary>Si falta un documento para cerrar, guarda lo escrito y abre la ventana para subirlo.
+    /// Devuelve true si el cierre debe esperar.</summary>
+    private async Task<bool> PedirDocumentosAsync(HistoriaRow h)
+    {
+        if (MotivoSinDocumento(h.Id) is not null) { return false; }
+        IReadOnlyList<DocumentoFaltanteCierreDto> faltan;
+        try { faltan = await DocReqSvc.FaltantesAlCerrarAsync(h.Id); }
+        catch (Exception ex)
+        {
+            // CerrarAsync vuelve a validar en el servidor: aqui no se deja pasar nada.
+            Log.LogWarning(ex, "No se pudieron validar los documentos exigidos al cerrar");
+            return false;
+        }
+        if (faltan.Count == 0) { return false; }
+        _docHc = h; _docFaltan = faltan; _docMotivoTxt = ""; _docError = null;
+        _docPuedeSin = await DocReqSvc.PuedeCerrarSinDocumentosAsync(await ResolverActorAsync());
+        _autosaveCts?.Cancel();
+        await HcSvc.GuardarValoresAsync(h.Id, SerializeValores(_valores), Guid.Empty);
+        _docShow = true;
+        return true;
+    }
+
+    /// <summary>El servidor rechazo el cierre por un documento (p. ej. lo borraron en otra pestana).</summary>
+    private async Task AvisarFaltaDocumentoAsync(HistoriaRow h, CierreSinDocumentosException ex)
+    {
+        _docMotivo = null;
+        _audShow = false; _audCerrando = false; _audFase = "";
+        if (!await PedirDocumentosAsync(h)) { await JS.InvokeVoidAsync("alert", ex.Message); }
+        StateHasChanged();
+    }
+
+    private async Task OnDocumentoSubidoAsync()
+    {
+        if (_docHc is not HistoriaRow h) { return; }
+        _docExtCount++;
+        try { _docFaltan = await DocReqSvc.FaltantesAlCerrarAsync(h.Id); }
+        catch (Exception ex) { _docError = "El archivo se subio, pero no se pudo comprobar: " + ex.Message; }
+    }
+
+    private void CancelarDocumentos() { _docShow = false; _docHc = null; }
+
+    private async Task ContinuarCierreAsync()
+    {
+        CancelarDocumentos();
+        await Cerrar();
+    }
+
+    private async Task CerrarSinDocumentoAsync()
+    {
+        if (_docHc is not HistoriaRow h || string.IsNullOrWhiteSpace(_docMotivoTxt)) { return; }
+        _docMotivo = (h.Id, _docMotivoTxt.Trim());
+        await ContinuarCierreAsync();
+    }
+
     private void LimpiarTrasCierre()
     {
+        _docMotivo = null;
         _schemaActual = null; _valores = new();
         _imprimirMsg = null;
         _saveStatus = "limpio";
@@ -4000,8 +4131,9 @@
         try
         {
             await HcSvc.CerrarAsync(h.Id, SerializeValores(_valores), actor,
-                Visal.Application.Tenancy.PreRevisionAlCerrar.Omitir);
+                Visal.Application.Tenancy.PreRevisionAlCerrar.Omitir, MotivoSinDocumento(h.Id));
         }
+        catch (CierreSinDocumentosException ex) { await AvisarFaltaDocumentoAsync(h, ex); return; }
         catch (Visal.Application.Tenancy.CierreRequiereAutorizacionException ex)
         {
             // El token de fecha se pide igual que hoy; la auditoria queda guardada para reusarla.
@@ -4033,7 +4165,8 @@
     {
         if (_audHc is not HistoriaRow h) { _audShow = false; return; }
         var actor = await ResolverActorAsync();
-        try { await HcSvc.CerrarAsync(h.Id, SerializeValores(_valores), actor, modo); }
+        try { await HcSvc.CerrarAsync(h.Id, SerializeValores(_valores), actor, modo, MotivoSinDocumento(h.Id)); }
+        catch (CierreSinDocumentosException ex) { await AvisarFaltaDocumentoAsync(h, ex); return; }
         catch (Visal.Application.Tenancy.CierreRequiereAutorizacionException ex)
         {
             _audShow = false;

@@ -18,31 +18,21 @@ public sealed class AtencionProfesionalService(
     public async Task<IReadOnlyList<MiServicioAsignadoDto>> GetMisServiciosAsync(Guid platformUserId, bool incluirCompletados = true, CancellationToken ct = default)
     {
         using var db = dbFactory.Create();
-        // Datos del usuario logueado: nivel de tenant (Owner/Advisor) + Rol con permisos.
-        var tu = await db.TenantUsers.AsNoTracking()
-            .FirstOrDefaultAsync(u => u.PlatformUserId == platformUserId, ct);
-        if (tu is null) { return Array.Empty<MiServicioAsignadoDto>(); }
-
-        // Admin = TenantRole.Owner o Rol.Nombre en {"Administrador","Profesional Administrativo"}.
-        // Los admin ven TODOS los turnos del tenant (vista supervisora); los demas
-        // (especialistas de campo) ven solo lo coordinado a su propio profesional vinculado.
-        // "Profesional Administrativo" es un rol operativo: el usuario tiene profesional_id
-        // (lo usa como firmante en HC) pero necesita ver todo, no solo lo suyo.
-        var rolNombre = tu.RolId is Guid rolId
-            ? await db.Roles.AsNoTracking().Where(r => r.Id == rolId).Select(r => r.Nombre).FirstOrDefaultAsync(ct)
-            : null;
-        var esAdmin = tu.TenantRole == TenantRole.Owner
-                    || string.Equals(rolNombre, "Administrador", StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(rolNombre, "Profesional Administrativo", StringComparison.OrdinalIgnoreCase);
+        // Que turnos ve el usuario: los admin todos (vista supervisora), el resto solo los de su
+        // profesional vinculado. Regla compartida con la deuda de firmas (IMP-122).
+        if (await AtencionAlcance.ResolverAsync(db, platformUserId, ct) is not AtencionAlcance alcance)
+        {
+            return Array.Empty<MiServicioAsignadoDto>();
+        }
 
         // Construimos la query base (filtrada por tenant via el global filter de EF).
         var turnosQ = db.AsignacionTurnos.AsNoTracking().AsQueryable();
         // Turnos anulados por un cierre de periodo: sesiones pendientes que ya no se atienden.
         turnosQ = turnosQ.Where(t => t.CierrePeriodoId == null);
-        if (!esAdmin)
+        if (!alcance.EsAdmin)
         {
             // Especialista: solo sus propios turnos. Sin profesional vinculado -> grid vacio.
-            if (tu.ProfesionalId is not Guid profId) { return Array.Empty<MiServicioAsignadoDto>(); }
+            if (alcance.ProfesionalId is not Guid profId) { return Array.Empty<MiServicioAsignadoDto>(); }
             turnosQ = turnosQ.Where(t => t.ProfesionalId == profId);
         }
 

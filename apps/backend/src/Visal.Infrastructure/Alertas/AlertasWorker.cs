@@ -19,20 +19,31 @@ public sealed class AlertasWorker : BackgroundService
 {
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<AlertasWorker> _log;
+    private readonly IWorkersExternosFeature _externos;
     private static readonly TimeSpan LoopDelay = TimeSpan.FromHours(1);
     private static readonly TimeSpan ColombiaOffset = TimeSpan.FromHours(-5);
     private DateOnly? _ultimoDiaCorrido;
 
-    public AlertasWorker(IServiceScopeFactory scopeFactory, ILogger<AlertasWorker> log)
+    /// <summary>Espera antes del primer ciclo (los tests la ponen en cero).</summary>
+    public TimeSpan EsperaInicial { get; init; } = TimeSpan.FromSeconds(30);
+
+    public AlertasWorker(IServiceScopeFactory scopeFactory, ILogger<AlertasWorker> log, IWorkersExternosFeature externos)
     {
         _scopeFactory = scopeFactory;
         _log = log;
+        _externos = externos;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        _log.LogInformation("AlertasWorker arrancado.");
-        try { await Task.Delay(TimeSpan.FromSeconds(30), stoppingToken); } catch { return; }
+        // IMP-123: en un VISAL local no debe correr (efectos reales fuera de VISAL).
+        if (!_externos.Habilitados)
+        {
+            _log.LogWarning("AlertasWorker: APAGADO ({Origen}).", _externos.Origen);
+            return;
+        }
+        _log.LogInformation("AlertasWorker: ENCENDIDO ({Origen}).", _externos.Origen);
+        try { await Task.Delay(EsperaInicial, stoppingToken); } catch { return; }
 
         while (!stoppingToken.IsCancellationRequested)
         {

@@ -95,8 +95,10 @@ Step "Arrancando Visal ESTABLE en http://localhost:$Port"
 $env:VISAL_DB_CONNECTION = $dbConn
 $env:ASPNETCORE_URLS = "http://localhost:$Port"
 $env:ASPNETCORE_ENVIRONMENT = $Environment
+# IMP-123: es un VISAL local sobre visal_dev; nunca debe enviar alertas, RDA ni leer buzones reales.
+$env:VISAL_WORKERS_EXTERNOS_HABILITADOS = "false"
 
-$cmd = "`$env:VISAL_DB_CONNECTION='$dbConn'; `$env:ASPNETCORE_URLS='http://localhost:$Port'; `$env:ASPNETCORE_ENVIRONMENT='$Environment'; & '$exe'"
+$cmd = "`$env:VISAL_DB_CONNECTION='$dbConn'; `$env:ASPNETCORE_URLS='http://localhost:$Port'; `$env:ASPNETCORE_ENVIRONMENT='$Environment'; `$env:VISAL_WORKERS_EXTERNOS_HABILITADOS='false'; & '$exe'"
 Start-Process -FilePath "pwsh" -ArgumentList "-NoExit","-Command", $cmd `
     -WorkingDirectory $stableDir -WindowStyle Minimized
 

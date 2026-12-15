@@ -5681,6 +5681,64 @@ namespace Visal.Infrastructure.Persistence.Migrations
                     b.ToTable("form_definition_snapshots", (string)null);
                 });
 
+            modelBuilder.Entity("Visal.Domain.Entities.FormDocumentoRequerido", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by");
+
+                    b.Property<Guid>("FormDefinitionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("form_definition_id");
+
+                    b.Property<int>("Momento")
+                        .HasColumnType("integer")
+                        .HasColumnName("momento");
+
+                    b.Property<string>("SubcategoriaIdsJson")
+                        .HasColumnType("text")
+                        .HasColumnName("subcategoria_ids_json");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<Guid>("TipologiaArchivoId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tipologia_archivo_id");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<Guid?>("UpdatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("updated_by");
+
+                    b.HasKey("Id")
+                        .HasName("pk_form_documentos_requeridos");
+
+                    b.HasIndex("FormDefinitionId")
+                        .HasDatabaseName("ix_form_documentos_requeridos_form_definition_id");
+
+                    b.HasIndex("TipologiaArchivoId")
+                        .HasDatabaseName("ix_form_documentos_requeridos_tipologia_archivo_id");
+
+                    b.HasIndex("TenantId", "FormDefinitionId")
+                        .HasDatabaseName("ix_form_documentos_requeridos_tenant_id_form_definition_id");
+
+                    b.ToTable("form_documentos_requeridos", (string)null);
+                });
+
             modelBuilder.Entity("Visal.Domain.Entities.FormWebhookEvent", b =>
                 {
                     b.Property<Guid>("Id")
@@ -16567,6 +16625,27 @@ namespace Visal.Infrastructure.Persistence.Migrations
                         .HasConstraintName("fk_form_definition_snapshots_form_definitions_form_definition_");
 
                     b.Navigation("FormDefinition");
+                });
+
+            modelBuilder.Entity("Visal.Domain.Entities.FormDocumentoRequerido", b =>
+                {
+                    b.HasOne("Visal.Domain.Entities.FormDefinition", "FormDefinition")
+                        .WithMany()
+                        .HasForeignKey("FormDefinitionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_form_documentos_requeridos_form_definitions_form_definition");
+
+                    b.HasOne("Visal.Domain.Entities.TipologiaArchivo", "TipologiaArchivo")
+                        .WithMany()
+                        .HasForeignKey("TipologiaArchivoId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_form_documentos_requeridos_tipologia_archivos_tipologia_arc");
+
+                    b.Navigation("FormDefinition");
+
+                    b.Navigation("TipologiaArchivo");
                 });
 
             modelBuilder.Entity("Visal.Domain.Entities.HistoriaClinica", b =>

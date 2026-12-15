@@ -1,0 +1,182 @@
+@using Visal.Application.Tenancy
+@using Visal.Domain.Entities
+
+@*
+   IMP-122: pestana "Firmas pendientes" de Atencion. Muestra los documentos que exigen los
+   formularios (ej. lista de firmas) y faltan en el mes elegido, y permite subirlos a la historia.
+*@
+
+<div class="at-fbar">
+    <div class="at-fbar-search">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" /></svg>
+        <input placeholder="Buscar por documento, paciente, servicio o codigo..." @bind="_texto" @bind:event="oninput" />
+    </div>
+    <div class="at-fbar-sort">
+        <span class="at-fbar-sort-lbl">Mostrar:</span>
+        <select @bind="_ver">
+            <option value="debe">Debe (@Contar(EstadoDocumentoRequerido.Debe))</option>
+            <option value="visita">Firmar en esta visita (@Contar(EstadoDocumentoRequerido.EnEstaVisita))</option>
+            <option value="todas">Todas</option>
+        </select>
+    </div>
+    <div class="at-fbar-sort">
+        <span class="at-fbar-sort-lbl">Mes:</span>
+        <select value="@Mes" @onchange="e => MesChanged.InvokeAsync(e.Value?.ToString())">
+            @foreach (var m in Meses)
+            {
+                <option value="@m.Key">@m.Label</option>
+            }
+        </select>
+    </div>
+    @if (Profesionales.Count > 1)
+    {
+        <div class="at-fbar-sort">
+            <span class="at-fbar-sort-lbl">Profesional:</span>
+            <select @bind="_profesional">
+                <option value="">Todos</option>
+                @foreach (var p in Profesionales)
+                {
+                    <option value="@p.Id">@p.Nombre</option>
+                }
+            </select>
+        </div>
+    }
+</div>
+
+@if (Error is not null)
+{
+    <div class="ase-alert">@Error</div>
+}
+else if (Deuda is null)
+{
+    <div class="ase-empty">Cargando...</div>
+}
+else if (!Deuda.HayConfiguracion)
+{
+    <div class="ase-empty">
+        Ningun formulario exige documentos todavia. Se configura en <b>Formularios</b>, seccion
+        "Documentos que se deben anexar".
+    </div>
+}
+else
+{
+    var filas = Filtrar();
+    <div class="at-grid-h"><span>@Titulo (@filas.Count)</span></div>
+    @if (filas.Count == 0)
+    {
+        <div class="ase-empty">No hay nada pendiente con estos filtros.</div>
+    }
+    else
+    {
+        <div class="at-grid-wrap">
+            <table class="table table-sm at-tbl fp-tbl">
+                <thead>
+                    <tr>
+                        <th>Estado</th><th>Paciente</th><th>Servicio</th><th>Sesiones</th><th>Profesional</th>
+                        <th>Documento que falta</th><th>Dias</th><th>Historia</th><th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var d in filas.Take(_max))
+                    {
+                        <tr @key="(d.AsignacionId, d.ProfesionalId, d.Categoria, d.Momento, d.HistoriaClinicaId, d.Estado)">
+                            <td data-label="Estado">
+                                <span class="@ClaseEstado(d.Estado)">@(d.Estado == EstadoDocumentoRequerido.Debe ? "Debe" : "Firmar en esta visita")</span>
+                            </td>
+                            <td data-label="Paciente"><b>@d.NombrePaciente</b><br /><small>@d.TipoDocPaciente @d.NumeroDocPaciente</small></td>
+                            <td data-label="Servicio">@d.NombreServicio<br /><small>AS-@d.Consecutivo.ToString("000000")</small></td>
+                            <td data-label="Sesiones">
+                                @d.SesionesAtendidas de @d.SesionesTotal
+                                @if (d.ServicioIncompleto) { <br /><small class="fp-inc">Periodo terminado</small> }
+                            </td>
+                            <td data-label="Profesional">@d.NombreProfesional</td>
+                            <td data-label="Documento que falta">
+                                @d.Categoria
+                                @if (d.Subcategorias.Count > 0) { <br /><small>@string.Join(" / ", d.Subcategorias)</small> }
+                                @if (d.ArchivosOtraSubcategoria > 0)
+                                {
+                                    <br /><small class="fp-inc">Hay @d.ArchivosOtraSubcategoria archivo(s) de esta categoria sin una subcategoria valida</small>
+                                }
+                            </td>
+                            <td data-label="Dias">@(d.Dias?.ToString() ?? "-")</td>
+                            <td data-label="Historia">@(d.HistoriaConsecutivo is long c ? $"HC-{c:000000}" : "-")</td>
+                            <td>
+                                @if (d.Estado == EstadoDocumentoRequerido.Debe && d.HistoriaClinicaId is Guid hc)
+                                {
+                                    <SubirDocumentoRequerido HistoriaClinicaId="hc" PacienteId="@d.PacienteId" Categoria="@d.Categoria"
+                                                             Subcategorias="@d.Subcategorias" OnSubido="OnSubido" />
+                                }
+                                else if (d.Estado == EstadoDocumentoRequerido.EnEstaVisita)
+                                {
+                                    <small class="text-muted">Se sube al cerrar la historia</small>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        @if (filas.Count > _max)
+        {
+            <div class="at-pager">
+                <span>Mostrando @_max de @filas.Count</span>
+                <button class="btn btn-sm btn-outline-secondary" @onclick="() => _max += 100">Ver mas</button>
+            </div>
+        }
+    }
+}
+
+<style>
+    .fp-tbl td { vertical-align: middle; }
+    .fp-inc { color: #b45309; font-weight: 600; }
+</style>
+
+@code {
+    [Parameter] public DeudaDocumentosDto? Deuda { get; set; }
+    [Parameter] public string? Error { get; set; }
+    [Parameter] public string Mes { get; set; } = "";
+    [Parameter] public IReadOnlyList<(string Key, string Label)> Meses { get; set; } = Array.Empty<(string, string)>();
+    [Parameter] public EventCallback<string?> MesChanged { get; set; }
+    /// <summary>Se subio un archivo: el padre recarga la deuda.</summary>
+    [Parameter] public EventCallback OnSubido { get; set; }
+
+    private string _texto = "";
+    private string _ver = "debe";
+    private string _profesional = "";
+    private int _max = 100;
+
+    private string Titulo => _ver switch { "debe" => "DEBEN DOCUMENTO", "visita" => "FIRMAR EN ESTA VISITA", _ => "DOCUMENTOS PENDIENTES" };
+
+    private IReadOnlyList<(Guid Id, string Nombre)> Profesionales =>
+        (Deuda?.Pendientes ?? Array.Empty<DocumentoPendienteDto>())
+            .Select(d => (d.ProfesionalId, d.NombreProfesional)).Distinct().OrderBy(p => p.NombreProfesional).ToList();
+
+    private int Contar(EstadoDocumentoRequerido e) => Deuda?.Pendientes.Count(d => d.Estado == e) ?? 0;
+
+    private List<DocumentoPendienteDto> Filtrar()
+    {
+        var q = Deuda!.Pendientes.AsEnumerable();
+        if (_ver == "debe") { q = q.Where(d => d.Estado == EstadoDocumentoRequerido.Debe); }
+        if (_ver == "visita") { q = q.Where(d => d.Estado == EstadoDocumentoRequerido.EnEstaVisita); }
+        if (Guid.TryParse(_profesional, out var pid)) { q = q.Where(d => d.ProfesionalId == pid); }
+        var t = _texto.Trim();
+        if (t.Length > 0)
+        {
+            q = q.Where(d => d.NumeroDocPaciente.Contains(t, StringComparison.OrdinalIgnoreCase)
+                             || d.NombrePaciente.Contains(t, StringComparison.OrdinalIgnoreCase)
+                             || d.NombreServicio.Contains(t, StringComparison.OrdinalIgnoreCase)
+                             || $"AS-{d.Consecutivo:000000}".Contains(t, StringComparison.OrdinalIgnoreCase)
+                             || (d.HistoriaConsecutivo is long c && $"HC-{c:000000}".Contains(t, StringComparison.OrdinalIgnoreCase)));
+        }
+        return q.ToList();
+    }
+
+    /// <summary>Clase del chip de estado (compartida con la columna Firmas de la parrilla).</summary>
+    public static string ClaseEstado(EstadoDocumentoRequerido e) => "at-rv-chip " + e switch
+    {
+        EstadoDocumentoRequerido.Debe => "at-rv-rech",
+        EstadoDocumentoRequerido.EnEstaVisita => "at-rv-enrev",
+        EstadoDocumentoRequerido.Entregado => "at-rv-aprob",
+        _ => "at-rv-sinrev",
+    };
+}

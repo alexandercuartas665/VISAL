@@ -65,6 +65,8 @@
                 <InputFile id="fbImportJsonInput" OnChange="OnImportJsonFileAsync" accept=".json,application/json" style="display:none" />
                 <button class="fb-btn" @onclick="AutoEnlazarPacienteAsync" disabled="@(_busy || _currentId is null)"
                         title="Infiere mapeos prefill del modulo Paciente/HistoriaMedica/Firmas/Sistema/Contrato para los campos de este formulario segun su nombre y etiqueta. No sobrescribe mapeos existentes.">&#128279; Auto-enlazar Paciente</button>
+                <button class="fb-btn" @onclick="() => _docsEditor?.Abrir()"
+                        title="Documentos que se exigen al cerrar la historia (ej. lista de firmas)">&#128206; Documentos a anexar@(_docsEditor?.Cantidad > 0 ? $" ({_docsEditor.Cantidad})" : "")</button>
                 <button class="fb-btn" @onclick="NewForm">Nuevo</button>
                 <button class="fb-btn fb-btn-primary" @onclick="SaveAsync" disabled="@_busy">@(_busy ? "Guardando..." : "Guardar")</button>
             </div>
@@ -114,6 +116,10 @@
             <input type="checkbox" @bind="_activo" /> Activo
         </label>
     </div>
+
+    <!-- IMP-122: ventana de documentos exigidos (ej. lista de firmas); se abre desde la barra -->
+    <DocumentosRequeridosEditor @ref="_docsEditor" FormDefinitionId="_currentId" FormatosBase="FormatosBaseDeEste()"
+                                Actor="ActorAsync" OnCambio="StateHasChanged" />
 
     <!-- Body: paleta | lienzo | propiedades -->
     <div class="fb-body">
@@ -1474,8 +1480,16 @@
         _forms = (await FormsSvc.ListAsync()).ToList();
     }
 
+    private DocumentosRequeridosEditor? _docsEditor;
+
+    /// <summary>Formatos que usan el formulario abierto como su formato de evolucion.</summary>
+    private IReadOnlyList<string> FormatosBaseDeEste() => _currentId is null || string.IsNullOrWhiteSpace(_codigo)
+        ? Array.Empty<string>()
+        : _forms.Where(f => string.Equals(f.FormatoEvolucionCodigo?.Trim(), _codigo.Trim(), StringComparison.OrdinalIgnoreCase)).Select(f => f.Codigo).ToList();
+
     private void NewForm()
     {
+        _docsEditor?.Limpiar();
         _currentId = null;
         _codigo = ""; _codigoSecundario = null; _nombre = ""; _tipo = null; _version = null; _activo = true; _formatoEvolucionCodigo = null; _mesesPuente = null;
         _schema = new FormSchema();
@@ -2327,7 +2341,9 @@
                 _error = "No se pudo guardar (sin tenant activo o formulario no encontrado).";
                 return;
             }
+            // Antes de los documentos: si fallan, el formulario ya existe y reintentar no debe duplicarlo.
             _currentId = saved.Id;
+            if (_docsEditor is not null) { await _docsEditor.GuardarPendientesAsync(saved.Id, actor); }
             await LoadListAsync();
             _ok = $"Formulario \"{saved.Nombre}\" guardado.";
         }

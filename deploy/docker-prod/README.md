@@ -259,6 +259,13 @@ services:
 
 - En PROD (10.0.0.4) no se agrega nada: sin la variable, Urgencias queda apagado.
 
+### Envios externos automaticos (IMP-123)
+
+`VISAL_WORKERS_EXTERNOS_HABILITADOS` controla `AlertasWorker` (WhatsApp), `RdaReintentoWorker` (MinSalud) y
+`EmailIngestWorker` (buzones). Sin la variable: encendidos en el servidor (Production) y apagados en Development. `true` o
+`false` mandan sobre el entorno. Al arrancar, cada worker escribe en el log `ENCENDIDO` o `APAGADO` y el motivo. No afecta
+los envios que un usuario lanza a mano desde la pantalla.
+
 ### Permisos fail-closed y re-login unico (IMP-99, v0.230.1)
 
 - Desde v0.230.1 cada pagina de modulo se gatea con la misma clave y la misma regla del menu lateral, y la regla es

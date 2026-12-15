@@ -19,7 +19,8 @@ public sealed class HistoriaClinicaService(
     IAtencionOrdenService atencionOrden,
     IAutorizacionTokenService tokenSvc,
     IApplicationDbContextFactory dbFactory,
-    TimeProvider clock) : IHistoriaClinicaService
+    TimeProvider clock,
+    IDocumentosRequeridosService? docsRequeridos = null) : IHistoriaClinicaService
 {
     // Estabilizacion P0 (Ola 2 lecturas + Ola 4 escrituras): este servicio YA NO recibe un
     // IApplicationDbContext scoped del circuito. Cada metodo publico abre su propio contexto CORTO
@@ -746,7 +747,10 @@ public sealed class HistoriaClinicaService(
     public Task<bool> CerrarAsync(Guid id, string valoresJson, Guid actor, CancellationToken ct = default)
         => CerrarAsync(id, valoresJson, actor, PreRevisionAlCerrar.SegunPolitica, ct);
 
-    public async Task<bool> CerrarAsync(Guid id, string valoresJson, Guid actor, PreRevisionAlCerrar preRevision, CancellationToken ct = default)
+    public Task<bool> CerrarAsync(Guid id, string valoresJson, Guid actor, PreRevisionAlCerrar preRevision, CancellationToken ct = default)
+        => CerrarAsync(id, valoresJson, actor, preRevision, motivoSinDocumentos: null, ct);
+
+    public async Task<bool> CerrarAsync(Guid id, string valoresJson, Guid actor, PreRevisionAlCerrar preRevision, string? motivoSinDocumentos, CancellationToken ct = default)
     {
         using var db = dbFactory.Create();
         var e = await db.HistoriasClinicas.FirstOrDefaultAsync(h => h.Id == id, ct);
@@ -764,6 +768,17 @@ public sealed class HistoriaClinicaService(
         {
             var bloqueoOrden = await atencionOrden.ValidarCierreAsync(e.Id, actor, ct);
             if (bloqueoOrden is not null) { throw new CierreFueraDeOrdenException(bloqueoOrden.Motivo); }
+        }
+        // IMP-122: documentos que exige el formulario en esta sesion (ej. la lista de firmas). Sin ellos
+        // solo se cierra con el permiso de excepcion y un motivo.
+        var docsFaltan = docsRequeridos is null
+            ? Array.Empty<DocumentoFaltanteCierreDto>()
+            : await docsRequeridos.FaltantesAlCerrarAsync(e.Id, ct);
+        if (docsFaltan.Count > 0
+            && (string.IsNullOrWhiteSpace(motivoSinDocumentos) || !await docsRequeridos!.PuedeCerrarSinDocumentosAsync(actor, ct)))
+        {
+            throw new CierreSinDocumentosException(
+                $"No se puede cerrar la historia sin este documento: {string.Join(", ", docsFaltan.Select(d => d.Categoria).Distinct())}.");
         }
         var estadoPrev = e.Estado;
         // Safety net al Cerrar: si el cliente mando JSON nuevo lo enriquecemos
@@ -802,6 +817,13 @@ public sealed class HistoriaClinicaService(
             previousValue: new { estado = estadoPrev.ToString() },
             newValue: new { estado = e.Estado.ToString(), fechaCierre = e.FechaCierre, pacienteId = e.PacienteId, formDefinitionId = e.FormDefinitionId, especialista = e.EspecialistaNombre },
             tenantId: e.TenantId);
+        if (docsFaltan.Count > 0)
+        {
+            audit.Write(db, actor, "historia-clinica.cerrar-sin-documentos", nameof(HistoriaClinica), e.Id,
+                previousValue: null,
+                newValue: new { documentos = docsFaltan.Select(d => d.Categoria).ToArray() },
+                tenantId: e.TenantId, reason: motivoSinDocumentos!.Trim());
+        }
         // Persistir el nuevo estado ANTES del recalculo — el recalculo consulta
         // db.HistoriasClinicas para decidir si la sesion pasa a Completada; si
         // guardamos despues, la query lee el estado viejo (Abierta) y no marca

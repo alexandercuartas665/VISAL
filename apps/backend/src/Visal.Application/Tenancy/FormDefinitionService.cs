@@ -27,7 +27,7 @@ public sealed class FormDefinitionService : IFormDefinitionService
         return await db.FormDefinitions
             .AsNoTracking()
             .OrderBy(f => f.Nombre)
-            .Select(f => new FormDefinitionDto(f.Id, f.Codigo, f.Nombre, f.Version, f.Tipo, f.Activo, f.UpdatedAt, f.CodigoSecundario))
+            .Select(f => new FormDefinitionDto(f.Id, f.Codigo, f.Nombre, f.Version, f.Tipo, f.Activo, f.UpdatedAt, f.CodigoSecundario, f.FormatoEvolucionCodigo))
             .ToListAsync(cancellationToken);
     }
 

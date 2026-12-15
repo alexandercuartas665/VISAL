@@ -92,6 +92,11 @@ public static class DependencyInjection
         services.AddSingleton<Application.Common.IQrCodeGenerator, Rendering.QRCoderQrCodeGenerator>();
         services.AddSingleton<Application.Common.IPdfTextExtractor, Rendering.PdfPigTextExtractor>();
 
+        // IMP-123: los workers con efectos reales fuera de VISAL (EmailIngestWorker, AlertasWorker y RdaReintentoWorker)
+        // no corren en Development; VISAL_WORKERS_EXTERNOS_HABILITADOS=true|false manda sobre el entorno.
+        services.TryAddSingleton<IWorkersExternosFeature>(sp =>
+            WorkersExternosFeature.DesdeEntorno(sp.GetRequiredService<IHostEnvironment>().IsDevelopment()));
+
         // Ingesta de correos -> PQR: lector IMAP (MailKit) + poller en background (patron PreRevisionIaWorker).
         services.AddSingleton<Visal.Application.Tenancy.Email.IImapEmailReader, Email.MailKitImapReader>();
         services.AddSingleton<Visal.Application.Tenancy.Email.IPqrEmailReplySender, Email.MailKitPqrReplySender>();

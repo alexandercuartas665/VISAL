@@ -105,6 +105,7 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
     public DbSet<HistoriaClinicaRemision> HistoriaClinicaRemisiones => Set<HistoriaClinicaRemision>();
     public DbSet<AsistenteChatMensaje> AsistenteChatMensajes => Set<AsistenteChatMensaje>();
     public DbSet<RelacionFormulario> RelacionesFormulario => Set<RelacionFormulario>();
+    public DbSet<FormDocumentoRequerido> FormDocumentosRequeridos => Set<FormDocumentoRequerido>();
     public DbSet<HistoriaClinicaEscala> HistoriaClinicaEscalas => Set<HistoriaClinicaEscala>();
     public DbSet<HistoriaClinicaDocumento> HistoriaClinicaDocumentos => Set<HistoriaClinicaDocumento>();
     public DbSet<Medicamento> Medicamentos => Set<Medicamento>();
@@ -958,6 +959,17 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
                 .OnDelete(DeleteBehavior.Restrict);
             // No se permite el mismo par (origen, destino) duplicado dentro del tenant.
             b.HasIndex(x => new { x.TenantId, x.FormularioOrigenId, x.FormularioDestinoId }).IsUnique();
+        });
+
+        // IMP-122: documentos que un formulario exige anexar (ej. "Lista de firmas").
+        modelBuilder.Entity<FormDocumentoRequerido>(b =>
+        {
+            b.ToTable("form_documentos_requeridos");
+            b.HasOne(x => x.FormDefinition).WithMany().HasForeignKey(x => x.FormDefinitionId)
+                .OnDelete(DeleteBehavior.Cascade);
+            b.HasOne(x => x.TipologiaArchivo).WithMany().HasForeignKey(x => x.TipologiaArchivoId)
+                .OnDelete(DeleteBehavior.Restrict);
+            b.HasIndex(x => new { x.TenantId, x.FormDefinitionId });
         });
 
         modelBuilder.Entity<HistoriaClinicaEscala>(b =>

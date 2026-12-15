@@ -18,19 +18,30 @@ public sealed class EmailIngestWorker : BackgroundService
 {
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<EmailIngestWorker> _log;
+    private readonly IWorkersExternosFeature _externos;
     private static readonly TimeSpan LoopDelay = TimeSpan.FromSeconds(60);
 
-    public EmailIngestWorker(IServiceScopeFactory scopeFactory, ILogger<EmailIngestWorker> log)
+    /// <summary>Espera antes del primer ciclo (los tests la ponen en cero).</summary>
+    public TimeSpan EsperaInicial { get; init; } = TimeSpan.FromSeconds(25);
+
+    public EmailIngestWorker(IServiceScopeFactory scopeFactory, ILogger<EmailIngestWorker> log, IWorkersExternosFeature externos)
     {
         _scopeFactory = scopeFactory;
         _log = log;
+        _externos = externos;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        _log.LogInformation("EmailIngestWorker arrancado.");
+        // IMP-123: en un VISAL local no debe correr (efectos reales fuera de VISAL).
+        if (!_externos.Habilitados)
+        {
+            _log.LogWarning("EmailIngestWorker: APAGADO ({Origen}).", _externos.Origen);
+            return;
+        }
+        _log.LogInformation("EmailIngestWorker: ENCENDIDO ({Origen}).", _externos.Origen);
         // Pequeña espera inicial para no competir con las migraciones del arranque.
-        try { await Task.Delay(TimeSpan.FromSeconds(25), stoppingToken); } catch { return; }
+        try { await Task.Delay(EsperaInicial, stoppingToken); } catch { return; }
 
         while (!stoppingToken.IsCancellationRequested)
         {

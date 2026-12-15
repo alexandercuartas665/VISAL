@@ -382,7 +382,10 @@ public sealed record AsignacionItemRequest(
     // la HC. Requerido en servicio nuevo — el UI /asignacion valida bloqueante.
     string? RipsViaIngresoCodigo = null,
     string? RipsViaIngresoNombre = null,
-    string? NumeroSiniestro = null);
+    string? NumeroSiniestro = null,
+    // IMP-121: servicio fuera de la definicion del paquete agregado a su lote. Exige
+    // PaqueteInstanciaId/PaqueteCodigo y nunca lleva PaqueteValorPactado.
+    bool EsAdicionalPaquete = false);
 
 public sealed record CrearLoteRequest(
     Guid PacienteId, string ContratoCodigo, string Sucursal,

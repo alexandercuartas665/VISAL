@@ -1459,6 +1459,12 @@ namespace Visal.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("episodio_id");
 
+                    b.Property<bool>("EsAdicionalPaquete")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("es_adicional_paquete");
+
                     b.Property<bool>("EsFolio")
                         .HasColumnType("boolean")
                         .HasColumnName("es_folio");

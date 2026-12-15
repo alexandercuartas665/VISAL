@@ -150,6 +150,18 @@
                             <strong>Observacion del paquete:</strong> @pkgSel.Observacion
                         </div>
                     }
+                    @if (!string.IsNullOrEmpty(_paqueteSel))
+                    {
+                        @* IMP-121: servicio adicional fuera de la definicion del paquete. *@
+                        <label class="asg-adic-toggle" title="Muestra los servicios del contrato que NO estan en el paquete; el que agregues entra al lote del paquete marcado como adicional">
+                            <input type="checkbox" checked="@_adicionalPaquete" @onchange="OnAdicionalChanged" />
+                            Agregar servicio adicional (fuera del paquete)
+                        </label>
+                        @if (_adicionalPaquete)
+                        {
+                            <div class="asg-adic-hint">Lista: servicios del contrato que no son del paquete @ServicioCodigo.Mostrar(_paqueteSel) (de otros paquetes o sueltos). Se suman a su lote sin valor pactado y se marcan como <strong>Adicional</strong>.</div>
+                        }
+                    }
                 </div>
                 <div class="ase-f ase-f-full">
                     <label>Busqueda por servicio</label>
@@ -303,12 +315,16 @@
                 @if (_carrito.Count == 0) { <div class="ase-empty">Sin servicios en el lote.</div> }
                 @foreach (var c in _carrito)
                 {
-                    <div class="asg-cart-row @(c.PaqueteInstanciaId is null ? "" : "asg-cart-pkg")">
+                    <div class="asg-cart-row @(c.PaqueteInstanciaId is null ? "" : c.EsAdicionalPaquete ? "asg-cart-adic" : "asg-cart-pkg")">
                         <input type="checkbox" @bind="c.Seleccionado" />
                         <div class="asg-cart-info">
                             <div class="asg-cart-nm">
                                 @c.NombreServicio
-                                @if (c.PaqueteCodigo is not null)
+                                @if (c.PaqueteCodigo is not null && c.EsAdicionalPaquete)
+                                {
+                                    <span class="asg-adic-badge" title="Servicio adicional (fuera del paquete) sumado al lote del paquete @c.PaqueteCodigo">Adicional al paquete @ServicioCodigo.Mostrar(c.PaqueteCodigo)</span>
+                                }
+                                else if (c.PaqueteCodigo is not null)
                                 {
                                     <span class="asg-pkg-badge" title="Servicio del paquete @c.PaqueteCodigo">Paquete @ServicioCodigo.Mostrar(c.PaqueteCodigo)</span>
                                 }
@@ -1032,6 +1048,15 @@ else
        opacidad reducida — se ven pero se entiende que no se van a persistir. */
     .asg-cart-row.asg-cart-pkg { border-color: #93c5fd; background: #eff6ff; }
     .asg-cart-row.asg-cart-opt { opacity: .55; }
+    /* IMP-121: servicio adicional (fuera del paquete) sumado al lote del paquete. */
+    .asg-cart-row.asg-cart-adic { border-color: #f59e0b; border-left-width: 4px; background: #fffbeb; }
+    .asg-adic-badge { display: inline-block; margin-left: 8px; padding: 1px 8px;
+                      background: #fde68a; color: #92400e; border-radius: 999px;
+                      font-size: 10.5px; font-weight: 700; letter-spacing: .03em; }
+    .asg-adic-toggle { display: flex; align-items: center; gap: 6px; margin-top: 8px;
+                       font-size: 12.5px; font-weight: 600; color: #92400e; cursor: pointer; }
+    .asg-adic-hint { margin-top: 4px; padding: 6px 10px; border-radius: 6px; font-size: 12px;
+                     background: #fffbeb; border: 1px solid #fcd34d; color: #78350f; }
     .asg-pkg-badge { display: inline-block; margin-left: 8px; padding: 1px 8px;
                      background: #dbeafe; color: #1e40af; border-radius: 999px;
                      font-size: 10.5px; font-weight: 700; letter-spacing: .03em; }
@@ -1127,6 +1152,9 @@ else
     private string _filtroSvc = "";
     // Codigo de paquete seleccionado en el filtro (vacio = todos los paquetes).
     private string _paqueteSel = "";
+    // IMP-121: con paquete elegido, la grilla muestra los servicios FUERA del paquete
+    // y el que se agregue entra a su lote marcado como adicional.
+    private bool _adicionalPaquete;
     // Paquetes disponibles en el contrato actual (derivados de los servicios cargados).
     private List<PaqueteDto> _paquetesDisponibles = new();
     // Sentinel para la opcion "TODOS" del selector de modulo. No colisiona con
@@ -1148,9 +1176,14 @@ else
                 // - Sin paquete elegido "(todos)": ocultamos los servicios que estan
                 //   dentro de algun paquete — se usa la seleccion explicita del paquete
                 //   para atraerlos. Asi la lista "suelta" queda limpia.
+                // - IMP-121: paquete elegido + "servicio adicional": todo lo del contrato que
+                //   NO es de ese paquete (otros paquetes y sueltos; en prod los contratos de
+                //   paquetes no tienen sueltos), para sumarlo al lote del paquete elegido.
                 .Where(s => string.IsNullOrEmpty(_paqueteSel)
                     ? string.IsNullOrEmpty(s.PaqueteCodigo)
-                    : s.PaqueteCodigo == _paqueteSel)
+                    : _adicionalPaquete
+                        ? !string.Equals(s.PaqueteCodigo, _paqueteSel, StringComparison.OrdinalIgnoreCase)
+                        : s.PaqueteCodigo == _paqueteSel)
                 .Where(s => f.Length == 0
                     || (s.Descripcion ?? "").ToLower().Contains(f)
                     || (s.Codigo ?? "").ToLower().Contains(f)
@@ -1592,7 +1625,7 @@ else
     private async Task CargarServiciosDelContrato()
     {
         _servicios = new(); _modulos = new(); _moduloSel = ""; _servicioSel = null;
-        _paquetesDisponibles = new(); _paqueteSel = "";
+        _paquetesDisponibles = new(); _paqueteSel = ""; _adicionalPaquete = false;
         if (Guid.TryParse(_contratoIdSel, out var cid))
         {
             // Trae TODOS los servicios del contrato; el filtrado por modulo se hace luego con los radios.
@@ -1631,12 +1664,20 @@ else
     // limpia el paquete no tocamos el radio: queda en TODOS o el que tuviera.
     private void OnPaqueteChanged()
     {
+        _adicionalPaquete = false;
         if (!string.IsNullOrEmpty(_paqueteSel))
         {
             _moduloSel = ModuloTodos;
             _servicioSel = null;
         }
         StateHasChanged();
+    }
+
+    private void OnAdicionalChanged(ChangeEventArgs e)
+    {
+        _adicionalPaquete = e.Value is bool b && b;
+        _servicioSel = null;
+        _ok = null; _error = null;
     }
 
     // Equivalente al gvServicios.RowCommand "Select" del legacy: marca el servicio elegido y muestra mensaje.
@@ -1657,7 +1698,8 @@ else
         // Cantidad>=1 es obligatoria en el flujo normal. En flujo de paquete permitimos
         // Cantidad=0 (placeholder para servicios del paquete que el coordinador incluyo
         // en la revision pero decidio no aplicar).
-        var esServicioDePaqueteCheck = _servicioSel?.PaqueteId is not null;
+        var esServicioDePaqueteCheck = _servicioSel?.PaqueteId is not null
+            && !(_adicionalPaquete && !string.Equals(_servicioSel.PaqueteCodigo, _paqueteSel, StringComparison.OrdinalIgnoreCase));
         if (_cantidad < 0) { _error = "La cantidad no puede ser negativa."; return; }
         if (_cantidad < 1 && !esServicioDePaqueteCheck) { _error = "Debe indicar cantidad de servicios."; return; }
         if (string.IsNullOrWhiteSpace(_contratoIdSel)) { _error = "Debe seleccionar un contrato."; return; }
@@ -1684,13 +1726,30 @@ else
         Guid? paqueteInstanciaId = null;
         string? paqueteCodigo = null;
         decimal? paqueteValor = null;
-        var esServicioDePaquete = _servicioSel.PaqueteId is not null
+        // IMP-121: servicio fuera del paquete elegido (suelto o de OTRO paquete del contrato)
+        // sumado a su lote. Se cuelga de la instancia de un servicio del paquete que ya este
+        // en el lote (nunca crea instancia, asi el valor pactado sigue viniendo del paquete).
+        var esAdicional = _adicionalPaquete && !string.IsNullOrEmpty(_paqueteSel)
+                          && !string.Equals(_servicioSel.PaqueteCodigo, _paqueteSel, StringComparison.OrdinalIgnoreCase);
+        var esServicioDePaquete = !esAdicional
+                                  && _servicioSel.PaqueteId is not null
                                   && !string.IsNullOrWhiteSpace(_servicioSel.PaqueteCodigo);
+        if (esAdicional)
+        {
+            var base_ = _carrito.FirstOrDefault(c => c.PaqueteCodigo == _paqueteSel && !c.EsAdicionalPaquete);
+            if (base_ is null)
+            {
+                _error = $"Primero agrega al menos un servicio del paquete {ServicioCodigo.Mostrar(_paqueteSel)}; el adicional se suma a ese lote.";
+                return;
+            }
+            paqueteInstanciaId = base_.PaqueteInstanciaId;
+            paqueteCodigo = base_.PaqueteCodigo;
+        }
         if (esServicioDePaquete)
         {
             paqueteCodigo = _servicioSel.PaqueteCodigo;
             // Reusa la instancia si ya hay chips del mismo paquete en este lote.
-            var existente = _carrito.FirstOrDefault(c => c.PaqueteCodigo == paqueteCodigo);
+            var existente = _carrito.FirstOrDefault(c => c.PaqueteCodigo == paqueteCodigo && !c.EsAdicionalPaquete);
             if (existente is not null)
             {
                 paqueteInstanciaId = existente.PaqueteInstanciaId;
@@ -1737,13 +1796,16 @@ else
             PaqueteInstanciaId = paqueteInstanciaId,
             PaqueteCodigo = paqueteCodigo,
             PaqueteValorPactado = paqueteValor,
+            EsAdicionalPaquete = esAdicional,
             RipsViaIngresoCodigo = viaSel?.Codigo,
             RipsViaIngresoNombre = viaSel?.Nombre
         });
         // Limpieza posterior al estilo legacy: deja listo para preseleccionar/agregar otro.
         _servicioSel = null;
         _cantidad = 1;
-        _ok = esServicioDePaquete
+        _ok = esAdicional
+            ? $"Servicio adicional agregado al lote del paquete {paqueteCodigo}."
+            : esServicioDePaquete
             ? $"Servicio agregado al lote (paquete {paqueteCodigo}). Agrega manualmente los demas servicios del paquete que apliquen."
             : "Servicio agregado al lote.";
     }
@@ -1984,13 +2046,22 @@ else
             // de cada instancia (si el chip que originalmente lo llevaba quedo
             // con Cantidad=0, el valor salta al siguiente chip valido). Sin
             // esto perderiamos el valor cuando el filtro Cantidad>0 lo excluya.
+            // IMP-121: un adicional sin ningun servicio del paquete en su lote (porque se
+            // quitaron) no tiene a que sumarse.
+            var huerfano = _carrito.FirstOrDefault(a => a.EsAdicionalPaquete && a.Cantidad > 0
+                && !_carrito.Any(c => !c.EsAdicionalPaquete && c.Cantidad > 0 && c.PaqueteInstanciaId == a.PaqueteInstanciaId));
+            if (huerfano is not null)
+            {
+                _error = $"El servicio adicional '{huerfano.NombreServicio}' quedo sin servicios del paquete {ServicioCodigo.Mostrar(huerfano.PaqueteCodigo ?? "")} en el lote. Agrega un servicio del paquete o quita el adicional.";
+                return;
+            }
             foreach (var g in _carrito.Where(c => c.PaqueteInstanciaId is not null)
                                        .GroupBy(c => c.PaqueteInstanciaId!.Value))
             {
                 var valor = g.Select(c => c.PaqueteValorPactado).FirstOrDefault(v => v is not null);
                 if (valor is null) { continue; }
                 foreach (var chip in g) { chip.PaqueteValorPactado = null; }
-                var ancla = g.FirstOrDefault(c => c.Cantidad > 0);
+                var ancla = g.FirstOrDefault(c => c.Cantidad > 0 && !c.EsAdicionalPaquete);
                 if (ancla is not null) { ancla.PaqueteValorPactado = valor; }
             }
 
@@ -2020,7 +2091,8 @@ else
                     c.PaqueteCodigo,
                     c.PaqueteValorPactado,
                     c.RipsViaIngresoCodigo,
-                    c.RipsViaIngresoNombre)).ToList();
+                    c.RipsViaIngresoNombre,
+                    EsAdicionalPaquete: c.EsAdicionalPaquete)).ToList();
 
             var req = new CrearLoteRequest(_paciente.Id, _contratoSel.CodigoContrato, _paciente.Sede ?? "-", items,
                 _pdfAutorizacionUrl,
@@ -2134,6 +2206,8 @@ else
         public Guid? PaqueteInstanciaId { get; set; }
         public string? PaqueteCodigo { get; set; }
         public decimal? PaqueteValorPactado { get; set; }
+        // IMP-121: servicio fuera del paquete sumado a su lote (color ambar, sin valor pactado).
+        public bool EsAdicionalPaquete { get; set; }
 
         // RIPS Via de ingreso (Res. 202/2021). Antes se pedia en el modal RIPS
         // al iniciar HC. Ahora se captura aqui una sola vez por servicio y viaja

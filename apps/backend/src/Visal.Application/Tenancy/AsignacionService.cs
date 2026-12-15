@@ -367,9 +367,17 @@ public sealed class AsignacionService(ITenantContext tenant, IAuditWriter audit,
             var tieneAut = !string.IsNullOrWhiteSpace(it.CodigoAutorizacion)
                 || !string.IsNullOrWhiteSpace(req.PdfAutorizacionUrl);
             var valorPactado = it.PaqueteValorPactado;
+            // IMP-121: el adicional solo existe dentro del lote de un paquete y nunca lleva el valor.
+            if (it.EsAdicionalPaquete
+                && (it.PaqueteInstanciaId is null || string.IsNullOrWhiteSpace(it.PaqueteCodigo)))
+            {
+                throw new InvalidOperationException(
+                    $"El servicio adicional '{it.NombreServicio}' debe ir dentro del lote de un paquete.");
+            }
+            if (it.EsAdicionalPaquete) { valorPactado = null; }
             if (it.PaqueteInstanciaId is Guid pid)
             {
-                if (yaAsignadoValor.Contains(pid) || it.Cantidad <= 0)
+                if (it.EsAdicionalPaquete || yaAsignadoValor.Contains(pid) || it.Cantidad <= 0)
                 {
                     valorPactado = null; // solo el primero con Cantidad>0 conserva el valor
                 }
@@ -417,6 +425,7 @@ public sealed class AsignacionService(ITenantContext tenant, IAuditWriter audit,
                 PaqueteInstanciaId = it.PaqueteInstanciaId,
                 PaqueteCodigo = it.PaqueteCodigo,
                 PaqueteValorPactado = valorPactado,
+                EsAdicionalPaquete = it.EsAdicionalPaquete,
                 RipsViaIngresoCodigo = it.RipsViaIngresoCodigo,
                 RipsViaIngresoNombre = it.RipsViaIngresoNombre
             });

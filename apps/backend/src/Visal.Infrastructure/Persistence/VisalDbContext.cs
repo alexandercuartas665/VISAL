@@ -1747,6 +1747,7 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
             b.Property(x => x.Estado).HasMaxLength(30).IsRequired();
             b.Property(x => x.PaqueteCodigo).HasMaxLength(40);
             b.Property(x => x.PaqueteValorPactado).HasPrecision(14, 2);
+            b.Property(x => x.EsAdicionalPaquete).HasDefaultValue(false);
             // RIPS Via de ingreso (Res. 202/2021). Nullable en BD por backfill;
             // el servicio la exige not-null en operaciones nuevas.
             b.Property(x => x.RipsViaIngresoCodigo).HasMaxLength(10);

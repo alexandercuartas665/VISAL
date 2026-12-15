@@ -168,4 +168,9 @@ public class Asignacion : TenantEntity
     /// <see cref="PaqueteInstanciaId"/> lleva el valor (la primera con Cantidad>0 en el
     /// orden de agregado); el resto queda null. Copiado de <c>Paquete.Precio</c> al aplicar.</summary>
     public decimal? PaqueteValorPactado { get; set; }
+
+    /// <summary>IMP-121: servicio ADICIONAL agregado al lote de un paquete sin estar en la
+    /// definicion del paquete. Comparte <see cref="PaqueteInstanciaId"/>/<see cref="PaqueteCodigo"/>
+    /// con las filas del paquete pero nunca lleva <see cref="PaqueteValorPactado"/>.</summary>
+    public bool EsAdicionalPaquete { get; set; }
 }

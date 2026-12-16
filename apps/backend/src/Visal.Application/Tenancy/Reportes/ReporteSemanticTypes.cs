@@ -42,6 +42,8 @@ public enum ReportDerivacion
     /// como texto en la hoja de detalle. El bloque P5 del Consolidado usa el ordinal crudo.
     /// </summary>
     RecomendacionNps,
+    /// <summary>IMP-127: casilla de un campo propio de la ficha ("true" o sin valor) -> Si / No.</summary>
+    SiNo,
 }
 
 /// <summary>

@@ -269,6 +269,7 @@ public sealed class ReporteSqlGenerator(
                 $"CASE {baseExpr} WHEN 5 THEN 'Definitivamente Si' WHEN 4 THEN 'Probablemente Si' " +
                 "WHEN 3 THEN 'Ni Probable Ni Improbable' WHEN 2 THEN 'Probablemente No' " +
                 "WHEN 1 THEN 'Definitivamente NO' ELSE NULL END",
+            ReportDerivacion.SiNo => $"CASE WHEN {baseExpr} = 'true' THEN 'Si' ELSE 'No' END",
             _ => baseExpr,
         };
     }

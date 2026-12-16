@@ -34,7 +34,7 @@ public sealed class ReporteCamposDinamicos(IApplicationDbContextFactory dbFactor
         var rows = await db.PacienteCampoDefs.AsNoTracking()
             .Where(c => c.Activo && c.Tipo != Domain.Enums.PacienteCampoTipo.Separador)
             .OrderBy(c => c.TabKey).ThenBy(c => c.Orden)
-            .Select(c => new { c.CampoKey, c.Label })
+            .Select(c => new { c.CampoKey, c.Label, c.Tipo })
             .ToListAsync(ct);
         _cache = rows
             .Select(c => new ReportableFieldDef(
@@ -42,7 +42,9 @@ public sealed class ReporteCamposDinamicos(IApplicationDbContextFactory dbFactor
                 c.Label,
                 nameof(Paciente.CamposDinamicosJson),
                 ReportFieldKind.Text,
-                JsonKey: c.CampoKey))
+                JsonKey: c.CampoKey,
+                // IMP-127: una casilla guarda "true" o nada; el reporte la muestra Si/No.
+                Derivacion: c.Tipo == Domain.Enums.PacienteCampoTipo.Booleano ? ReportDerivacion.SiNo : ReportDerivacion.Ninguna))
             .ToList();
         return _cache;
     }

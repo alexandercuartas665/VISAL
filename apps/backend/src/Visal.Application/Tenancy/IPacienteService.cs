@@ -27,10 +27,11 @@ public sealed record PacienteContratoDto(
 
 /// <param name="EsNn">Capa 8 Ola 8F (S2, IMP-97): paciente NN provisional de Urgencias (PacienteNn.Es).</param>
 /// <param name="Activo">Ola 8F: false para el NN ya reconciliado o cancelado ("NN inactivo" en la lista).</param>
+/// <param name="Desafiliado">IMP-127: casilla "Paciente desafiliado" de la ficha (PacienteDesafiliado.Es).</param>
 public sealed record PacienteDto(
     Guid Id, string NumeroDocumento, string NombreCompleto, string? Ciudad, string? Telefono,
     string? Aseguradora, string? Sede, string? Estado, DateOnly? FechaIngresoPad,
-    bool EsNn = false, bool Activo = true);
+    bool EsNn = false, bool Activo = true, bool Desafiliado = false);
 
 public sealed record PacienteDetailDto(
     // Identificacion

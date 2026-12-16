@@ -78,6 +78,10 @@
                     {
                         <span class="adm-nn-badge @(p.Activo ? "" : "off")" data-testid="adm-nn-badge">@(p.Activo ? "NN" : "NN inactivo")</span>
                     }
+                    @if (p.Desafiliado)
+                    {
+                        <span class="adm-desaf-badge" data-testid="adm-desaf-badge">DESAFILIADO</span>
+                    }
                 </div>
                 <div class="ase-li-sub">@p.NumeroDocumento &middot; @(p.Ciudad ?? "-") &middot; @(p.Aseguradora ?? "Sin aseguradora")</div>
                 <div class="ase-li-sub">@(p.Sede ?? "Sin sede") &middot; @(p.Estado ?? "Sin estado")</div>
@@ -114,6 +118,14 @@
                         <div class="ase-locked-t">Paciente cerrado &mdash; solo lectura</div>
                         <div class="ase-locked-s">Este paciente esta listo para asignaciones. Los datos no se pueden editar hasta reabrirlo.</div>
                     </div>
+                </div>
+            }
+            @* IMP-127: aviso informativo, no bloquea nada. Sigue a la casilla mientras se edita. *@
+            @if (PacienteDesafiliado.Es(_camposDinValores))
+            {
+                <div class="adm-desaf-banner" data-testid="adm-desaf-banner">
+                    <span class="adm-desaf-badge">DESAFILIADO</span>
+                    <span>@TextoDesafiliado()</span>
                 </div>
             }
             <div class="ase-card @(EsCerrado ? "ase-locked" : _esNn ? "ase-locked ase-nn" : "")">
@@ -566,6 +578,7 @@
                                 <CamposDinamicosPaciente BareCells="true"
                                                          Campos="@ch.Dinamicos"
                                                          Valores="_camposDinValores"
+                                                         OnCambio="StateHasChanged"
                                                          Disabled="@EsCerrado" />
                             }
                         </div>
@@ -1028,6 +1041,10 @@
     .adm-filtro-nn label { font-size:11.5px; color:#475569; margin:0; white-space:nowrap; }
     .adm-nn-badge { display:inline-block; margin-left:6px; padding:1px 7px; border-radius:999px; font-size:10.5px; font-weight:700; background:#fef3c7; color:#92400e; border:1px solid #fcd34d; vertical-align:middle; }
     .adm-nn-badge.off { background:#e2e8f0; color:#64748b; border-color:#cbd5e1; }
+    /* IMP-127: paciente desafiliado (solo aviso) */
+    .adm-desaf-badge { display:inline-block; margin-left:6px; padding:1px 7px; border-radius:999px; font-size:10.5px; font-weight:700; background:#fee2e2; color:#b91c1c; border:1px solid #fca5a5; vertical-align:middle; white-space:nowrap; }
+    .adm-desaf-banner { display:flex; align-items:center; gap:10px; background:#fef2f2; border:1px solid #fca5a5; border-radius:8px; padding:8px 14px; margin-bottom:12px; font-size:13px; color:#991b1b; }
+    .adm-desaf-banner .adm-desaf-badge { margin-left:0; }
     .adm-nn-banner { display:flex; align-items:center; gap:12px; background:#fef3c7; border:1px solid #fcd34d; border-radius:8px; padding:10px 14px; margin-bottom:12px; }
     .adm-nn-banner-t { font-weight:700; color:#92400e; font-size:13px; }
     .adm-nn-banner-s { font-size:11.5px; color:#b45309; }
@@ -2264,6 +2281,13 @@
         catch (System.Text.Json.JsonException) { /* json invalido -> ficha vacia */ }
     }
 
+    /// <summary>IMP-127: texto del aviso de la ficha, con la fecha si ya se registro.</summary>
+    private string TextoDesafiliado() =>
+        _camposDinValores.TryGetValue(PacienteDesafiliado.CampoFecha, out var f)
+            && DateOnly.TryParseExact(f, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var d)
+            ? $"Paciente marcado como desafiliado desde el {d:dd/MM/yyyy}."
+            : "Paciente marcado como desafiliado.";
+
     /// <summary>Serializa los valores dinamicos no vacios para persistir en el paciente.</summary>
     private string? SerializarValoresDinamicos()
     {
@@ -3224,6 +3248,8 @@
                             ? contactosEm
                             : (prev?.ContactosEmergencia ?? Array.Empty<PacienteContactoEmergenciaDto>()),
                         Activo: activo,
+                        // IMP-127: el Excel no trae los campos propios de la ficha; sin esto la carga los borraba.
+                        CamposDinamicosJson: prev?.CamposDinamicosJson,
                         // El Excel no trae fecha de atencion, usuario del ingreso ni condicion: conservamos los que ya tuviera el paciente.
                         FechaAtencion: prev?.FechaAtencion,
                         UsuarioIngresoId: prev?.UsuarioIngresoId,

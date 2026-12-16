@@ -35,12 +35,18 @@ public sealed class PacienteService : IPacienteService
                     p.Id, p.NumeroDocumento, p.NombreCompleto, p.Ciudad, p.Telefono,
                     p.Aseguradora != null ? p.Aseguradora.Nombre : null,
                     p.SedeAtencion != null ? p.SedeAtencion.Nombre : null,
-                    p.Estado, p.FechaIngresoPad, false, true),
+                    p.Estado, p.FechaIngresoPad, false, true, false),
                 p.TipoDocumento,
                 p.Activo,
+                p.CamposDinamicosJson,
             })
             .ToListAsync(ct);
-        return filas.Select(x => x.Dto with { EsNn = PacienteNn.Es(x.TipoDocumento), Activo = x.Activo }).ToList();
+        return filas.Select(x => x.Dto with
+        {
+            EsNn = PacienteNn.Es(x.TipoDocumento),
+            Activo = x.Activo,
+            Desafiliado = PacienteDesafiliado.Es(x.CamposDinamicosJson),
+        }).ToList();
     }
 
     public const int BuscarMinCaracteres = 3;

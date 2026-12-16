@@ -192,6 +192,19 @@ public sealed class ReporteSqlGeneratorTests
     }
 
     [Fact]
+    public void Casilla_dinamica_sale_Si_o_No()
+    {
+        var q = Crear(
+        [
+            new ReportableFieldDef("paciente_desafiliado", "Paciente desafiliado", "CamposDinamicosJson", ReportFieldKind.Text,
+                JsonKey: "paciente_desafiliado", Derivacion: ReportDerivacion.SiNo),
+        ]).Generar(ReporteHojaDef.Detalle("Base", "paciente", [new ReporteColumnaDef("paciente_desafiliado")]));
+
+        Assert.Contains("CASE WHEN (t0.\"campos_dinamicos_json\" ->> 'paciente_desafiliado') = 'true' THEN 'Si' ELSE 'No' END", q.Sql);
+        Assert.Contains("t0.\"tenant_id\" = @_tenantId", q.Sql);
+    }
+
+    [Fact]
     public void Filtro_sobre_campo_dinamico_va_parametrizado_sobre_la_ruta_jsonb()
     {
         var dinamicos = new[]

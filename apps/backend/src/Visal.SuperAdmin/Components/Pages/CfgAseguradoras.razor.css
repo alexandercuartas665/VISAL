@@ -53,3 +53,7 @@
 }
 .ase-tab:hover { color: var(--foreground, #0f172a); }
 .ase-tab.sel { color: var(--primary, #2563eb); border-bottom-color: var(--primary, #2563eb); }
+.ase-fila-aviso td { border-top: 0; padding-top: 0; font-size: 12.5px; }
+.ase-fila-error { color: #b91c1c; font-weight: 600; margin-right: 10px; }
+.ase-fila-ok { color: #047857; font-weight: 600; margin-right: 10px; }
+.ase-fila-pendiente { color: #92400e; background: #fffbeb; border: 1px solid #fde68a; border-radius: 6px; padding: 2px 8px; }

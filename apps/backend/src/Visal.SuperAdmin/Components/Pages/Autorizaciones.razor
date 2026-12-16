@@ -618,38 +618,47 @@ else
         _modalOpen = false;
     }
 
+    // IMP-107 (O-S1-2): un doble clic en "Generar" emitia dos tokens, porque _busy se marcaba despues
+    // del await de LeerEditorAsync y el boton seguia habilitado durante esa ida y vuelta JS.
+    private readonly ReentradaGuard _generando = new();
+
     private async Task GenerarAsync()
     {
-        _modalError = null;
-        var html = await LeerEditorAsync();
-        if (Visal.Application.Common.ObservacionRica.TextoPlano(html) is null && !html.Contains("<img", StringComparison.OrdinalIgnoreCase))
-        {
-            _modalError = "La observacion es obligatoria.";
-            return;
-        }
-        _busy = true; _error = null;
+        if (!_generando.Entrar()) { return; }
         try
         {
-            var (actor, nombre) = await ActorAsync();
-            string codigo;
-            if (AutorizacionOperaciones.Buscar(_fOperacion) is { } op)
+            _modalError = null;
+            var html = await LeerEditorAsync();
+            if (Visal.Application.Common.ObservacionRica.TextoPlano(html) is null && !html.Contains("<img", StringComparison.OrdinalIgnoreCase))
             {
-                // El servicio vuelve a exigir el permiso generador (fail-closed).
-                var permitido = _perms.Contains(op.PermisoGenerador, StringComparer.OrdinalIgnoreCase);
-                codigo = await Svc.GenerarAsync(html, nombre, actor, op.Clave, permitido);
+                _modalError = "La observacion es obligatoria.";
+                return;
             }
-            else
+            _busy = true; _error = null;
+            try
             {
-                codigo = await Svc.GenerarAsync(_fConcepto, html, nombre, actor);
+                var (actor, nombre) = await ActorAsync();
+                string codigo;
+                if (AutorizacionOperaciones.Buscar(_fOperacion) is { } op)
+                {
+                    // El servicio vuelve a exigir el permiso generador (fail-closed).
+                    var permitido = _perms.Contains(op.PermisoGenerador, StringComparer.OrdinalIgnoreCase);
+                    codigo = await Svc.GenerarAsync(html, nombre, actor, op.Clave, permitido);
+                }
+                else
+                {
+                    codigo = await Svc.GenerarAsync(_fConcepto, html, nombre, actor);
+                }
+                _tokenGenerado = codigo;
+                _tokenGeneradoVence = DateTimeOffset.UtcNow.AddMinutes(30);
+                await DestruirEditorAsync();
+                _modalOpen = false;
+                await CargarAsync();
             }
-            _tokenGenerado = codigo;
-            _tokenGeneradoVence = DateTimeOffset.UtcNow.AddMinutes(30);
-            await DestruirEditorAsync();
-            _modalOpen = false;
-            await CargarAsync();
+            catch (Exception ex) { _modalError = ex.Message; }
+            finally { _busy = false; }
         }
-        catch (Exception ex) { _modalError = ex.Message; }
-        finally { _busy = false; }
+        finally { _generando.Salir(); }
     }
 
     // ── Conceptos configurables ──────────────────────────────────────────────────

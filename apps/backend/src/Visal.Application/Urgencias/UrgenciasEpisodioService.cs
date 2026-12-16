@@ -820,6 +820,9 @@ public sealed partial class UrgenciasEpisodioService(
     /// que ya existen (llegada, egreso, nivel final, motivo, egreso y destino, tratante al egreso, codigos, sede). Ni HC ni
     /// diagnosticos. Consultas por lote; el query filter acota al tenant.
     /// </summary>
+    /// <summary>S1-fix (menor): marca del codigo cancelado en el resumen de la reconsulta.</summary>
+    public const string SufijoCodigoCancelado = " (cancelado)";
+
     internal static async Task<IReadOnlyDictionary<Guid, UrgenciasResumenAnteriorDto>> ResumenesAnterioresAsync(IApplicationDbContext db,
         IReadOnlyCollection<Guid> ids, CancellationToken ct)
     {
@@ -831,7 +834,7 @@ public sealed partial class UrgenciasEpisodioService(
         var niveles = await NivelesVigentesAsync(db, ids, ct);
         var tratantes = await UltimoTratanteAsync(db, ids, ct);
         var codigos = await db.CodigosActivacion.AsNoTracking().Where(c => c.EpisodioId != null && ids.Contains(c.EpisodioId.Value))
-            .Select(c => new { EpisodioId = c.EpisodioId!.Value, c.Tipo, c.ActivadoEn }).ToListAsync(ct);
+            .Select(c => new { EpisodioId = c.EpisodioId!.Value, c.Tipo, c.ActivadoEn, c.CanceladoEn }).ToListAsync(ct);
         var claves = codigos.Select(c => c.Tipo).Distinct().ToList();
         var nombresCodigo = await db.CodigoActivacionTipos.AsNoTracking().Where(t => claves.Contains(t.Codigo)).ToDictionaryAsync(t => t.Codigo, t => t.Nombre, ct);
         var sedeIds = eps.Select(e => e.SucursalId).Distinct().ToList();
@@ -841,7 +844,9 @@ public sealed partial class UrgenciasEpisodioService(
             var n = niveles.GetValueOrDefault(e.Id);
             return new UrgenciasResumenAnteriorDto(llegadas.GetValueOrDefault(e.Id), e.FechaFin, n?.NivelFinal, n?.Nombre, n?.Color, e.MotivoConsulta,
                 e.TipoEgreso, e.DestinoEgreso, tratantes.GetValueOrDefault(e.Id),
-                codigos.Where(c => c.EpisodioId == e.Id).OrderBy(c => c.ActivadoEn).Select(c => nombresCodigo.GetValueOrDefault(c.Tipo) ?? c.Tipo).ToList(),
+                // S1-fix (menor, Q-S1F-3): el cancelado se lista marcado, no se omite (trazabilidad).
+                codigos.Where(c => c.EpisodioId == e.Id).OrderBy(c => c.ActivadoEn)
+                    .Select(c => (nombresCodigo.GetValueOrDefault(c.Tipo) ?? c.Tipo) + (c.CanceladoEn is null ? "" : SufijoCodigoCancelado)).ToList(),
                 sedes.GetValueOrDefault(e.SucursalId));
         });
     }

@@ -500,7 +500,7 @@ else if (cerrado)
         await Urg.RegistrarEntregaCuerpoAsync(new RegistrarEntregaCuerpoCmd(Episodio.Episodio.Id, hora, _ecRecibe ?? "", UrgenciasUi.Vacio(_ecDocumento),
             _ecCalidad, UrgenciasUi.Vacio(_ecAutorizacion), UrgenciasUi.Vacio(_ecNota)), Permisos.Atender);
         _ecHora = _ecRecibe = _ecDocumento = _ecAutorizacion = _ecNota = null;
-    }, "Entrega del cuerpo registrada: el box paso a limpieza.");
+    }, UrgenciasUi.MensajeEntregaCuerpo(Episodio.BoxCodigo));
 
     private Task AvisoAsync() => Ejecutar(async () =>
     {

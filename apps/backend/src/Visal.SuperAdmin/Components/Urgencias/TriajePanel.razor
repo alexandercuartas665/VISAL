@@ -310,9 +310,10 @@
         catch (JsonException) { _schema = null; _error = "El formato del protocolo no se pudo leer."; }
         _niveles = await TriajeSvc.NivelesAsync(Episodio.Episodio.Id, versionId);
         // R-fix O-R-2: el motivo de consulta del triaje inicial se precarga con el de la llegada (editable).
-        if (EsInicial && _schema is not null && !string.IsNullOrWhiteSpace(Episodio.Ingreso.MotivoConsulta)
-            && TieneCampo(_schema.Children, CampoMotivo))
-            _valores[CampoMotivo] = Episodio.Ingreso.MotivoConsulta;
+        // S1-fix (menor): en la reevaluacion se precarga el del triaje vigente (o el de la llegada si el vigente no lo trae).
+        var motivo = UrgenciasUi.MotivoParaTriaje(EsInicial ? null : _vigente?.RespuestasJson, Episodio.Ingreso.MotivoConsulta, CampoMotivo);
+        if (_schema is not null && motivo is not null && TieneCampo(_schema.Children, CampoMotivo))
+            _valores[CampoMotivo] = motivo;
     }
 
     private const string CampoMotivo = "motivo_consulta";

@@ -169,6 +169,39 @@ internal static class UrgenciasUi
         _ => t.ToString(),
     };
 
+    /// <summary>
+    /// S1-fix (menor): motivo de consulta a precargar en el formulario de triaje. Reevaluacion: el de las respuestas del triaje
+    /// vigente si lo trae; si no (o en el triaje inicial, respuestasVigente null), el de la llegada. null = nada que precargar.
+    /// </summary>
+    public static string? MotivoParaTriaje(string? respuestasVigente, string? motivoIngreso, string campo)
+    {
+        if (!string.IsNullOrWhiteSpace(respuestasVigente))
+        {
+            try
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(respuestasVigente);
+                if (doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
+                    && doc.RootElement.TryGetProperty(campo, out var v) && v.ValueKind == System.Text.Json.JsonValueKind.String
+                    && !string.IsNullOrWhiteSpace(v.GetString()))
+                    return v.GetString();
+            }
+            catch (System.Text.Json.JsonException) { }
+        }
+        return string.IsNullOrWhiteSpace(motivoIngreso) ? null : motivoIngreso;
+    }
+
+    /// <summary>S1-fix (menor): contador de la descripcion del NN; al tope cambia de color y lo dice (el corte sigue siendo el maxlength).</summary>
+    public static string ContadorNn(string? descripcion)
+    {
+        var n = (descripcion ?? "").Length;
+        return n >= NnDescripcionMax
+            ? $"{n} / {NnDescripcionMax} - Se alcanzo el maximo. {NnDescripcionAyuda}"
+            : $"{n} / {NnDescripcionMax} - {NnDescripcionAyuda}";
+    }
+
+    public static string ClaseContadorNn(string? descripcion) =>
+        (descripcion ?? "").Length >= NnDescripcionMax ? "text-warning fw-semibold" : "text-muted";
+
     public static string Severidad(AlertaSeveridad s) => s switch
     {
         AlertaSeveridad.Critica => "Critica",
@@ -340,6 +373,26 @@ internal static class UrgenciasUi
         Visal.Application.Urgencias.EntregaCuerpoCalidad.Familiar, Visal.Application.Urgencias.EntregaCuerpoCalidad.MedicinaLegal,
         Visal.Application.Urgencias.EntregaCuerpoCalidad.Funeraria, Visal.Application.Urgencias.EntregaCuerpoCalidad.Otro,
     ];
+
+    /// <summary>
+    /// S1-fix O-S1F-2: aviso tras registrar la entrega del cuerpo. Solo dice que el box paso a Limpieza cuando el episodio
+    /// tenia box retenido (mismo criterio que el servicio: ubicacion vigente que no es reserva); sin box no se libera nada.
+    /// </summary>
+    public static string MensajeEntregaCuerpo(string? boxCodigo) =>
+        string.IsNullOrWhiteSpace(boxCodigo)
+            ? "Entrega del cuerpo registrada."
+            : $"Entrega del cuerpo registrada: el box {boxCodigo} paso a limpieza.";
+
+    /// <summary>
+    /// S1-fix O-S1F-1: que recarga el panel de Saturacion. El historial del dia cambia con la unidad o el nivel vigente; la
+    /// seccion "Alertas de la unidad" ademas se recarga cuando la pagina avisa un acuse desde la banda (contador de acuses).
+    /// </summary>
+    public static (bool Historial, bool Alertas) RecargaSaturacion((Guid Unidad, Guid? Vigente) cargado, (Guid Unidad, Guid? Vigente) actual,
+        int acusesCargados, int acuses)
+    {
+        var historial = cargado != actual;
+        return (historial, historial || acusesCargados != acuses);
+    }
 
     /// <summary>R-fix H-R-12: nombre del tipo de violencia (solo se pinta con urgencias.ver_casos_sensibles).</summary>
     public static string TipoViolencia(ViolenciaTipo t) => t switch

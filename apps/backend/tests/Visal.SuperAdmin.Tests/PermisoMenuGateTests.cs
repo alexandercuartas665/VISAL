@@ -261,6 +261,36 @@ public sealed class PermisoMenuGateTests(SuperAdminFactory fx) : IClassFixture<S
         Assert.DoesNotContain(Aviso, await con.Content.ReadAsStringAsync(), StringComparison.Ordinal);
     }
 
+    /// <summary>IMP-134: el menu reducido del profesional suma Urgencias y Hospitalizacion solo con permiso del rol y el modulo
+    /// encendido. Entornos: "urgencias" (como PROD), "hospitalizacion" y "apagado".</summary>
+    [Theory]
+    [InlineData("urgencias", "urgencias,hospitalizacion", true, false)]
+    [InlineData("urgencias", "pacientes,hospitalizacion", false, false)]
+    [InlineData("urgencias", "pacientes", false, false)]
+    [InlineData("urgencias", null, false, false)]
+    [InlineData("hospitalizacion", "urgencias,hospitalizacion", false, true)]
+    [InlineData("hospitalizacion", "pacientes", false, false)]
+    [InlineData("apagado", "urgencias,hospitalizacion", false, false)]
+    public async Task IMP_134_menu_del_profesional(string entorno, string? perms, bool urgencias, bool hospitalizacion)
+    {
+        var (tenantId, suc) = await fx.NuevoTenantAsync();
+        var prof = Guid.CreateVersion7();
+        var cliente = entorno switch
+        {
+            "hospitalizacion" => fx.ClienteSoloHospitalizacion(tenantId, suc, perms!, prof),
+            "apagado" => fx.ClienteUrgenciasApagado(tenantId, suc, perms!, prof),
+            _ => fx.Cliente(tenantId, suc, perms, profesionalId: prof),
+        };
+
+        var html = await (await cliente.GetAsync("/mi-perfil")).Content.ReadAsStringAsync();
+
+        Assert.Contains("href=\"atencion\"", html, StringComparison.Ordinal);
+        Assert.Equal(urgencias, html.Contains("href=\"urgencias\"", StringComparison.Ordinal));
+        Assert.Equal(hospitalizacion, html.Contains("href=\"hospitalizacion\"", StringComparison.Ordinal));
+        // Nada mas del menu completo, aunque el rol tenga el permiso.
+        Assert.DoesNotContain("href=\"admision\"", html, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Admision_sin_pacientes_con_profesional_id_redirige_a_atencion()
     {

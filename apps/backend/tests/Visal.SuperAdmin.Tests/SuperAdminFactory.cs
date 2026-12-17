@@ -98,7 +98,7 @@ public sealed class SuperAdminFactory : WebApplicationFactory<Program>, IAsyncLi
         ConClaims(SinSesion(), tenantId, sucursalId, perms, usuarioId, tenantRole, profesionalId);
 
     /// <summary>IMP-106: mismo host (misma base) con el interruptor de Urgencias apagado, como en PROD.</summary>
-    public HttpClient ClienteUrgenciasApagado(Guid tenantId, Guid sucursalId, string perms)
+    public HttpClient ClienteUrgenciasApagado(Guid tenantId, Guid sucursalId, string perms, Guid? profesionalId = null)
     {
         _apagado ??= WithWebHostBuilder(b => b.ConfigureTestServices(s =>
         {
@@ -106,11 +106,11 @@ public sealed class SuperAdminFactory : WebApplicationFactory<Program>, IAsyncLi
             s.AddSingleton<Visal.Application.Urgencias.IUrgenciasFeature>(new Visal.Application.Urgencias.UrgenciasFeature(false));
         }));
         return ConClaims(_apagado.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false }),
-            tenantId, sucursalId, perms, null, "Advisor");
+            tenantId, sucursalId, perms, null, "Advisor", profesionalId);
     }
 
     /// <summary>Capa 9: solo Hospitalizacion encendida (Urgencias apagada), para las paginas compartidas.</summary>
-    public HttpClient ClienteSoloHospitalizacion(Guid tenantId, Guid sucursalId, string perms)
+    public HttpClient ClienteSoloHospitalizacion(Guid tenantId, Guid sucursalId, string perms, Guid? profesionalId = null)
     {
         _soloHospitalizacion ??= WithWebHostBuilder(b => b.ConfigureTestServices(s =>
         {
@@ -120,7 +120,7 @@ public sealed class SuperAdminFactory : WebApplicationFactory<Program>, IAsyncLi
             s.AddSingleton<Visal.Application.Hospitalizacion.IHospitalizacionFeature>(new Visal.Application.Hospitalizacion.HospitalizacionFeature(true));
         }));
         return ConClaims(_soloHospitalizacion.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false }),
-            tenantId, sucursalId, perms, null, "Advisor");
+            tenantId, sucursalId, perms, null, "Advisor", profesionalId);
     }
 
     private WebApplicationFactory<Program>? _soloHospitalizacion;

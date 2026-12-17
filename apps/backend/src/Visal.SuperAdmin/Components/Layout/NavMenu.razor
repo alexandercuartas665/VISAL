@@ -45,7 +45,8 @@
     @if (_showTenant && _esProfesional && !_esAdminAgencia && !_esAdminOperativo)
     {
         @* Usuario derivado de un profesional que NO es admin de agencia ni admin operativo:
-           solo ve el modulo de Atencion (sus servicios asignados). Los profesionales que
+           ve Atencion (sus servicios asignados) y, con permiso en su rol, Urgencias y
+           Hospitalizacion (IMP-134). Los profesionales que
            tambien son Owner/Admin/Administrador (bypass total) o "Profesional Administrativo"
            (respeta perms del rol) ven el menu completo. *@
         <div class="visal-nav-label">Mi trabajo</div>
@@ -54,6 +55,14 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>
             <span>Atencion</span>
         </NavLink>
+        @* IMP-134: salen del menu efectivo, que ya quita los modulos apagados y lo que la agencia oculto. *@
+        @foreach (var it in _menu.Groups.SelectMany(g => g.Items).Where(i => PermisoMenu.EnMenuProfesional(i) && EsVisible(i)))
+        {
+            <NavLink class="visal-nav-link" href="@it.Href" Match="@(it.ExactMatch ? NavLinkMatch.All : NavLinkMatch.Prefix)">
+                @((MarkupString)MenuIcons.Svg(it.IconKey))
+                <span>@it.Label</span>
+            </NavLink>
+        }
     }
     else if (_showTenant && _menu.Groups.Count > 0)
     {
@@ -687,7 +696,8 @@
     private bool _showAdmin;
     private bool _showTenant;
     /// <summary>True cuando el usuario logueado es un profesional de campo (TenantUser con
-    /// ProfesionalId). En ese caso el menu lateral se reduce solo al item Atencion.</summary>
+    /// ProfesionalId). En ese caso el menu lateral se reduce a Atencion y, con permiso,
+    /// Urgencias y Hospitalizacion (IMP-134).</summary>
     private bool _esProfesional;
     /// <summary>True cuando el tenant_role es Owner o Admin. Solo estos perfiles ven
     /// "Mi cuenta" (datos de la agencia, plan, facturacion).</summary>

@@ -35,7 +35,7 @@ public sealed partial class CodigoActivacionService
     public async Task<CodigoActivacionDto> ActivarAsync(ActivarCodigoCmd cmd, bool tienePermiso, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(cmd);
-        if (!tienePermiso) throw new InvalidOperationException("Activar un codigo requiere el permiso urgencias.codigos.");
+        if (!tienePermiso) throw new InvalidOperationException("Activar un codigo requiere el permiso de codigos del modulo (urgencias.codigos u hospitalizacion.codigos).");
         var actor = Actor();
         var alertaTipo = Txt(cmd.AlertaTipo) ?? throw new InvalidOperationException("Indica el tipo de alerta del codigo.");
         CodigoActivacion codigo;
@@ -56,6 +56,10 @@ public sealed partial class CodigoActivacionService
             if (cmd.Modulo == AlertaModulo.Urgencias && e.Tipo != EpisodioTipo.Urgencias)
                 throw new InvalidOperationException("El episodio no es de urgencias.");
             var (unidad, box) = await UnidadYBoxAsync(db, cmd.LocationId ?? e.UnidadActualId, cmd.Modulo, ct);
+            // O7 (Capa 9 ola 5): si se indica la cama o el box, debe ser donde esta el paciente ahora (la ficha pudo quedar vieja tras un traslado).
+            if (box is not null && await db.EpisodioUbicaciones.Where(u => u.EpisodioId == e.Id && u.Hasta == null && !u.EsReserva)
+                    .Select(u => (Guid?)u.LocationId).FirstOrDefaultAsync(ct) is Guid dondeEsta && dondeEsta != box.Id)
+                throw new InvalidOperationException("El paciente ya no esta en esa ubicacion: vuelve a abrir la ficha.");
             sede = await UrgenciasEpisodioService.SedeDeAsync(db, unidad, ct) ?? e.SucursalId;
             if (sede != e.SucursalId) throw new InvalidOperationException("La unidad del codigo es de otra sede.");
             if (await db.CodigosActivacion.AnyAsync(c => c.EpisodioId == e.Id && c.Tipo == tipo.Codigo && c.CanceladoEn == null && c.CerradoEn == null, ct))
@@ -114,7 +118,7 @@ public sealed partial class CodigoActivacionService
     public async Task<CodigoActivacionDto> ActivarUnidadAsync(Guid unidadLocationId, string tipoCodigo, AlertaModulo modulo, string alertaTipo, string? observacion,
         bool tienePermiso, CancellationToken ct = default)
     {
-        if (!tienePermiso) throw new InvalidOperationException("Activar un codigo requiere el permiso urgencias.codigos.");
+        if (!tienePermiso) throw new InvalidOperationException("Activar un codigo requiere el permiso de codigos del modulo (urgencias.codigos u hospitalizacion.codigos).");
         var actor = Actor();
         var tipoAlerta = Txt(alertaTipo) ?? throw new InvalidOperationException("Indica el tipo de alerta del codigo.");
         CodigoActivacion codigo;
@@ -173,7 +177,7 @@ public sealed partial class CodigoActivacionService
     public async Task<CodigoActivacionDto> RegistrarHitoAsync(Guid codigoId, string hito, DateTimeOffset? en, Guid usuarioId, bool tienePermiso,
         CancellationToken ct = default)
     {
-        if (!tienePermiso) throw new InvalidOperationException("Registrar hitos de un codigo requiere el permiso urgencias.codigos.");
+        if (!tienePermiso) throw new InvalidOperationException("Registrar hitos de un codigo requiere el permiso de codigos del modulo (urgencias.codigos u hospitalizacion.codigos).");
         var nombre = Txt(hito) ?? throw new InvalidOperationException("Indica el hito.");
         if (nombre.Length > HitoMaxLength) throw new InvalidOperationException($"El nombre del hito admite maximo {HitoMaxLength} caracteres.");
         using (var db = dbFactory.Create())
@@ -203,7 +207,7 @@ public sealed partial class CodigoActivacionService
 
     public async Task<CodigoActivacionDto> CancelarAsync(Guid codigoId, string motivo, Guid usuarioId, bool tienePermiso, CancellationToken ct = default)
     {
-        if (!tienePermiso) throw new InvalidOperationException("Cancelar un codigo requiere el permiso urgencias.codigos.");
+        if (!tienePermiso) throw new InvalidOperationException("Cancelar un codigo requiere el permiso de codigos del modulo (urgencias.codigos u hospitalizacion.codigos).");
         var m = Txt(motivo);
         if (m is null || m.Length < MotivoMin) throw new InvalidOperationException($"Indica el motivo de la cancelacion (minimo {MotivoMin} caracteres).");
         using (var db = dbFactory.Create())
@@ -230,7 +234,7 @@ public sealed partial class CodigoActivacionService
     public async Task<CodigoActivacionDto> CerrarAsync(Guid codigoId, string? resultado, string? motivo, Guid usuarioId, bool tienePermiso,
         CancellationToken ct = default)
     {
-        if (!tienePermiso) throw new InvalidOperationException("Cerrar un codigo requiere el permiso urgencias.codigos.");
+        if (!tienePermiso) throw new InvalidOperationException("Cerrar un codigo requiere el permiso de codigos del modulo (urgencias.codigos u hospitalizacion.codigos).");
         var r = Txt(resultado);
         var m = Txt(motivo);
         using (var db = dbFactory.Create())

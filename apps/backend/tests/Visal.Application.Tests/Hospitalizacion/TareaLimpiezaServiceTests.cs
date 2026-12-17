@@ -17,6 +17,9 @@ public sealed class TareaLimpiezaServiceTests
     private static readonly HospitalizacionPermisos SoloLimpieza = new(false, false, false, false, false, false, false, false, false, false, false, false, false,
         false, false, false, false, false, false, false, false, Limpieza: true);
 
+    /// <summary>Enfermeria de piso: solo ver e ingresar (O1 del veredicto de la ola 5).</summary>
+    private static readonly HospitalizacionPermisos Enfermeria = new(false, false, false, Ver: true, Ingresar: true);
+
     private static readonly Guid OtroUsuario = Guid.NewGuid();
 
     private const string Listas = """{"Rutinaria":[{"clave":"sabanas","etiqueta":"Cambio de sabanas","obligatorio":true},{"clave":"piso","etiqueta":"Piso","obligatorio":false}]}""";
@@ -86,7 +89,12 @@ public sealed class TareaLimpiezaServiceTests
         Assert.Single((await h.Limpieza.ListarColaAsync(h.Suc.Id, null, false, SoloLimpieza)).Filas);
 
         h.ComoUsuario(OtroUsuario);
-        var v = await h.Limpieza.VerificarAsync(f.Id!.Value, H.Todo);
+        // O1: enfermeria con solo hospitalizacion.ingresar lee la cola y verifica, pero no la opera.
+        var fila = Assert.Single((await h.Limpieza.ListarColaAsync(h.Suc.Id, null, false, Enfermeria)).Filas);
+        Assert.True(fila.EsperaVerificacion);
+        Assert.NotEmpty(await h.Limpieza.ListarUnidadesAsync(h.Suc.Id, Enfermeria));
+        Assert.Contains("Operar la cola", await ErrorAsync(() => h.Limpieza.TomarAsync(h.Camas["103"], Enfermeria)));
+        var v = await h.Limpieza.VerificarAsync(f.Id!.Value, Enfermeria);
 
         Assert.Equal(TareaLimpiezaEstado.Verificada, v.Estado);
         Assert.Equal(LocationEstado.Disponible, h.Estado("103"));
@@ -175,6 +183,27 @@ public sealed class TareaLimpiezaServiceTests
         Assert.Equal((TareaLimpiezaTipo.TerminalAislamiento, TareaLimpiezaTipo.TerminalAislamiento), ((await FilaAsync(h, "101A")).Tipo, (await FilaAsync(h, "101B")).Tipo));
         var cama = (await h.Tablero.GetMapaAsync(h.Unidad, H.Todo)).Habitaciones.SelectMany(x => x.Camas).Single(c => c.Cama.Codigo == "101A");
         Assert.Equal(new CamaLimpiezaDto(TareaLimpiezaTipo.TerminalAislamiento, null, null, false), cama.Limpieza);
+    }
+
+    [Fact]
+    public async Task O3_la_tarea_abierta_de_un_paso_anterior_por_limpieza_no_se_reusa()
+    {
+        var h = await CrearAsync();
+        h.EnLimpieza("103");
+        await h.Limpieza.TomarAsync(h.Camas["103"], SoloLimpieza);
+        // Urgencias (o quien salta la limpieza) deja la cama disponible sin pasar por la cola y el worker no alcanza a correr.
+        h.Avanzar(TimeSpan.FromHours(3));
+        h.EnLimpieza("103");
+
+        var f = await FilaAsync(h, "103");
+        Assert.Equal((TareaLimpiezaEstado.Pendiente, (Guid?)null, h.K.Clock.GetUtcNow()), (f.Estado, f.OperarioId, f.SolicitadaEn));
+
+        var t = await h.Limpieza.TomarAsync(h.Camas["103"], SoloLimpieza);
+
+        Assert.Equal(h.K.Clock.GetUtcNow(), t.SolicitadaEn);
+        var tareas = h.Leer(db => db.TareasLimpieza.OrderBy(x => x.SolicitadaEn).ToList());
+        Assert.Equal([TareaLimpiezaEstado.Cancelada, TareaLimpiezaEstado.Pendiente], tareas.Select(x => x.Estado));
+        Assert.Equal("La cama salio de limpieza por otra via", tareas[0].CanceladaMotivo);
     }
 
     [Fact]

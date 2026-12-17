@@ -38,8 +38,11 @@ public sealed class HospitalizacionOla5Tests
 
         Assert.False(Marcada());
         Assert.Empty(h.Alertas(HospitalizacionAlertaTipos.CodigoActivado));
-        Assert.Contains("permiso", await ErrorAsync(() => h.K.Codigos.ActivarAsync(new ActivarCodigoCmd(ep, "Azul", h.Camas["103"], AlertaModulo.Hospitalizacion,
+        Assert.Contains("hospitalizacion.codigos", await ErrorAsync(() => h.K.Codigos.ActivarAsync(new ActivarCodigoCmd(ep, "Azul", h.Camas["103"], AlertaModulo.Hospitalizacion,
             HospitalizacionAlertaTipos.CodigoActivado, null), false)));
+        // O7 (veredicto ola 5): la cama que manda una ficha vieja (el paciente ya no esta ahi) no se acepta.
+        Assert.Contains("ya no esta en esa ubicacion", await ErrorAsync(() => h.K.Codigos.ActivarAsync(new ActivarCodigoCmd(ep, "Azul", h.Camas["101A"],
+            AlertaModulo.Hospitalizacion, HospitalizacionAlertaTipos.CodigoActivado, null), true)));
     }
 
     // ---------- O1: el trabajador no procesa sedes en piloto ----------

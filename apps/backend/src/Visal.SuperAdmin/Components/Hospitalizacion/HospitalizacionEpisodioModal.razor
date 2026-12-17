@@ -1,10 +1,12 @@
 @using Microsoft.AspNetCore.Components.Authorization
+@using Visal.Application.AlertasClinicas
 @using Visal.Application.Episodios
 @using Visal.Application.Hospitalizacion
 @using Visal.Application.Plataforma.Acceso
 @using Visal.Application.Tenancy
 @using Visal.Application.Urgencias
 @using Visal.Domain.Entities
+@using Visal.Domain.Hospitalizacion
 @using Visal.SuperAdmin.Components.Urgencias
 @inject IHospitalizacionService Svc
 @inject ISolicitudIngresoService Solicitudes
@@ -62,7 +64,7 @@
         else if (_tab == "interconsultas") { <InterconsultasPanel D="_d" Permisos="Permisos" ProfesionalId="ProfesionalId" OnHecho="HijoAsync" /> }
         else if (_tab == "permisos") { <PermisosSalidaPanel D="_d" Permisos="Permisos" ProfesionalId="ProfesionalId" OnHecho="HijoAsync" /> }
         else if (_tab == TabCodigo && _d.Ingreso is not null) { <CodigoAzulPanel D="_d" Permisos="Permisos" OnHecho="HijoAsync" /> }
-        else if (_tab == "alertas") { <UrgenciasAlertasEpisodio EpisodioId="_d.Episodio.Id" Permisos="HospitalizacionUi.DeAlertas(Permisos)" OnCambio="@(() => HijoAsync("Alerta acusada."))" /> }
+        else if (_tab == "alertas") { <UrgenciasAlertasEpisodio EpisodioId="_d.Episodio.Id" Permisos="HospitalizacionUi.DeAlertas(Permisos)" Mostrar="MostrarAlerta" OnCambio="@(() => HijoAsync("Alerta acusada."))" /> }
         else if (_tab == "ubicacion")
         {
             @if (_d.Ingreso is not null && !Terminal) { <EstanciaPanel D="_d" Permisos="Permisos" OnHecho="HijoAsync" OnAnulado="OnAnulado" /> }
@@ -242,6 +244,10 @@
         try { _acceso = await AccesoClinico.AbrirEpisodioAsync(EpisodioId); }
         catch (InvalidOperationException ex) { _error = ex.Message; }
     }
+
+    /// <summary>O8 (ola 5): los avisos de interconsulta son de quien responde; otro no los ve ni los acusa desde la ficha.</summary>
+    private bool MostrarAlerta(AlertaClinicaDto a) => Permisos.ResponderInterconsulta
+        || a.Tipo is not (HospitalizacionAlertaTipos.InterconsultaSolicitada or HospitalizacionAlertaTipos.InterconsultaSinRespuesta);
 
     private void Ir(string tab) => (_tab, _error, _ok) = (tab, null, null);
 

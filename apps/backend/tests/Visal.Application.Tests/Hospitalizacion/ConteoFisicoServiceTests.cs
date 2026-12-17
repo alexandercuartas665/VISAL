@@ -112,6 +112,43 @@ public sealed class ConteoFisicoServiceTests
     }
 
     [Fact]
+    public async Task O4_un_ingreso_despues_de_iniciar_el_conteo_no_da_discrepancia_falsa()
+    {
+        var h = await H.CrearAsync();
+        var c = await h.Conteo.IniciarAsync(h.Unidad, "Manana", Conteo);
+        Assert.Null(c.Items.Single(i => i.Codigo == "102A").EpisodioId);
+
+        var ep = await h.IngresadoAsync("9002", "102A");
+        var marcas = new Dictionary<string, ConteoFisicoMarca> { ["102A"] = ConteoFisicoMarca.Ocupada };
+        c = await h.Conteo.CerrarAsync((await MarcarAsync(h, c, marcas)).Id, Conteo);
+
+        Assert.Equal((0, true), (c.Discrepancias, c.Resuelto));
+        Assert.Equal(ep, c.Items.Single(i => i.Codigo == "102A").EpisodioId);
+    }
+
+    [Fact]
+    public async Task O2_a_las_0030_el_conteo_de_la_noche_es_del_dia_en_que_empezo_y_cierra_su_aviso()
+    {
+        var h = await H.CrearAsync();
+        // 10:00 del 5 -> 00:30 del 6 (hora local): sigue la noche que empezo el 5 a las 19:00.
+        h.Avanzar(TimeSpan.FromMinutes(14 * 60 + 30));
+        var r = await h.Conteo.ResumenAsync(h.Unidad, Conteo);
+        Assert.Equal(("Noche", new DateOnly(2026, 12, 5)), (r.TurnoActual, r.Hoy));
+
+        await h.VencerAsync();
+        var a = Assert.Single(h.Alertas(HospitalizacionAlertaTipos.ConteoFisicoPendiente));
+        Assert.Contains("Noche del 05/12", a.Detalle);
+
+        var c = await h.Conteo.IniciarAsync(h.Unidad, "Noche", Conteo);
+
+        Assert.Equal(new DateOnly(2026, 12, 5), c.Fecha);
+        Assert.Equal(c.Id, (await h.Conteo.IniciarAsync(h.Unidad, "Noche", Conteo)).Id);
+        Assert.Empty(h.Alertas(HospitalizacionAlertaTipos.ConteoFisicoPendiente));
+        Assert.Equal(0, (await h.VencerAsync()).AlertasCreadas);
+        Assert.Contains((await h.Conteo.ResumenAsync(h.Unidad, Conteo)).Recientes, x => x.Id == c.Id && x.Fecha == r.Hoy);
+    }
+
+    [Fact]
     public async Task Sin_conteo_por_turno_en_la_politica_no_hay_aviso()
     {
         var h = await H.CrearAsync(p => p.ConteoFisicoPorTurno = false);

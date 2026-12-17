@@ -105,7 +105,7 @@ public sealed class HospitalizacionVencimientosService(
         // Limpieza (pasos 4 y 5): la cola es de la sede (camas y boxes), la vigila su primera unidad para no repetir.
         if (c.PrimeraDeLaSede)
         {
-            await Paso("limpieza_sin_tarea", db => TareaLimpiezaService.SincronizarAsync(db, tenant, c.SedeId, ct));
+            await Paso("limpieza_sin_tarea", db => TareaLimpiezaService.SincronizarAsync(db, tenant, c.SedeId, c.Ahora, ct));
             creadas += await Paso("limpieza_demorada", db => TareaLimpiezaService.DemoradasAsync(db, alertas, c.SedeId, c.Politica.LimpiezaAlertaMin, c.Ahora, ct));
         }
         creadas += await Paso("conteo_fisico", async db => await ConteoFisicoService.PendientesAsync(db, alertas,

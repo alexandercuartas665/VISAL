@@ -46,8 +46,11 @@ public sealed class HospitalizacionTableroService(
 
         // Ola 5: tarea de limpieza de cada cama en limpieza y codigos activos de los ocupantes.
         var inicioDia = HospitalizacionCamas.InicioDelDia(ahora);
+        // O5 (ola 5): las terminadas, acotadas a la semana como la cola (en sedes sin verificacion crecian sin tope).
+        var semana = ahora.AddDays(-7);
         var tareas = await db.TareasLimpieza.AsNoTracking().Where(t => camaIds.Contains(t.LocationId)
-            && (t.Estado == TareaLimpiezaEstado.Pendiente || t.Estado == TareaLimpiezaEstado.EnCurso || t.Estado == TareaLimpiezaEstado.Terminada
+            && (t.Estado == TareaLimpiezaEstado.Pendiente || t.Estado == TareaLimpiezaEstado.EnCurso
+                || (t.Estado == TareaLimpiezaEstado.Terminada && t.TerminadaEn >= semana)
                 || (t.Estado == TareaLimpiezaEstado.Verificada && t.TerminadaEn >= inicioDia))).ToListAsync(ct);
         var operarios = await UrgenciasNombres.UsuariosAsync(db, tareas.Select(t => t.AsignadaAUsuarioId), ct);
         var ocupantes = enCama.Select(x => x.Episodio.Id).ToList();
@@ -60,10 +63,10 @@ public sealed class HospitalizacionTableroService(
             CamaLimpiezaDto? limpieza = null;
             if (c.Cama.Estado == LocationEstado.Limpieza)
             {
-                var t = tareas.FirstOrDefault(x => x.LocationId == c.Cama.Id && TareaLimpiezaReglas.EstaAbierta(x.Estado))
+                var t = tareas.FirstOrDefault(x => x.LocationId == c.Cama.Id && TareaLimpiezaReglas.EstaAbierta(x.Estado) && !TareaLimpiezaService.DeOtroCiclo(x, c.Cama))
                     ?? TareaLimpiezaService.EsperandoVerificacion(tareas, c.Cama);
                 limpieza = t is null
-                    ? new CamaLimpiezaDto(await TareaLimpiezaService.TipoDeAsync(db, c.Cama, ct), null, null, false)
+                    ? new CamaLimpiezaDto(await TareaLimpiezaService.TipoDeAsync(db, c.Cama, ahora, ct), null, null, false)
                     : new CamaLimpiezaDto(t.Tipo, t.Estado, t.AsignadaAUsuarioId is Guid a ? operarios.GetValueOrDefault(a) : null, t.Estado == TareaLimpiezaEstado.Terminada);
             }
             mapa.Add((c.Habitacion, new CamaMapaDto(EpisodiosDb.ToDto(c.Cama), ocupante, reservas.GetValueOrDefault(c.Cama.Id),

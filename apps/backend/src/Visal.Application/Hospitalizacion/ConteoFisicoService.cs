@@ -96,7 +96,7 @@ public sealed class ConteoFisicoService(IApplicationDbContextFactory dbFactory, 
         var nombre = turnos.Select(t => t.Nombre).FirstOrDefault(t => string.Equals(t, turno?.Trim(), StringComparison.OrdinalIgnoreCase))
             ?? throw new InvalidOperationException("Elige un turno de la politica de la sede.");
         var ahora = clock.GetUtcNow();
-        var fecha = DateOnly.FromDateTime(HospitalizacionHora.Local(ahora).DateTime);
+        var fecha = FechaDelTurno(ahora, politica.TurnosJson, nombre);
         var existente = await db.ConteosFisicosCamas.FirstOrDefaultAsync(c => c.UnidadLocationId == unidad.Id && c.Fecha == fecha && c.Turno == nombre, ct);
         if (existente is not null)
         {
@@ -134,10 +134,14 @@ public sealed class ConteoFisicoService(IApplicationDbContextFactory dbFactory, 
         {
             if (c.CerradoEn is not null) throw new InvalidOperationException("El conteo ya se cerro.");
             var item = items.FirstOrDefault(i => i.LocationId == locationId) ?? throw new InvalidOperationException("Esa cama no esta en el conteo.");
+            // O4 (ola 5): lo que dice el sistema se relee al marcar; un ingreso o traslado legitimo despues de iniciar el conteo
+            // no da una discrepancia falsa ni tapa una real.
+            var unidad = await UnidadAsync(db, c.UnidadLocationId, ct);
+            item.Sistema = (await OcupacionAsync(db, unidad, ct)).TryGetValue(locationId, out var o) && o is { } x
+                ? new Sistema { EpisodioId = x.EpisodioId, Numero = x.Numero } : null;
             item.Fisico = Marca(fisico);
             item.Nota = texto;
             c.ItemsJson = JsonSerializer.Serialize(items, Json);
-            await Task.CompletedTask;
             return null;
         }, ct);
     }
@@ -222,13 +226,15 @@ public sealed class ConteoFisicoService(IApplicationDbContextFactory dbFactory, 
         var sede = await UrgenciasEpisodioService.SedeDeAsync(db, unidad, ct) ?? throw new InvalidOperationException("La unidad no tiene sede.");
         var politica = await politicas.GetAsync(sede, ct);
         var ahora = clock.GetUtcNow();
-        var hoy = DateOnly.FromDateTime(HospitalizacionHora.Local(ahora).DateTime);
+        var actual = HospitalizacionHora.TurnoEn(ahora, politica.TurnosJson);
+        // O2: la "fecha de hoy" del conteo es la del turno en curso (a las 00:30 sigue la noche de ayer).
+        var hoy = actual?.Fecha ?? DateOnly.FromDateTime(HospitalizacionHora.Local(ahora).DateTime);
         var desde = hoy.AddDays(-2);
         var lista = await db.ConteosFisicosCamas.AsNoTracking().Where(c => c.UnidadLocationId == unidad.Id && c.Fecha >= desde)
             .OrderByDescending(c => c.IniciadoEn).ToListAsync(ct);
         var dtos = new List<ConteoFisicoDto>();
         foreach (var c in lista) dtos.Add(await DtoAsync(db, c, ct));
-        return new ConteoFisicoResumenDto(HospitalizacionHora.TurnoEn(ahora, politica.TurnosJson)?.Turno, hoy,
+        return new ConteoFisicoResumenDto(actual?.Turno, hoy,
             HospitalizacionHora.Turnos(politica.TurnosJson).Select(t => t.Nombre).ToList(), dtos);
     }
 
@@ -241,18 +247,34 @@ public sealed class ConteoFisicoService(IApplicationDbContextFactory dbFactory, 
     {
         if (!politica.ConteoFisicoPorTurno) return 0;
         var hoy = DateOnly.FromDateTime(HospitalizacionHora.Local(ahora).DateTime);
-        var hechos = await db.ConteosFisicosCamas.AsNoTracking().Where(c => c.UnidadLocationId == unidad.Id && c.Fecha == hoy).Select(c => c.Turno).ToListAsync(ct);
+        var turnos = HospitalizacionHora.Turnos(politica.TurnosJson);
+        // Los turnos que empezaron hoy y, O2, el turno en curso aunque haya empezado ayer (la noche que cruza la medianoche).
+        var candidatos = turnos.Select(t => (Fecha: hoy, t.Nombre, t.Inicio)).ToList();
+        if (HospitalizacionHora.TurnoEn(ahora, politica.TurnosJson) is { } actual && actual.Fecha != hoy)
+            candidatos.Add((actual.Fecha, actual.Turno, turnos.First(t => t.Nombre == actual.Turno).Inicio));
+        var desde = hoy.AddDays(-1);
+        var hechos = (await db.ConteosFisicosCamas.AsNoTracking().Where(c => c.UnidadLocationId == unidad.Id && c.Fecha >= desde)
+            .Select(c => new { c.Fecha, c.Turno }).ToListAsync(ct)).Select(c => (c.Fecha, c.Turno)).ToHashSet();
         var n = 0;
-        foreach (var (nombre, inicio) in HospitalizacionHora.Turnos(politica.TurnosJson))
+        foreach (var (fecha, nombre, inicio) in candidatos)
         {
-            if (hechos.Contains(nombre) || HospitalizacionHora.InicioTurno(hoy, inicio).AddMinutes(politica.MinutosConteoFisicoTrasTurno) > ahora) continue;
+            if (hechos.Contains((fecha, nombre)) || HospitalizacionHora.InicioTurno(fecha, inicio).AddMinutes(politica.MinutosConteoFisicoTrasTurno) > ahora) continue;
             var a = await alertas.CrearSiNoExisteAsync(db, new CrearAlertaCmd(AlertaModulo.Hospitalizacion, HospitalizacionAlertaTipos.ConteoFisicoPendiente,
-                AlertaSeveridad.Info, $"Conteo fisico pendiente - {unidad.Nombre}", $"Turno {nombre} de hoy sin conteo de camas.", null, null, unidad.Id,
-                ReferenciaPendiente(unidad.Id, hoy, nombre), nameof(ConteoFisicoCamas), null, null, null), ct);
+                AlertaSeveridad.Info, $"Conteo fisico pendiente - {unidad.Nombre}", $"Turno {nombre} del {fecha:dd/MM} sin conteo de camas.", null, null, unidad.Id,
+                ReferenciaPendiente(unidad.Id, fecha, nombre), nameof(ConteoFisicoCamas), null, null, null), ct);
             if (a.Creada) n++;
         }
         return n;
     }
+
+    /// <summary>
+    /// O2 (ola 5): fecha del conteo. Si el turno elegido es el que esta en curso, la de su inicio (la noche que empezo ayer
+    /// sigue siendo de ayer a las 00:30); si no, la fecha local de hoy.
+    /// </summary>
+    internal static DateOnly FechaDelTurno(DateTimeOffset ahora, string? turnosJson, string turno) =>
+        HospitalizacionHora.TurnoEn(ahora, turnosJson) is { } actual && string.Equals(actual.Turno, turno, StringComparison.OrdinalIgnoreCase)
+            ? actual.Fecha
+            : DateOnly.FromDateTime(HospitalizacionHora.Local(ahora).DateTime);
 
     /// <summary>Id estable del aviso de conteo pendiente de una unidad, fecha y turno.</summary>
     internal static Guid ReferenciaPendiente(Guid unidadId, DateOnly fecha, string turno) =>

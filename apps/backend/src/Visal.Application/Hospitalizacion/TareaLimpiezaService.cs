@@ -63,7 +63,7 @@ public sealed class TareaLimpiezaService(IApplicationDbContextFactory dbFactory,
 
     public async Task<IReadOnlyList<LimpiezaUnidadDto>> ListarUnidadesAsync(Guid sucursalId, HospitalizacionPermisos permisos, CancellationToken ct = default)
     {
-        Exigir(permisos);
+        ExigirLectura(permisos);
         using var db = dbFactory.Create();
         return (await UnidadesAsync(db, sucursalId, ct)).Select(u => new LimpiezaUnidadDto(u.Id, u.Nombre, u.Servicio!.Value)).ToList();
     }
@@ -71,7 +71,7 @@ public sealed class TareaLimpiezaService(IApplicationDbContextFactory dbFactory,
     public async Task<LimpiezaColaDto> ListarColaAsync(Guid sucursalId, Guid? unidadLocationId, bool incluirTerminadasHoy, HospitalizacionPermisos permisos,
         CancellationToken ct = default)
     {
-        Exigir(permisos);
+        ExigirLectura(permisos);
         using var db = dbFactory.Create();
         var ahora = clock.GetUtcNow();
         var politica = await politicas.GetAsync(sucursalId, ct);
@@ -93,11 +93,11 @@ public sealed class TareaLimpiezaService(IApplicationDbContextFactory dbFactory,
         var abiertas = tareas.Where(t => TareaLimpiezaReglas.EstaAbierta(t.Estado)).GroupBy(t => t.LocationId).ToDictionary(g => g.Key, g => g.First());
         foreach (var r in recursos.Values.Where(r => r.Recurso.Estado == LocationEstado.Limpieza))
         {
-            if (abiertas.TryGetValue(r.Recurso.Id, out var t) || (t = EsperandoVerificacion(tareas, r.Recurso)) is not null)
+            if ((abiertas.TryGetValue(r.Recurso.Id, out var t) && !DeOtroCiclo(t, r.Recurso)) || (t = EsperandoVerificacion(tareas, r.Recurso)) is not null)
                 filas.Add(Dto(t, r, listas, nombres, politica));
             else
             {
-                var tipo = await TipoAsync(db, r.Recurso, ct);
+                var tipo = await TipoAsync(db, r.Recurso, ahora, ct);
                 filas.Add(new TareaLimpiezaDto(null, r.Recurso.Id, r.Codigo, r.Habitacion, r.Unidad.Id, r.Unidad.Nombre, tipo, TareaLimpiezaEstado.Pendiente,
                     r.Recurso.EstadoDesde ?? ahora, null, null, null, null, null, false, TareaLimpiezaReglas.ListaPara(listas, tipo), null));
             }
@@ -238,7 +238,7 @@ public sealed class TareaLimpiezaService(IApplicationDbContextFactory dbFactory,
     /// Paso 5: crea la tarea de cada cama o box en limpieza que no la tenga y cancela las abiertas de recursos que salieron de
     /// limpieza por otra via (urgencias libero el box, se salto la limpieza). Dentro de la transaccion del llamador.
     /// </summary>
-    internal static async Task<int> SincronizarAsync(IApplicationDbContext db, ITenantContext tenant, Guid sedeId, CancellationToken ct)
+    internal static async Task<int> SincronizarAsync(IApplicationDbContext db, ITenantContext tenant, Guid sedeId, DateTimeOffset ahora, CancellationToken ct)
     {
         var tenantId = EpisodiosDb.Tenant(tenant);
         var recursos = await RecursosAsync(db, await UnidadesAsync(db, sedeId, ct), ct);
@@ -246,17 +246,14 @@ public sealed class TareaLimpiezaService(IApplicationDbContextFactory dbFactory,
         var abiertas = await db.TareasLimpieza.Where(t => ids.Contains(t.LocationId)
             && (t.Estado == TareaLimpiezaEstado.Pendiente || t.Estado == TareaLimpiezaEstado.EnCurso)).ToListAsync(ct);
         var n = 0;
-        foreach (var t in abiertas.Where(t => recursos[t.LocationId].Recurso.Estado != LocationEstado.Limpieza))
-        {
-            t.Estado = TareaLimpiezaEstado.Cancelada;
-            t.CanceladaMotivo = "La cama salio de limpieza por otra via";
-        }
+        foreach (var t in abiertas.Where(t => recursos[t.LocationId].Recurso.Estado != LocationEstado.Limpieza || DeOtroCiclo(t, recursos[t.LocationId].Recurso)))
+            CancelarHuerfana(t);
         var conTarea = abiertas.Where(t => t.Estado != TareaLimpiezaEstado.Cancelada).Select(t => t.LocationId).ToHashSet();
         var terminadas = await db.TareasLimpieza.AsNoTracking().Where(t => ids.Contains(t.LocationId) && t.Estado == TareaLimpiezaEstado.Terminada).ToListAsync(ct);
         conTarea.UnionWith(recursos.Values.Where(r => EsperandoVerificacion(terminadas, r.Recurso) is not null).Select(r => r.Recurso.Id));
         foreach (var r in recursos.Values.Where(r => r.Recurso.Estado == LocationEstado.Limpieza && !conTarea.Contains(r.Recurso.Id)))
         {
-            db.TareasLimpieza.Add(await NuevaAsync(db, tenantId, r, ct));
+            db.TareasLimpieza.Add(await NuevaAsync(db, tenantId, r, ahora, ct));
             n++;
         }
         return n;
@@ -304,11 +301,19 @@ public sealed class TareaLimpiezaService(IApplicationDbContextFactory dbFactory,
         var r = await RecursoAsync(db, locationId, ct);
         if (r.Recurso.Estado != LocationEstado.Limpieza) throw new InvalidOperationException(MsgNoEnLimpieza);
         var t = await AbiertaAsync(db, locationId, ct);
+        if (t is not null && DeOtroCiclo(t, r.Recurso))
+        {
+            // O3 (ola 5): la abierta es de un paso anterior por limpieza (el box se libero por otra via y volvio); se cancela
+            // y se guarda antes de crear la nueva para no chocar con el indice unico de tarea abierta.
+            CancelarHuerfana(t);
+            await db.SaveChangesAsync(ct);
+            t = null;
+        }
         if (t is null)
         {
             if (EsperandoVerificacion(await TerminadasAsync(db, locationId, ct), r.Recurso) is not null)
                 throw new InvalidOperationException("Esta limpieza ya se termino; falta que enfermeria la verifique.");
-            t = await NuevaAsync(db, tenantId, r, ct);
+            t = await NuevaAsync(db, tenantId, r, clock.GetUtcNow(), ct);
             db.TareasLimpieza.Add(t);
         }
         var antes = new { Estado = t.Estado.ToString(), t.AsignadaAUsuarioId };
@@ -350,9 +355,19 @@ public sealed class TareaLimpiezaService(IApplicationDbContextFactory dbFactory,
         db.TareasLimpieza.FirstOrDefaultAsync(t => t.LocationId == locationId
             && (t.Estado == TareaLimpiezaEstado.Pendiente || t.Estado == TareaLimpiezaEstado.EnCurso), ct);
 
-    private static async Task<TareaLimpieza> NuevaAsync(IApplicationDbContext db, Guid tenantId, RecursoLimpieza r, CancellationToken ct)
+    /// <summary>O3: tarea abierta solicitada antes de que la cama entrara a limpieza esta vez (quedo de un ciclo anterior).</summary>
+    internal static bool DeOtroCiclo(TareaLimpieza t, Location cama) =>
+        cama.EstadoDesde is { } desde && t.SolicitadaEn < desde.AddSeconds(-1);
+
+    private static void CancelarHuerfana(TareaLimpieza t)
     {
-        var (episodio, aislamiento, vecina) = await OrigenAsync(db, r.Recurso, ct);
+        t.Estado = TareaLimpiezaEstado.Cancelada;
+        t.CanceladaMotivo = "La cama salio de limpieza por otra via";
+    }
+
+    private static async Task<TareaLimpieza> NuevaAsync(IApplicationDbContext db, Guid tenantId, RecursoLimpieza r, DateTimeOffset ahora, CancellationToken ct)
+    {
+        var (episodio, aislamiento, vecina) = await OrigenAsync(db, r.Recurso, ahora, ct);
         return new TareaLimpieza
         {
             TenantId = tenantId,
@@ -361,16 +376,16 @@ public sealed class TareaLimpiezaService(IApplicationDbContextFactory dbFactory,
             EpisodioOrigenId = episodio,
             AislamientoPrevio = aislamiento,
             Tipo = TareaLimpiezaReglas.TipoPara(aislamiento, vecina),
-            SolicitadaEn = r.Recurso.EstadoDesde ?? DateTimeOffset.UtcNow,
+            SolicitadaEn = r.Recurso.EstadoDesde ?? ahora,
             Estado = TareaLimpiezaEstado.Pendiente,
         };
     }
 
-    internal static Task<TareaLimpiezaTipo> TipoDeAsync(IApplicationDbContext db, Location l, CancellationToken ct) => TipoAsync(db, l, ct);
+    internal static Task<TareaLimpiezaTipo> TipoDeAsync(IApplicationDbContext db, Location l, DateTimeOffset ahora, CancellationToken ct) => TipoAsync(db, l, ahora, ct);
 
-    private static async Task<TareaLimpiezaTipo> TipoAsync(IApplicationDbContext db, Location l, CancellationToken ct)
+    private static async Task<TareaLimpiezaTipo> TipoAsync(IApplicationDbContext db, Location l, DateTimeOffset ahora, CancellationToken ct)
     {
-        var (_, aislamiento, vecina) = await OrigenAsync(db, l, ct);
+        var (_, aislamiento, vecina) = await OrigenAsync(db, l, ahora, ct);
         return TareaLimpiezaReglas.TipoPara(aislamiento, vecina);
     }
 
@@ -378,9 +393,10 @@ public sealed class TareaLimpiezaService(IApplicationDbContextFactory dbFactory,
     /// Quien dejo la cama en limpieza: el ultimo episodio que la ocupo hasta ese momento (con el aislamiento que pidio su
     /// ingreso), o un aislamiento vecino que se levanto. Solo para el tipo de limpieza; no se muestra en la cola.
     /// </summary>
-    private static async Task<(Guid? Episodio, LocationAislamiento? Aislamiento, bool Vecina)> OrigenAsync(IApplicationDbContext db, Location l, CancellationToken ct)
+    private static async Task<(Guid? Episodio, LocationAislamiento? Aislamiento, bool Vecina)> OrigenAsync(IApplicationDbContext db, Location l,
+        DateTimeOffset ahora, CancellationToken ct)
     {
-        var desde = (l.EstadoDesde ?? DateTimeOffset.UtcNow).AddMinutes(-2);
+        var desde = (l.EstadoDesde ?? ahora).AddMinutes(-2);
         var ultima = await db.EpisodioUbicaciones.AsNoTracking().Where(u => u.LocationId == l.Id && !u.EsReserva && u.Hasta != null && u.Hasta >= desde)
             .OrderByDescending(u => u.Hasta).Select(u => (Guid?)u.EpisodioId).FirstOrDefaultAsync(ct);
         LocationAislamiento? aislamiento = null;
@@ -455,6 +471,13 @@ public sealed class TareaLimpiezaService(IApplicationDbContextFactory dbFactory,
     private static void Exigir(HospitalizacionPermisos permisos)
     {
         ArgumentNullException.ThrowIfNull(permisos);
-        HospitalizacionPermisos.Exigir(permisos.Limpieza || permisos.OperarUbicaciones, "Ver la cola de limpieza", HospitalizacionPermisos.PermLimpieza);
+        HospitalizacionPermisos.Exigir(permisos.Limpieza || permisos.OperarUbicaciones, "Operar la cola de limpieza", HospitalizacionPermisos.PermLimpieza);
+    }
+
+    /// <summary>O1 (ola 5): quien verifica (enfermeria con hospitalizacion.ingresar) tambien lee la cola; operarla sigue siendo de limpieza.</summary>
+    private static void ExigirLectura(HospitalizacionPermisos permisos)
+    {
+        ArgumentNullException.ThrowIfNull(permisos);
+        HospitalizacionPermisos.Exigir(permisos.Limpieza || permisos.VerificarLimpieza, "Ver la cola de limpieza", HospitalizacionPermisos.PermLimpieza);
     }
 }

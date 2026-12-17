@@ -363,7 +363,7 @@ public sealed partial class SolicitudIngresoService(
             throw new InvalidOperationException("La unidad no es de hospitalizacion en esta sede o esta inactiva.");
     }
 
-    private static string Motivo(string? texto, string accion)
+    internal static string Motivo(string? texto, string accion)
     {
         var t = texto?.Trim() ?? "";
         if (t.Length < MotivoMin) throw new InvalidOperationException($"Indica el motivo para {accion} (minimo {MotivoMin} caracteres).");
@@ -376,7 +376,7 @@ public sealed partial class SolicitudIngresoService(
         return t is null || t.Length <= max ? t : throw new InvalidOperationException($"{campo} admite maximo {max} caracteres.");
     }
 
-    private static string Obligatorio(string? texto, int max, string mensaje, string campo) =>
+    internal static string Obligatorio(string? texto, int max, string mensaje, string campo) =>
         Opcional(texto, max, campo) ?? throw new InvalidOperationException(mensaje);
 
     private static EpisodioPrioridad Prioridad(SolicitudPrioridad p) => p switch

@@ -12,7 +12,7 @@ namespace Visal.Application.Hospitalizacion;
 internal static class HospitalizacionLectura
 {
     internal static async Task<List<HospitalizacionEpisodioDto>> DtosAsync(IApplicationDbContext db, IReadOnlyList<Episodio> lista, HospitalizacionPermisos permisos,
-        IReadOnlyDictionary<Guid, int> estanciaProlongadaPorSede, DateTimeOffset ahora, CancellationToken ct)
+        IReadOnlyDictionary<Guid, HospitalizacionPolicyDto> politicaPorSede, DateTimeOffset ahora, CancellationToken ct)
     {
         if (lista.Count == 0) return [];
         var ids = lista.Select(e => e.Id).ToList();
@@ -43,8 +43,16 @@ internal static class HospitalizacionLectura
 
         var alertas = await db.AlertasClinicas.AsNoTracking().Where(a => a.EpisodioId != null && ids.Contains(a.EpisodioId.Value) && a.Estado != AlertaEstado.Cerrada)
             .GroupBy(a => a.EpisodioId!.Value).Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(g => g.Key, g => g.N, ct);
-        var conPlan = (await db.PlanesCuidadoEnfermeria.AsNoTracking().Where(p => ids.Contains(p.EpisodioId) && p.Vigente && !p.Anulado)
-            .Select(p => p.EpisodioId).Distinct().ToListAsync(ct)).ToHashSet();
+        var planes = await db.PlanesCuidadoEnfermeria.AsNoTracking().Where(p => ids.Contains(p.EpisodioId) && p.Vigente && !p.Anulado)
+            .Select(p => new { p.EpisodioId, p.Secuencia, p.Turno, p.ResumenCuidados, p.OcurridoEn }).ToDictionaryAsync(p => p.EpisodioId, ct);
+        var interconsultas = (await db.Interconsultas.AsNoTracking().Where(i => ids.Contains(i.EpisodioId)
+                && (i.Estado == InterconsultaEstado.Solicitada || i.Estado == InterconsultaEstado.Aceptada))
+            .Select(i => new { i.EpisodioId, i.VenceEn }).ToListAsync(ct)).ToLookup(i => i.EpisodioId, i => i.VenceEn);
+        var permisosSalida = await db.PermisosSalida.AsNoTracking().Where(p => ids.Contains(p.EpisodioId)
+                && (p.Estado == PermisoSalidaEstado.Vigente || p.Estado == PermisoSalidaEstado.Vencido))
+            .Select(p => new { p.EpisodioId, p.Id, p.SalidaEn, p.RetornoEsperadoEn, p.CamaLiberada }).ToDictionaryAsync(p => p.EpisodioId, ct);
+        var traslados = await TrasladosAsync(db, ids, ver: permisos.VerNombre, ahora, ct);
+        var evoluciones = await UltimasEvolucionesAsync(db, ids, ct);
         var hijos = (await db.Episodios.AsNoTracking().Where(h => h.EpisodioPadreId != null && ids.Contains(h.EpisodioPadreId.Value) && h.Activo
                 && (h.Tipo == EpisodioTipo.Uci || h.Tipo == EpisodioTipo.Quirofano)
                 && h.Estado != EpisodioEstado.Finished && h.Estado != EpisodioEstado.Cancelled && h.Estado != EpisodioEstado.EnteredInError)
@@ -65,6 +73,10 @@ internal static class HospitalizacionLectura
             // La llegada a la primera cama. El episodio empieza antes, al pedirla: no sirve para contar la estancia.
             var ingresadaEn = s?.IngresadaEn ?? porEpisodio[e.Id].Where(u => !u.EsReserva).Min(u => (DateTimeOffset?)u.Desde);
             var dias = Dias(ingresadaEn, e.FechaFin ?? ahora);
+            var politica = politicaPorSede.GetValueOrDefault(e.SucursalId);
+            var plan = planes.GetValueOrDefault(e.Id);
+            var permiso = permisosSalida.GetValueOrDefault(e.Id);
+            DateTimeOffset? evolucion = evoluciones.TryGetValue(e.Id, out var ultima) ? ultima : null;
             var padre = e.EpisodioPadreId is Guid p ? padres.GetValueOrDefault(p) : null;
             var tratante = responsables.GetValueOrDefault((e.Id, ParticipanteRol.MedicoTratante));
             var enfermera = responsables.GetValueOrDefault((e.Id, ParticipanteRol.EnfermeraJefe));
@@ -77,10 +89,38 @@ internal static class HospitalizacionLectura
                 cama?.ParentId is Guid h ? habs.GetValueOrDefault(h) : null, dto.UnidadActualNombre, e.UnidadActualId, actual?.Desde, cama?.EsContingencia ?? false, ingresadaEn,
                 tratante?.ProfesionalId, tratante?.NombreCompleto, enfermera?.ProfesionalId, enfermera?.NombreCompleto,
                 dias, alertas.GetValueOrDefault(e.Id),
-                !EpisodioTransicionValidator.EsTerminal(e.Estado) && estanciaProlongadaPorSede.TryGetValue(e.SucursalId, out var max) && dias >= max,
-                hijos[e.Id].FirstOrDefault(), conPlan.Contains(e.Id), ver);
+                !EpisodioTransicionValidator.EsTerminal(e.Estado) && politica is not null && dias >= politica.EstanciaProlongadaDias,
+                hijos[e.Id].FirstOrDefault(), plan is not null, ver,
+                plan is null ? null : new PlanCuidadoResumenDto(plan.Secuencia, plan.Turno, ver ? plan.ResumenCuidados : null, plan.OcurridoEn,
+                    politica is not null && plan.OcurridoEn.AddHours(politica.HorasPlanCuidadoVencido) < ahora),
+                interconsultas[e.Id].Count(), interconsultas[e.Id].Count(v => v < ahora),
+                permiso is null ? null : new PermisoSalidaResumenDto(permiso.Id, permiso.SalidaEn, permiso.RetornoEsperadoEn, permiso.RetornoEsperadoEn < ahora, permiso.CamaLiberada),
+                traslados.GetValueOrDefault(e.Id), evolucion,
+                politica is not null && e.Estado == EpisodioEstado.InProgress && (evolucion ?? ingresadaEn)?.AddHours(politica.EvolucionSinRegistroHoras) < ahora);
         }).ToList();
     }
+
+    /// <summary>Ultima historia clinica o evolucion de cada episodio; sin ninguna, no aparece.</summary>
+    internal static async Task<Dictionary<Guid, DateTimeOffset>> UltimasEvolucionesAsync(IApplicationDbContext db, List<Guid> ids, CancellationToken ct)
+    {
+        var historias = await db.HistoriasClinicas.AsNoTracking().Where(h => h.EpisodioId != null && ids.Contains(h.EpisodioId.Value) && h.Estado != HistoriaClinicaEstado.Inactiva)
+            .Select(h => new { h.Id, EpisodioId = h.EpisodioId!.Value, h.FechaApertura }).ToListAsync(ct);
+        var episodioDe = historias.ToDictionary(h => h.Id, h => h.EpisodioId);
+        var hcIds = historias.Select(h => h.Id).ToList();
+        var documentos = await db.HistoriaClinicaDocumentos.AsNoTracking().Where(d => hcIds.Contains(d.HistoriaClinicaId) && d.Tipo == InterconsultaService.TipoEvolucion
+            && d.Estado != HistoriaClinicaEstado.Inactiva).Select(d => new { d.HistoriaClinicaId, d.FechaApertura }).ToListAsync(ct);
+        return historias.Select(h => (h.EpisodioId, h.FechaApertura)).Concat(documentos.Select(d => (EpisodioId: episodioDe[d.HistoriaClinicaId], d.FechaApertura)))
+            .GroupBy(x => x.EpisodioId).ToDictionary(g => g.Key, g => g.Max(x => x.FechaApertura));
+    }
+
+    private static async Task<Dictionary<Guid, TrasladoPendienteDto>> TrasladosAsync(IApplicationDbContext db, List<Guid> ids, bool ver, DateTimeOffset ahora, CancellationToken ct) =>
+        await (from t in db.TrasladosPendientes.AsNoTracking()
+               join d in db.Locations.AsNoTracking() on t.LocationDestinoId equals d.Id
+               join u in db.Locations.AsNoTracking() on t.UnidadDestinoId equals u.Id
+               join o in db.Locations.AsNoTracking() on t.LocationOrigenId equals o.Id
+               where ids.Contains(t.EpisodioId) && (t.Estado == TrasladoPendienteEstado.EnCola || t.Estado == TrasladoPendienteEstado.EnTraslado)
+               select new TrasladoPendienteDto(t.Id, t.EpisodioId, o.Codigo ?? o.Nombre, d.Id, d.Codigo ?? d.Nombre, u.Id, u.Nombre, t.Motivo, ver ? t.Justificacion : "",
+                   t.SolicitadoEn, t.VenceEn, t.VenceEn != null && t.VenceEn < ahora)).ToDictionaryAsync(t => t.EpisodioId, ct);
 
     /// <summary>Noches de estancia en hora de Colombia: 0 el dia del ingreso.</summary>
     internal static int Dias(DateTimeOffset? desde, DateTimeOffset hasta) => desde is not DateTimeOffset d ? 0
@@ -92,5 +132,6 @@ internal static class HospitalizacionLectura
             ver ? i.AislamientoMotivo : null, i.RequiereMonitoreo, i.RequiereAcompanantePermanente, i.BrazaleteVerificado, i.BrazaleteVerificadoEn, verificador,
             i.RiesgoCaidas, i.RiesgoUlceras, i.RiesgoFuga, i.MonitoreoIntensivoEnPiso,
             ver ? i.AcompananteNombre : null, ver ? i.AcompananteParentesco : null, ver ? i.AcompananteTelefono : null,
-            ver ? i.AutorizacionNumero : null, i.DiasAutorizados, i.AutorizacionVenceEn, ver ? i.Observaciones : null);
+            ver ? i.AutorizacionNumero : null, i.DiasAutorizados, i.AutorizacionVenceEn, ver ? i.Observaciones : null,
+            i.AltaPrevistaEn, ver ? i.AltaPrevistaNota : null);
 }

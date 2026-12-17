@@ -32,6 +32,12 @@ public interface IEpisodioService
     Task<EpisodioDto> CancelarAsync(IApplicationDbContext db, CancelarEpisodioCmd cmd, CancellationToken ct = default);
     Task<EpisodioDto> AnularAsync(AnularEpisodioCmd cmd, bool tienePermisoAnular, CancellationToken ct = default);
     Task<EpisodioDto> ReabrirAsync(ReabrirEpisodioCmd cmd, bool tienePermisoReabrir, CancellationToken ct = default);
+    /// <summary>
+    /// IMP-135 (Capa 9): deshace <see cref="CerrarPorIngresoCamaAsync"/> cuando el ingreso se anula por error, dentro de la
+    /// transaccion del llamador. Solo si el episodio cerro con egreso Hospitalizacion y su hijo ya esta cancelado. No pide
+    /// episodios.reabrir: deshace lo que hizo el sistema, no un egreso medico.
+    /// </summary>
+    Task<EpisodioDto> ReabrirPorIngresoAnuladoAsync(IApplicationDbContext db, ReabrirEpisodioCmd cmd, Guid episodioHijoId, CancellationToken ct = default);
     Task<EpisodioDto> ReconciliarNnAsync(ReconciliarNnCmd cmd, bool tienePermisoReconciliar, CancellationToken ct = default);
     Task<EpisodioParticipanteDto> AgregarParticipanteAsync(AgregarParticipanteCmd cmd, CancellationToken ct = default);
     Task<EpisodioParticipanteDto> AgregarParticipanteAsync(IApplicationDbContext db, AgregarParticipanteCmd cmd, CancellationToken ct = default);

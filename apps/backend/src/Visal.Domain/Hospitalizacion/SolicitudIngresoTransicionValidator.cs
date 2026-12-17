@@ -32,6 +32,13 @@ public static class SolicitudIngresoTransicionValidator
     public static bool EsTerminal(SolicitudEstado estado) =>
         estado is SolicitudEstado.Ingresada or SolicitudEstado.Cancelada or SolicitudEstado.Rechazada;
 
+    /// <summary>
+    /// Unica salida de una solicitud ya ingresada: anular el ingreso hecho por error antes de que enfermeria reciba al
+    /// paciente (usuario, 2026-12-17). No pasa por <see cref="Validar"/> para que nadie cancele un ingreso por otra via.
+    /// </summary>
+    public static string? ValidarAnulacion(SolicitudEstado estado) =>
+        estado == SolicitudEstado.Ingresada ? null : $"La solicitud esta {Nombre(estado)}: no hay un ingreso que anular.";
+
     /// <summary>La prioridad Inmediata solo sale de Urgencias, Quirofano o UCI (doc 3 seccion 2).</summary>
     public static string? ValidarPrioridad(SolicitudOrigen origen, SolicitudPrioridad prioridad) =>
         prioridad == SolicitudPrioridad.Inmediata

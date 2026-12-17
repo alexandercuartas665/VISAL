@@ -241,4 +241,103 @@ public sealed class AsignarCamaConcurrencyPgTests(EpisodiosPgFixture fx) : IClas
         Assert.Equal((1, 2, 50m, 1), (mapa.Contadores.Ocupadas, mapa.Contadores.CapacidadActiva, mapa.Contadores.OcupacionPct, mapa.SolicitudesPendientes.Count));
         Assert.Equal(1, Assert.Single(await tablero.GetResumenSedeAsync(m.Sucursal)).Ocupadas);
     }
+
+    // ---------- Ola 4 ----------
+
+    private static readonly HospitalizacionPermisos Estancia4 = Todo with { Trasladar = true, PlanCuidado = true, LevantarAislamiento = true };
+
+    private static (HospitalizacionEstanciaService Estancia, HospitalizacionVencimientosService Vencimientos) Ola4(Montaje m)
+    {
+        var tenant = new Tenant(m.S.TenantId);
+        var audit = new AuditWriter(m.S.Factory.Create());
+        var actual = new UsuarioTenantActual(m.S.Factory, tenant);
+        var alertas = new AlertaClinicaService(m.S.Factory, tenant, audit, TimeProvider.System);
+        var politicas = new HospitalizacionPolicyService(m.S.Factory, tenant, new MemoryCache(new MemoryCacheOptions()), audit, TimeProvider.System,
+            new AprobacionClinicaService(m.S.Factory, tenant, actual, new AmbitoAprobacionRegistry(Array.Empty<AmbitoAprobacion>()), audit, TimeProvider.System), actual);
+        return (new HospitalizacionEstanciaService(m.S.Factory, tenant, audit, TimeProvider.System, m.S.Episodios, m.S.Ubicaciones, m.S.Locations, alertas, politicas, m.Urgencias),
+            new HospitalizacionVencimientosService(m.S.Factory, tenant, audit, TimeProvider.System, m.S.Ubicaciones, m.S.Locations, alertas, politicas,
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<HospitalizacionVencimientosService>.Instance));
+    }
+
+    private async Task<(Guid Episodio, Guid Otra)> IngresadoAsync(Montaje m, int paciente, string habitacion)
+    {
+        var (cama, otra) = await HabitacionDobleAsync(m, habitacion);
+        var s = await PedirAsync(m, paciente);
+        await m.Solicitudes.IngresarAsync(Ingreso(m, s, cama), Todo);
+        await using var c = fx.NewContext(m.S.TenantId);
+        return ((await c.SolicitudesIngreso.FirstAsync(x => x.Id == s)).EpisodioId, otra);
+    }
+
+    [Fact]
+    public async Task HOS_CA_04_recibir_el_traslado_dos_veces_a_la_vez_deja_un_solo_movimiento()
+    {
+        var m = await MontarAsync(Vueltas);
+        var (estancia, _) = Ola4(m);
+        for (var i = 0; i < Vueltas; i++)
+        {
+            var (ep, otra) = await IngresadoAsync(m, i, "60" + i);
+            await estancia.TrasladarAsync(new TrasladarCmd(ep, otra, UbicacionMotivo.CambioCama, "Cerca de enfermeria"), Estancia4);
+
+            await GanaUnaAsync(() => estancia.ConfirmarRecepcionAsync(new RecibirTrasladoCmd(ep), Estancia4), () => estancia.ConfirmarRecepcionAsync(new RecibirTrasladoCmd(ep), Estancia4));
+
+            await using var c = fx.NewContext(m.S.TenantId);
+            Assert.Equal((2, 1), (await c.EpisodioUbicaciones.CountAsync(u => u.EpisodioId == ep), await c.EpisodioUbicaciones.CountAsync(u => u.EpisodioId == ep && u.Hasta == null)));
+            Assert.Equal(LocationEstado.Ocupada, (await c.Locations.FirstAsync(l => l.Id == otra)).Estado);
+        }
+    }
+
+    [Fact]
+    public async Task Ingresar_cuando_vence_la_reserva_no_deja_al_paciente_sin_cama()
+    {
+        var m = await MontarAsync(Vueltas);
+        var (_, vencimientos) = Ola4(m);
+        for (var i = 0; i < Vueltas; i++)
+        {
+            var (cama, _) = await HabitacionDobleAsync(m, "70" + i);
+            var s = await PedirAsync(m, i);
+            await m.Solicitudes.AsignarCamaAsync(new AsignarCamaCmd(s, cama), Todo);
+            await using (var c = fx.NewContext(m.S.TenantId))
+                await c.SolicitudesIngreso.Where(x => x.Id == s).ExecuteUpdateAsync(u => u.SetProperty(x => x.CamaAsignadaEn, DateTimeOffset.UtcNow.AddHours(-5)));
+
+            Exception? fallo = null;
+            var barrido = Task.Run(() => vencimientos.ProcesarUnidadAsync(m.Unidad));
+            await Task.WhenAll(barrido, Task.Run(async () =>
+            {
+                try { await m.Solicitudes.IngresarAsync(Ingreso(m, s, null), Todo); } catch (InvalidOperationException ex) { fallo = ex; }
+            }));
+            Assert.Equal(0, (await barrido).PasosConError);   // todos los plazos corren en Postgres
+
+            await using var v = fx.NewContext(m.S.TenantId);
+            var sol = await v.SolicitudesIngreso.FirstAsync(x => x.Id == s);
+            var estado = (await v.Locations.FirstAsync(l => l.Id == cama)).Estado;
+            Assert.Equal(fallo is null ? (SolicitudEstado.Ingresada, LocationEstado.Ocupada) : (SolicitudEstado.Pendiente, LocationEstado.Disponible), (sol.Estado, estado));
+        }
+    }
+
+    [Fact]
+    public async Task Anular_el_ingreso_y_trasladar_a_la_vez_no_dejan_camas_ocupadas_sin_episodio()
+    {
+        var m = await MontarAsync(Vueltas);
+        var (estancia, _) = Ola4(m);
+        for (var i = 0; i < Vueltas; i++)
+        {
+            var (ep, otra) = await IngresadoAsync(m, i, "80" + i);
+            // Cualquier orden vale: si el traslado llega primero, la anulacion tambien suelta la cama apartada.
+            var r = await Task.WhenAll(new Func<Task>[] { () => estancia.AnularIngresoAsync(ep, "Paciente equivocado", Estancia4),
+                () => estancia.TrasladarAsync(new TrasladarCmd(ep, otra, UbicacionMotivo.CambioCama, "Cerca de enfermeria"), Estancia4) }.Select(a => Task.Run(async () =>
+            {
+                try { await a(); return (Exception?)null; } catch (Exception ex) { return ex; }
+            })));
+            Assert.All(r.OfType<Exception>(), ex => Assert.IsType<InvalidOperationException>(ex));
+
+            await using var c = fx.NewContext(m.S.TenantId);
+            var anulado = (await c.Episodios.FirstAsync(e => e.Id == ep)).Estado == EpisodioEstado.Cancelled;
+            Assert.Equal(r[0] is null, anulado);
+            if (anulado)
+            {
+                Assert.Equal(0, await c.EpisodioUbicaciones.CountAsync(u => u.EpisodioId == ep && u.Hasta == null));
+                Assert.Equal(LocationEstado.Disponible, (await c.Locations.FirstAsync(l => l.Id == otra)).Estado);
+            }
+        }
+    }
 }

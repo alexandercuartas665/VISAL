@@ -82,6 +82,15 @@ internal static class SolicitudesDb
         return id is Guid solicitud ? await BloquearAsync(db, solicitud, tenantId, ct) : null;
     }
 
+    /// <summary>Suelta la cama reservada y sus vecinas. El estado de la solicitud lo cambia quien llama.</summary>
+    internal static async Task SoltarReservaAsync(IApplicationDbContext db, IEpisodioUbicacionService ubicaciones, ILocationService locations, SolicitudIngreso s,
+        string motivo, CancellationToken ct)
+    {
+        await ubicaciones.CancelarReservaAsync(db, new CancelarReservaCmd(s.EpisodioId, motivo), ct);
+        await HospitalizacionCamas.LevantarVecinasAsync(db, locations, s.EpisodioId, "Reserva liberada", HospitalizacionCamas.OrigenLiberar, ct);
+        (s.CamaAsignadaId, s.CamaAsignadaEn, s.CamaAsignadaPorUsuarioId) = (null, null, null);
+    }
+
     /// <summary>NO KEY: no frena a quien solo referencia el episodio (notas, signos, alertas).</summary>
     internal static async Task BloquearEpisodioAsync(IApplicationDbContext db, Guid episodioId, Guid tenantId, CancellationToken ct)
     {

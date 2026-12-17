@@ -13,6 +13,8 @@ namespace Visal.Domain.Episodios;
 /// confirmada para la Fase 8.1 por el usuario el 2026-12-03.
 /// Hospitalizacion incluye Arrived -> Finished (el paciente fallece, se fuga o abandona antes de que enfermeria lo
 /// reciba): decision 4 del plan de la Capa 9. ValidarEgreso limita las causas y el servicio exige el motivo.
+/// Hospitalizacion Arrived -> Cancelled es el ingreso hecho por error que se anula antes de recibir (IMP-135, usuario
+/// 2026-12-17). Lo usa solo IHospitalizacionEstanciaService.AnularIngresoAsync, que ademas cierra la solicitud.
 /// Finished -> InProgress es la reapertura (ADT A13): valida aqui, el servicio exige permiso y motivo.
 /// </remarks>
 public static class EpisodioTransicionValidator
@@ -38,6 +40,7 @@ public static class EpisodioTransicionValidator
                 (EpisodioEstado.Planned, EpisodioEstado.Cancelled),
                 (EpisodioEstado.Arrived, EpisodioEstado.InProgress),
                 (EpisodioEstado.Arrived, EpisodioEstado.Finished),
+                (EpisodioEstado.Arrived, EpisodioEstado.Cancelled),
                 (EpisodioEstado.InProgress, EpisodioEstado.OnLeave),
                 (EpisodioEstado.OnLeave, EpisodioEstado.InProgress),
                 (EpisodioEstado.InProgress, EpisodioEstado.Finished),

@@ -30,9 +30,15 @@ public sealed class HospitalizacionTableroService(
                             join e in db.Episodios.AsNoTracking() on u.EpisodioId equals e.Id
                             where u.Hasta == null && camaIds.Contains(u.LocationId)
                             select new { u.LocationId, Episodio = e }).ToListAsync(ct);
-        var dtos = await HospitalizacionLectura.DtosAsync(db, enCama.Select(x => x.Episodio).ToList(), permisos,
-            new Dictionary<Guid, int> { [sedeId] = politica.EstanciaProlongadaDias }, ahora, ct);
-        var porCama = enCama.Select((x, i) => (x.LocationId, Dto: dtos[i])).ToDictionary(x => x.LocationId, x => x.Dto);
+        var porLlegar = await (from t in db.TrasladosPendientes.AsNoTracking()
+                               join e in db.Episodios.AsNoTracking() on t.EpisodioId equals e.Id
+                               where (t.Estado == TrasladoPendienteEstado.EnCola || t.Estado == TrasladoPendienteEstado.EnTraslado) && camaIds.Contains(t.LocationDestinoId)
+                               select new { t.LocationDestinoId, Episodio = e }).ToListAsync(ct);
+        // Un traslado dentro de la unidad trae el mismo episodio dos veces.
+        var dtos = (await HospitalizacionLectura.DtosAsync(db, enCama.Select(x => x.Episodio).Concat(porLlegar.Select(x => x.Episodio)).DistinctBy(e => e.Id).ToList(), permisos,
+            new Dictionary<Guid, HospitalizacionPolicyDto> { [sedeId] = politica }, ahora, ct)).ToDictionary(d => d.Episodio.Id);
+        var porCama = enCama.ToDictionary(x => x.LocationId, x => dtos[x.Episodio.Id]);
+        var llegan = porLlegar.ToDictionary(x => x.LocationDestinoId, x => dtos[x.Episodio.Id]);
 
         var cola = await SolicitudesLectura.DtosAsync(db, await SolicitudIngresoService.Cola(db, sedeId, unidad.Id, null).ToListAsync(ct), permisos,
             politica.SolicitudSinCamaAlertaMin, ahora, ct);
@@ -42,7 +48,7 @@ public sealed class HospitalizacionTableroService(
         {
             var ocupante = porCama.GetValueOrDefault(c.Cama.Id);
             return (c.Habitacion, Cama: new CamaMapaDto(EpisodiosDb.ToDto(c.Cama), ocupante, reservas.GetValueOrDefault(c.Cama.Id),
-                CamaCompatibilidad.TieneMonitor(c.Cama.AtributosJson), Realce(c.Cama, ocupante)));
+                CamaCompatibilidad.TieneMonitor(c.Cama.AtributosJson), Realce(c.Cama, ocupante), llegan.GetValueOrDefault(c.Cama.Id)));
         }).ToList();
         var habitaciones = mapa.GroupBy(x => x.Habitacion?.Id)
             .Select(g => new HabitacionMapaDto(g.First().Habitacion is { } h ? EpisodiosDb.ToDto(h) : null, g.Select(x => x.Cama).ToList())).ToList();
@@ -70,7 +76,7 @@ public sealed class HospitalizacionTableroService(
         var ocupadas = camas.Count(ConPaciente);
         var capacidad = camas.Count(c => EsCapacidad(c.Cama.Estado, c.Cama.EsContingencia));
         return new MapaCamasContadoresDto(camas.Count(c => EsLibre(c.Cama.Estado, c.Cama.EsContingencia)), ocupadas, N(LocationEstado.Reservada), N(LocationEstado.Limpieza), N(LocationEstado.Aislamiento),
-            N(LocationEstado.Bloqueada), N(LocationEstado.Mantenimiento), camas.Count(c => c.Cama.EsContingencia && c.Ocupante is not null), maxContingencia, solicitudes, capacidad,
+            N(LocationEstado.Bloqueada), N(LocationEstado.Mantenimiento), camas.Count(c => c.Cama.EsContingencia && (c.Ocupante is not null || c.Llega is not null)), maxContingencia, solicitudes, capacidad,
             capacidad == 0 ? 0 : Math.Round(ocupadas * 100m / capacidad, 1));
     }
 

@@ -49,6 +49,10 @@ public class HospitalizacionPolicy : TenantEntity, IVersionClinicaAprobable
     public int FallecimientoTardioHoras { get; set; } = HospitalizacionPlazos.FallecimientoTardioHoras;
     /// <summary>Minutos sin recibir un traslado antes de alertar a la unidad destino (D27).</summary>
     public int TrasladoSinRecibirMin { get; set; } = HospitalizacionPlazos.TrasladoSinRecibirMin;
+    /// <summary>Desde SolicitudIngreso.CamaAsignadaEn; renovar la reserva reinicia la cuenta.</summary>
+    public int ReservaAvisoMin { get; set; } = HospitalizacionPlazos.ReservaAvisoMin;
+    /// <summary>Mayor que <see cref="ReservaAvisoMin"/>.</summary>
+    public int ReservaLiberaMin { get; set; } = HospitalizacionPlazos.ReservaLiberaMin;
 
     /// <summary>Que version de cada formato clinico se aprobo (decision 6). Ver <see cref="HospitalizacionFormatos"/>.</summary>
     public string? FormatosAprobadosJson { get; set; }

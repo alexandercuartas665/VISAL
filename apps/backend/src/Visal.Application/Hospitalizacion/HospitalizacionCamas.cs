@@ -13,12 +13,91 @@ internal sealed record CamaUbicada(Location Cama, Location? Habitacion, Location
 /// <summary>Quien esta o llega a una cama, con lo que importa para ubicar a otro al lado.</summary>
 internal sealed record CamaUso(Guid LocationId, Guid EpisodioId, bool EsReserva, DateTimeOffset Desde, string? Sexo, LocationAislamiento? Aislamiento);
 
+/// <summary>Lo que un paciente necesita de su cama, venga de una solicitud, de un traslado o de un permiso de salida.</summary>
+internal sealed record NecesidadCama(Guid TenantId, Guid SucursalId, Guid EpisodioId, Guid PacienteId, LocationAislamiento? Aislamiento, bool RequiereMonitoreo,
+    Guid? UnidadPreferidaId)
+{
+    internal static NecesidadCama De(SolicitudIngreso s, LocationAislamiento? aislamiento) =>
+        new(s.TenantId, s.SucursalId, s.EpisodioId, s.PacienteId, aislamiento, s.RequiereMonitoreo, s.UnidadSolicitadaId);
+
+    internal static NecesidadCama De(Episodio e, HospitalizacionIngreso i) =>
+        new(e.TenantId, e.SucursalId, e.Id, e.PacienteId, i.AislamientoRequerido, i.RequiereMonitoreo, e.UnidadActualId);
+}
+
 /// <summary>Lecturas de camas que comparten las solicitudes y el mapa, con un numero fijo de consultas.</summary>
 internal static class HospitalizacionCamas
 {
     internal const string OrigenAsignar = "hospitalizacion.asignar_cama";
     internal const string OrigenLiberar = "hospitalizacion.liberar_cama";
     internal const string OrigenIngresar = "hospitalizacion.ingresar";
+    internal const string OrigenTraslado = "hospitalizacion.trasladar";
+    internal const string OrigenAislamiento = "hospitalizacion.aislamiento";
+    internal const string OrigenPermiso = "hospitalizacion.permiso_salida";
+
+    internal static async Task<List<(CamaUbicada Cama, CompatibilidadResultado Resultado)>> EvaluarParaAsync(IApplicationDbContext db, IReadOnlyCollection<Location> unidades,
+        NecesidadCama n, HospitalizacionPolicyDto politica, bool permitirContingencia, CancellationToken ct)
+    {
+        var camas = await CamasAsync(db, unidades, ct);
+        var usos = await UsosAsync(db, camas.Select(c => c.Cama.Id).ToList(), ct);
+        // El sexo actual del paciente, que es el que vuelve a validar la 8.1; el de la solicitud es una copia.
+        var sexo = await db.Pacientes.AsNoTracking().Where(p => p.Id == n.PacienteId).Select(p => p.Sexo).FirstOrDefaultAsync(ct);
+        return Evaluar(camas, usos, new RequisitosCama(n.Aislamiento, sexo, n.RequiereMonitoreo, permitirContingencia),
+            n.UnidadPreferidaId, n.EpisodioId, politica.MaxContingenciaPorUnidad);
+    }
+
+    internal static IReadOnlyList<CamaPropuestaDto> Propuestas(IEnumerable<(CamaUbicada Cama, CompatibilidadResultado Resultado)> evaluadas) =>
+        evaluadas.OrderByDescending(x => x.Resultado.Compatible).ThenByDescending(x => x.Resultado.Puntaje)
+            .Select(x => new CamaPropuestaDto(EpisodiosDb.ToDto(x.Cama.Cama), x.Cama.Habitacion?.Nombre, x.Cama.Unidad.Nombre, x.Resultado.Compatible,
+                x.Resultado.Motivos, x.Resultado.Puntaje)).ToList();
+
+    /// <summary>
+    /// Bloquea lo que decide la cama y la vuelve a evaluar con los datos ya confirmados por los demas. Sin esto, dos pacientes
+    /// podrian quedar juntos en una habitacion que solo era compatible para cada uno por separado.
+    /// </summary>
+    internal static async Task<CamaUbicada> ValidarDestinoAsync(IApplicationDbContext db, NecesidadCama n, Guid camaId, HospitalizacionPolicyDto politica,
+        bool permitirContingencia, Guid? camaAnteriorId, CancellationToken ct)
+    {
+        var unidades = await UnidadesAsync(db, n.SucursalId, ct);
+        var cama = await db.Locations.AsNoTracking().FirstOrDefaultAsync(l => l.Id == camaId && l.Nivel == LocationNivel.Cama && l.Activo, ct)
+            ?? throw new InvalidOperationException("La cama no existe o esta inactiva.");
+        var unidadId = (await EpisodiosDb.UnidadDeAsync(db, cama, ct))?.Id;
+        var unidad = unidades.FirstOrDefault(u => u.Id == unidadId) ?? throw new InvalidOperationException("La cama no es de una unidad de hospitalizacion de esta sede.");
+        if (cama.EsContingencia) await SolicitudesDb.BloquearNodoAsync(db, unidad.Id, n.TenantId, ct);
+        var anterior = camaAnteriorId is Guid a ? await db.Locations.AsNoTracking().Where(l => l.Id == a).Select(l => l.ParentId).FirstOrDefaultAsync(ct) : null;
+        foreach (var padre in new[] { cama.ParentId, anterior }.OfType<Guid>().Distinct().Order())
+            await SolicitudesDb.BloquearNodoAsync(db, padre, n.TenantId, ct);
+
+        var (ubicada, resultado) = (await EvaluarParaAsync(db, [unidad], n, politica, permitirContingencia, ct)).First(x => x.Cama.Cama.Id == camaId);
+        if (!resultado.Compatible)
+            throw new InvalidOperationException($"La cama {cama.Codigo ?? cama.Nombre} no es compatible. {string.Join(" ", resultado.Motivos)}");
+        return ubicada;
+    }
+
+    /// <summary>La cama con su habitacion y su unidad, sin evaluarla.</summary>
+    internal static async Task<CamaUbicada?> UbicadaAsync(IApplicationDbContext db, Guid camaId, CancellationToken ct)
+    {
+        var cama = await db.Locations.AsNoTracking().FirstOrDefaultAsync(l => l.Id == camaId, ct);
+        if (cama is null || await EpisodiosDb.UnidadDeAsync(db, cama, ct) is not { } unidad) return null;
+        var habitacion = await db.Locations.AsNoTracking().FirstOrDefaultAsync(l => l.Id == cama.ParentId && l.Nivel == LocationNivel.Habitacion, ct);
+        return new CamaUbicada(cama, habitacion, unidad);
+    }
+
+    /// <summary>
+    /// Con el paciente en la cama, la cama pasa a Aislamiento y las vecinas quedan bloqueadas debiendo limpieza: al
+    /// levantarlas ya no basta con liberarlas.
+    /// </summary>
+    internal static async Task AislarAsync(IApplicationDbContext db, ILocationService locations, CamaUbicada cama, Guid episodioId, LocationAislamiento aislamiento,
+        bool bloquearVecinas, string origen, CancellationToken ct)
+    {
+        await locations.CambiarEstadoAsync(db, new CambiarEstadoLocationCmd(cama.Cama.Id, LocationEstado.Aislamiento, $"Aislamiento {CamaCompatibilidad.NombreAislamiento(aislamiento)}"),
+            new LocationOperacionContexto(false, false, origen), ct);
+        if (!bloquearVecinas) return;
+        await BloquearVecinasAsync(db, locations, cama, episodioId, origen, ct);
+        foreach (var b in await db.LocationBloqueos.Where(b => b.EpisodioOrigenId == episodioId && b.OrigenLocationId == cama.Cama.Id
+                     && b.Tipo == LocationBloqueoTipo.AislamientoVecino && b.Hasta == null).ToListAsync(ct))
+            b.RequiereLimpieza = true;
+        await db.SaveChangesAsync(ct);
+    }
 
     /// <summary>Medianoche de Colombia del dia en curso.</summary>
     internal static DateTimeOffset InicioDelDia(DateTimeOffset ahora)
@@ -52,7 +131,8 @@ internal static class HospitalizacionCamas
     }
 
     /// <summary>
-    /// Ubicaciones abiertas de las camas. El aislamiento sale del ingreso; si aun no ingresa, de la solicitud que reservo.
+    /// Ubicaciones abiertas de las camas y pacientes que vienen en traslado hacia ellas. El aislamiento sale del ingreso; si
+    /// aun no ingresa, de la solicitud que reservo.
     /// </summary>
     internal static async Task<Dictionary<Guid, CamaUso>> UsosAsync(IApplicationDbContext db, IReadOnlyCollection<Guid> camas, CancellationToken ct)
     {
@@ -62,6 +142,11 @@ internal static class HospitalizacionCamas
                            join p in db.Pacientes.AsNoTracking() on e.PacienteId equals p.Id
                            where u.Hasta == null && camas.Contains(u.LocationId)
                            select new { u.LocationId, u.EpisodioId, u.EsReserva, u.Desde, p.Sexo }).ToListAsync(ct);
+        filas.AddRange(await (from t in db.TrasladosPendientes.AsNoTracking()
+                              join e in db.Episodios.AsNoTracking() on t.EpisodioId equals e.Id
+                              join p in db.Pacientes.AsNoTracking() on e.PacienteId equals p.Id
+                              where (t.Estado == TrasladoPendienteEstado.EnCola || t.Estado == TrasladoPendienteEstado.EnTraslado) && camas.Contains(t.LocationDestinoId)
+                              select new { LocationId = t.LocationDestinoId, t.EpisodioId, EsReserva = true, Desde = t.SolicitadoEn, p.Sexo }).ToListAsync(ct));
         if (filas.Count == 0) return [];
         var eps = filas.Select(f => f.EpisodioId).Distinct().ToList();
         var ingresos = await db.HospitalizacionIngresos.AsNoTracking().Where(i => eps.Contains(i.EpisodioId))
@@ -124,7 +209,8 @@ internal static class HospitalizacionCamas
         if (cama.Habitacion is null) return;
         var vecinas = await db.Locations.AsNoTracking()
             .Where(l => l.ParentId == cama.Habitacion.Id && l.Id != cama.Cama.Id && l.Activo && l.Nivel == LocationNivel.Cama
-                && !db.EpisodioUbicaciones.Any(u => u.LocationId == l.Id && u.Hasta == null))
+                && !db.EpisodioUbicaciones.Any(u => u.LocationId == l.Id && u.Hasta == null)
+                && !db.TrasladosPendientes.Any(t => t.LocationDestinoId == l.Id && (t.Estado == TrasladoPendienteEstado.EnCola || t.Estado == TrasladoPendienteEstado.EnTraslado)))
             .OrderBy(l => l.Id).Select(l => l.Id).ToListAsync(ct);
         foreach (var id in vecinas)
             await locations.AgregarBloqueoAsync(db, new AgregarBloqueoCmd(id, LocationBloqueoTipo.AislamientoVecino, MotivoVecina, cama.Cama.Id, episodioId), origen, ct);
@@ -132,10 +218,13 @@ internal static class HospitalizacionCamas
 
     internal const string MotivoVecina = "Aislamiento en la habitacion";
 
-    internal static async Task LevantarVecinasAsync(IApplicationDbContext db, ILocationService locations, Guid episodioId, string motivo, string origen, CancellationToken ct)
+    /// <param name="camaId">Solo las que bloqueo esa cama: en un traslado el paciente aislado bloquea las dos habitaciones. null = todas.</param>
+    internal static async Task LevantarVecinasAsync(IApplicationDbContext db, ILocationService locations, Guid episodioId, string motivo, string origen, CancellationToken ct,
+        Guid? camaId = null)
     {
         var bloqueos = await db.LocationBloqueos.AsNoTracking()
-            .Where(b => b.EpisodioOrigenId == episodioId && b.Tipo == LocationBloqueoTipo.AislamientoVecino && b.Hasta == null)
+            .Where(b => b.EpisodioOrigenId == episodioId && b.Tipo == LocationBloqueoTipo.AislamientoVecino && b.Hasta == null
+                && (camaId == null || b.OrigenLocationId == camaId))
             .OrderBy(b => b.LocationId).Select(b => b.Id).ToListAsync(ct);
         foreach (var id in bloqueos) await locations.LevantarBloqueoAsync(db, id, motivo, origen, ct);
     }

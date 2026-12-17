@@ -1,7 +1,7 @@
 namespace Visal.Domain.Hospitalizacion;
 
 /// <summary>
-/// Valores por defecto de los cuatro plazos de la decision 5 (aprobada por el usuario el 2026-12-16). El valor que rige es
+/// Valores por defecto de los plazos que aprobo el usuario (decision 5 y los dos de la reserva). El valor que rige es
 /// el de <c>HospitalizacionPolicy</c>, editable por sede.
 /// </summary>
 public static class HospitalizacionPlazos
@@ -14,6 +14,10 @@ public static class HospitalizacionPlazos
     public const int FallecimientoTardioHoras = 6;
     /// <summary>Minutos sin confirmar la recepcion de un traslado antes de alertar a la unidad destino (D27).</summary>
     public const int TrasladoSinRecibirMin = 60;
+    /// <summary>Minutos con la cama reservada sin que llegue el paciente antes de avisar (usuario, 2026-12-17).</summary>
+    public const int ReservaAvisoMin = 120;
+    /// <summary>Minutos para liberar la reserva sola y devolver la solicitud a la cola.</summary>
+    public const int ReservaLiberaMin = 240;
 
     /// <summary>true si el fallecimiento se registra con mas retraso del permitido y por eso exige motivo.</summary>
     public static bool FallecimientoEsTardio(DateTimeOffset horaReal, DateTimeOffset registro, int horas = FallecimientoTardioHoras) =>

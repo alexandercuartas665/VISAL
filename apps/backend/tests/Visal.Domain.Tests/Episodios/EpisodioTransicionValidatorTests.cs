@@ -21,6 +21,7 @@ public class EpisodioTransicionValidatorTests
     [InlineData(EpisodioTipo.Hospitalizacion, EpisodioEstado.Planned, EpisodioEstado.Cancelled)]
     [InlineData(EpisodioTipo.Hospitalizacion, EpisodioEstado.Arrived, EpisodioEstado.InProgress)]
     [InlineData(EpisodioTipo.Hospitalizacion, EpisodioEstado.Arrived, EpisodioEstado.Finished)]   // Capa 9, decision 4
+    [InlineData(EpisodioTipo.Hospitalizacion, EpisodioEstado.Arrived, EpisodioEstado.Cancelled)]  // ingreso anulado antes de recibir
     [InlineData(EpisodioTipo.Hospitalizacion, EpisodioEstado.InProgress, EpisodioEstado.OnLeave)]
     [InlineData(EpisodioTipo.Hospitalizacion, EpisodioEstado.OnLeave, EpisodioEstado.InProgress)]
     [InlineData(EpisodioTipo.Hospitalizacion, EpisodioEstado.InProgress, EpisodioEstado.Finished)]
@@ -57,7 +58,7 @@ public class EpisodioTransicionValidatorTests
     [InlineData(EpisodioTipo.Urgencias, EpisodioEstado.Triaged, EpisodioEstado.Cancelled)]
     [InlineData(EpisodioTipo.Urgencias, EpisodioEstado.InProgress, EpisodioEstado.Triaged)]
     [InlineData(EpisodioTipo.Hospitalizacion, EpisodioEstado.Arrived, EpisodioEstado.Triaged)]
-    [InlineData(EpisodioTipo.Hospitalizacion, EpisodioEstado.Arrived, EpisodioEstado.Cancelled)]
+    [InlineData(EpisodioTipo.Hospitalizacion, EpisodioEstado.InProgress, EpisodioEstado.Cancelled)]
     [InlineData(EpisodioTipo.Hospitalizacion, EpisodioEstado.Planned, EpisodioEstado.InProgress)]
     [InlineData(EpisodioTipo.Uci, EpisodioEstado.InProgress, EpisodioEstado.OnLeave)]
     [InlineData(EpisodioTipo.Uci, EpisodioEstado.Arrived, EpisodioEstado.Finished)]

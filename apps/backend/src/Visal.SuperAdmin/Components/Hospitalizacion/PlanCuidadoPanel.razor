@@ -1,0 +1,151 @@
+@using System.Text.Json
+@using Visal.Application.Hospitalizacion
+@using Visal.Application.Tenancy.Forms
+@using Visal.Domain.Entities
+@using Visal.SuperAdmin.Components.Forms
+@using Visal.SuperAdmin.Components.Urgencias
+@inject IPlanCuidadoService Svc
+@inject ISolicitudIngresoService Solicitudes
+
+@* Capa 9 Ola 4 (wireframe M4.3, D6): planes de cuidados. Cada valoracion es un plan nuevo; ninguno se edita. *@
+
+<div class="urg-sec" data-testid="hos-plan">
+    <div class="urg-sec-t"><span>Plan de cuidados de enfermeria</span>
+        @if (Permisos.PlanCuidado && Abierto && !_nuevo) { <button class="btn btn-primary btn-sm" @onclick="NuevoAsync" data-testid="hos-plan-nuevo">Nueva valoracion</button> }</div>
+    @if (_error is not null) { <div class="urg-err" data-testid="hos-plan-error">@_error</div> }
+
+    @if (_nuevo)
+    {
+        <div class="urg-grid">
+            <label><span class="urg-req">Formato</span>
+                <select class="form-select form-select-sm" value="@_formato" @onchange="FormatoAsync" data-testid="hos-plan-formato">@foreach (var f in _formatos) { <option value="@f.Id">@f.Nombre@(f.Aprobado ? " (aprobado)" : "")</option> }</select></label>
+            <label><span class="urg-req">Quien valora</span>
+                <select class="form-select form-select-sm" @bind="_profesional" data-testid="hos-plan-profesional"><option value="">Elige...</option>@foreach (var p in _profesionales) { <option value="@p.Id">@p.Nombre</option> }</select></label>
+            <label>Hora (vacia = ahora)<input type="datetime-local" class="form-control form-control-sm" value="@_hora" @onchange="e => _hora = e.Value?.ToString()" /></label>
+        </div>
+        @if (_schema is not null) { <div data-testid="hos-plan-form"><FormViewer @key="_formato" Schema="_schema" Valores="_valores" OnValueChanged="_ => { }" /></div> }
+        <label class="urg-campo">Resumen para el mapa de camas<input class="form-control form-control-sm" @bind="_resumen" maxlength="1000" placeholder="Barandas arriba, cambio de posicion cada 2 h" data-testid="hos-plan-resumen" /></label>
+        <div class="hos-acc" style="margin-top:8px">
+            <button class="btn btn-light btn-sm" @onclick="() => _nuevo = false">Descartar</button>
+            <button class="btn btn-primary btn-sm" disabled="@_candado.EnCurso" @onclick="GuardarAsync" data-testid="hos-plan-ok">Guardar valoracion</button>
+        </div>
+    }
+    @if (_planes is null) { <div>@(_error is null ? "Cargando..." : "")</div> }
+    else if (_planes.Count == 0) { <div class="text-muted" data-testid="hos-plan-vacio">Todavia no hay plan de cuidados.</div> }
+    else
+    {
+        @foreach (var p in _planes)
+        {
+            <div class="urg-sec" @key="p.Id" data-testid="hos-plan-fila">
+                <div class="urg-sec-t">
+                    <span>@p.Secuencia. @UrgenciasUi.FechaHora(p.OcurridoEn)@(p.Turno is null ? "" : " - " + p.Turno) - @p.ProfesionalNombre
+                        @if (p.Vigente) { <span class="urg-chip" data-testid="hos-plan-vigente">vigente</span> }
+                        @if (p.Anulado) { <span class="urg-chip urg-chip-alerta">anulado: @p.AnuladoMotivo</span> }
+                        @if (p.RiesgoCaidas) { <span class="urg-chip">riesgo de caidas</span> }
+                        @if (p.RiesgoUlceras) { <span class="urg-chip">riesgo de ulceras</span> }</span>
+                    <span class="hos-acc">
+                        <button class="btn btn-light btn-sm" @onclick="() => _ver = _ver == p.Id ? null : p.Id">@(_ver == p.Id ? "Ocultar" : "Ver")</button>
+                        @if (p.Vigente && Permisos.PlanCuidado && Abierto) { <button class="btn btn-outline-danger btn-sm" @onclick="() => (_anular, _errorMotivo) = (p.Id, null)" data-testid="hos-plan-anular">Anular</button> }
+                    </span>
+                </div>
+                @if (p.ResumenCuidados is not null) { <div class="urg-txt">@p.ResumenCuidados</div> }
+                @if (_ver == p.Id) { <FormViewer Schema="FormSchema.FromJson(p.SchemaJson)" Valores="Valores(p.ValoresJson)" ReadOnly="true" /> }
+            </div>
+        }
+    }
+</div>
+
+@if (_anular is Guid plan)
+{
+    <UrgenciasMotivoModal Titulo="Anular el plan vigente" Texto="Vuelve a regir el plan anterior, si lo hay. El anulado queda visible con el motivo." Boton="Anular" Error="@_errorMotivo" Ocupado="_candado.EnCurso"
+                          OnCerrar="() => _anular = null" OnConfirmar="m => AnularAsync(plan, m)" />
+}
+
+@code {
+    [Parameter, EditorRequired] public HospitalizacionEpisodioDto D { get; set; } = default!;
+    [Parameter, EditorRequired] public HospitalizacionPermisos Permisos { get; set; } = default!;
+    [Parameter] public Guid? ProfesionalId { get; set; }
+    [Parameter] public EventCallback<string> OnHecho { get; set; }
+
+    private readonly ReentradaGuard _candado = new();
+    private IReadOnlyList<PlanCuidadoDto>? _planes;
+    private IReadOnlyList<PlanCuidadoFormatoDto> _formatos = [];
+    private IReadOnlyList<ProfesionalOpcionDto> _profesionales = [];
+    private FormSchema? _schema;
+    private Dictionary<string, string?> _valores = [];
+    private bool _nuevo;
+    private string _formato = "", _profesional = "";
+    private string? _resumen, _hora, _error, _errorMotivo;
+    private Guid? _ver, _anular;
+
+    private bool Abierto => D.Episodio.Estado is EpisodioEstado.Arrived or EpisodioEstado.InProgress;
+
+    protected override Task OnInitializedAsync() => CargarAsync();
+
+    private async Task CargarAsync()
+    {
+        try { _planes = await Svc.ListarPorEpisodioAsync(D.Episodio.Id, Permisos); }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+    }
+
+    private async Task NuevoAsync()
+    {
+        (_error, _resumen, _hora) = (null, null, null);
+        try
+        {
+            _formatos = await Svc.ListarFormatosAsync(D.Episodio.Id);
+            if (_formatos.Count == 0) { _error = "No hay formatos activos de plan de cuidados. Se activan en Formularios (tipo PLAN_CUIDADO)."; return; }
+            _profesionales = await Solicitudes.ListarProfesionalesAsync(D.Episodio.SucursalId);
+            _profesional = _profesionales.FirstOrDefault(p => p.Id == ProfesionalId)?.Id.ToString() ?? "";
+            Formato(_formatos[0].Id.ToString());
+            _nuevo = true;
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+    }
+
+    private void FormatoAsync(ChangeEventArgs e) => Formato(e.Value?.ToString() ?? "");
+
+    private void Formato(string id) =>
+        (_formato, _schema, _valores) = (id, _formatos.FirstOrDefault(f => f.Id.ToString() == id) is { } f ? FormSchema.FromJson(f.SchemaJson) : null, []);
+
+    private static Dictionary<string, string?> Valores(string json)
+    {
+        try { return JsonSerializer.Deserialize<Dictionary<string, string?>>(json) ?? []; }
+        catch (JsonException) { return []; }
+    }
+
+    private async Task GuardarAsync()
+    {
+        if (!_candado.Entrar()) { return; }
+        _error = null;
+        try
+        {
+            if (!Guid.TryParse(_formato, out var formato)) { _error = "Elige el formato."; return; }
+            if (!Guid.TryParse(_profesional, out var profesional)) { _error = "Elige quien valora."; return; }
+            DateTimeOffset? hora = null;
+            if (!string.IsNullOrWhiteSpace(_hora) && (hora = UrgenciasUi.DeInput(_hora)) is null) { _error = "La hora no es valida."; return; }
+            var json = JsonSerializer.Serialize(_valores.Where(kv => !string.IsNullOrWhiteSpace(kv.Value)).ToDictionary(kv => kv.Key, kv => kv.Value));
+            await Svc.RegistrarAsync(new RegistrarPlanCuidadoCmd(D.Episodio.Id, formato, json, UrgenciasUi.Vacio(_resumen), profesional, hora), Permisos);
+            _nuevo = false;
+            await CargarAsync();
+            await OnHecho.InvokeAsync("Plan de cuidados guardado.");
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+        finally { _candado.Salir(); }
+    }
+
+    private async Task AnularAsync(Guid id, string motivo)
+    {
+        if (!_candado.Entrar()) { return; }
+        _errorMotivo = null;
+        try
+        {
+            await Svc.AnularAsync(id, motivo, Permisos);
+            _anular = null;
+            await CargarAsync();
+            await OnHecho.InvokeAsync("Plan anulado.");
+        }
+        catch (InvalidOperationException ex) { _errorMotivo = ex.Message; }
+        finally { _candado.Salir(); }
+    }
+}

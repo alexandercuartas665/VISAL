@@ -70,6 +70,12 @@ public interface IUrgenciasEpisodioService
     /// </summary>
     Task CerrarPorIngresoAsync(Visal.Application.Common.IApplicationDbContext db, Guid episodioId, Guid episodioHijoId, DateTimeOffset? fin,
         CancellationToken ct = default);
+    /// <summary>
+    /// IMP-135 (usuario, 2026-12-17): deshace <see cref="CerrarPorIngresoAsync"/> al anular el ingreso antes de recibir. El
+    /// episodio vuelve a atencion sin box, con su tratante, y una alerta pide ubicarlo. En la transaccion de quien llama.
+    /// </summary>
+    Task ReabrirPorIngresoAnuladoAsync(Visal.Application.Common.IApplicationDbContext db, Guid episodioId, Guid episodioHijoId, string motivo,
+        CancellationToken ct = default);
     /// <summary>Ola 8A (item 12, O1 6B): profesionales que pueden certificar el fallecimiento del episodio: los vinculados a
     /// su sede (Profesionales > Sedes, por nombre de la sede). El cierre valida lo mismo.</summary>
     Task<IReadOnlyList<Visal.Application.Tenancy.ProfesionalDto>> ListarCertificantesAsync(Guid episodioId, CancellationToken ct = default);

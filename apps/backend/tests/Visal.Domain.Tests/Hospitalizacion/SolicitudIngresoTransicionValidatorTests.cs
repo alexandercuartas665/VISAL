@@ -54,4 +54,11 @@ public class SolicitudIngresoTransicionValidatorTests
     [InlineData(SolicitudOrigen.Programado, SolicitudPrioridad.Prioritaria, true)]
     public void Prioridad_inmediata_solo_desde_urgencias_quirofano_o_uci(SolicitudOrigen origen, SolicitudPrioridad prioridad, bool valida) =>
         Assert.Equal(valida, SolicitudIngresoTransicionValidator.ValidarPrioridad(origen, prioridad) is null);
+
+    [Theory]
+    [InlineData(SolicitudEstado.Ingresada, true)]
+    [InlineData(SolicitudEstado.CamaAsignada, false)]
+    [InlineData(SolicitudEstado.Cancelada, false)]
+    public void Solo_una_solicitud_ingresada_se_anula(SolicitudEstado estado, bool valida) =>
+        Assert.Equal(valida, SolicitudIngresoTransicionValidator.ValidarAnulacion(estado) is null);
 }

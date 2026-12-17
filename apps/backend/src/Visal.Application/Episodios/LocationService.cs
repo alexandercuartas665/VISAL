@@ -226,6 +226,7 @@ public sealed partial class LocationService(
         if (!l.Activo) return;
         if (await db.EpisodioUbicaciones.AnyAsync(u => u.LocationId == locationId && u.Hasta == null, ct))
             throw new InvalidOperationException("La ubicacion tiene un paciente o una reserva; liberala antes de desactivarla.");
+        if (await EsperaTrasladoAsync(db, locationId, ct)) throw new InvalidOperationException(MsgEsperaTraslado);
         if (await db.Locations.AnyAsync(h => h.ParentId == locationId && h.Activo, ct))
             throw new InvalidOperationException("La ubicacion tiene hijos activos; desactivalos primero.");
         l.Activo = false;
@@ -271,6 +272,10 @@ public sealed partial class LocationService(
             && await db.EpisodioUbicaciones.AnyAsync(u => u.LocationId == l.Id && u.Hasta == null, ct))
             throw new InvalidOperationException("El recurso tiene un paciente o una reserva; libera o mueve el episodio primero.");
 
+        // IMP-135: la cama destino de un traslado por recibir no tiene ubicacion abierta; solo la suelta la capa que la aparto.
+        if (!esSistema && l.Estado == LocationEstado.Reservada && await EsperaTrasladoAsync(db, l.Id, ct))
+            throw new InvalidOperationException(MsgEsperaTraslado);
+
         // Levantar el aislamiento (Capa 9 D25) conserva al paciente en la cama; sin paciente quedaria "Ocupada" vacia.
         if (l.Estado == LocationEstado.Aislamiento && cmd.NuevoEstado == LocationEstado.Ocupada
             && !await db.EpisodioUbicaciones.AnyAsync(u => u.LocationId == l.Id && u.Hasta == null && !u.EsReserva, ct))
@@ -312,6 +317,12 @@ public sealed partial class LocationService(
         await EpisodiosDb.GuardarAsync(db, ct);
         return EpisodiosDb.ToDto(l);
     }
+
+    public const string MsgEsperaTraslado = "La cama espera a un paciente en traslado; recibelo o cancela el traslado primero.";
+
+    private static Task<bool> EsperaTrasladoAsync(IApplicationDbContext db, Guid locationId, CancellationToken ct) =>
+        db.TrasladosPendientes.AnyAsync(t => t.LocationDestinoId == locationId
+            && (t.Estado == TrasladoPendienteEstado.EnCola || t.Estado == TrasladoPendienteEstado.EnTraslado), ct);
 
     private void Aplicar(Location l, LocationEstado nuevo, string? motivo, DateTimeOffset? cuando = null)
     {

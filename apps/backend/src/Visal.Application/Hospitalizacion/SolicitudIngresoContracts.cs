@@ -16,6 +16,8 @@ public interface ISolicitudIngresoService
     Task<IReadOnlyList<CamaPropuestaDto>> ProponerCamasAsync(Guid solicitudId, Guid? unidadLocationId, HospitalizacionPermisos permisos, CancellationToken ct = default);
     Task<SolicitudIngresoDto> AsignarCamaAsync(AsignarCamaCmd cmd, HospitalizacionPermisos permisos, CancellationToken ct = default);
     Task<SolicitudIngresoDto> LiberarReservaAsync(Guid solicitudId, string motivo, HospitalizacionPermisos permisos, CancellationToken ct = default);
+    /// <summary>Vuelve a contar desde ahora el plazo para que llegue el paciente.</summary>
+    Task<SolicitudIngresoDto> RenovarReservaAsync(Guid solicitudId, string? nota, HospitalizacionPermisos permisos, CancellationToken ct = default);
     /// <summary>Llegada a la cama: ocupa, cierra urgencias si el paciente viene de alli (D28) y crea el ingreso.</summary>
     Task<Guid> IngresarAsync(IngresarCmd cmd, HospitalizacionPermisos permisos, CancellationToken ct = default);
     /// <param name="desdeUrgencias">La decision la revierte quien la tomo: no hace falta avisarle.</param>

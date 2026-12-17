@@ -111,4 +111,27 @@ public class HospitalizacionConfigDominioTests
 
     [Fact]
     public void El_plan_de_cuidados_nace_en_borrador() => Assert.Equal(PlanCuidadoEstado.Borrador, new PlanCuidadoEnfermeria().Estado);
+
+    [Theory]
+    [InlineData(120, 240, 0)]
+    [InlineData(240, 240, 1)]
+    [InlineData(0, 240, 1)]
+    public void La_reserva_se_libera_despues_de_avisar(int aviso, int libera, int errores) =>
+        Assert.Equal(errores, HospitalizacionPolicyValidator.Validar(new HospitalizacionPolicy { ReservaAvisoMin = aviso, ReservaLiberaMin = libera }, true, true).Count);
+
+    [Theory]
+    [InlineData("{\"riesgo_caidas\":\"Si\"}", null, true, false)]
+    [InlineData("{\"riesgo_caidas\":\"No\",\"riesgo_ulceras\":\"Alto\"}", null, false, true)]
+    [InlineData("{\"caida\":true,\"riesgo_caidas\":\"No\"}", "{\"riesgoCaidas\":\"caida\"}", true, false)]
+    [InlineData("{\"otra\":\"Si\"}", "{\"riesgoCaidas\":\"no_existe\"}", false, false)]
+    public void Las_marcas_de_riesgo_salen_del_plan(string valores, string? mapa, bool caidas, bool ulceras) =>
+        Assert.Equal((caidas, ulceras), MapaRiesgos.Leer(valores, mapa));
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("{\"riesgoCaidas\":\"f1\"}", true)]
+    [InlineData("{\"riesgoFuga\":\"f1\"}", false)]
+    [InlineData("{\"riesgoCaidas\":5}", false)]
+    [InlineData("[", false)]
+    public void El_mapa_de_riesgos_se_valida(string? mapa, bool valido) => Assert.Equal(valido, MapaRiesgos.Error(mapa) is null);
 }

@@ -35,28 +35,7 @@
                 </select>
             </label>
             @if (_camas is null) { <div>@(_error is null ? "Cargando..." : "")</div> }
-            else if (_camas.Count == 0) { <div class="text-muted">No hay camas en esta unidad.</div> }
-            else
-            {
-                @if (!_camas.Any(c => c.Compatible)) { <div class="urg-aviso" data-testid="hos-proponer-ninguna">Ninguna cama sirve ahora para esta solicitud. El motivo de cada una esta en la lista.</div> }
-                <table class="table table-sm urg-tbl">
-                    <thead><tr><th></th><th>Cama</th><th>Habitacion</th><th>Unidad</th><th>Sirve</th><th>Motivos</th></tr></thead>
-                    <tbody>
-                        @foreach (var c in _camas)
-                        {
-                            <tr @key="c.Cama.Id" class="@(c.Compatible ? "" : "hos-no")" data-testid="hos-propuesta" data-cama="@c.Cama.Codigo" data-sirve="@(c.Compatible ? "1" : "0")">
-                                <td>@if (c.Compatible) { <input type="radio" name="hos-cama" checked="@(_cama == c.Cama.Id)" @onchange="() => _cama = c.Cama.Id" aria-label="@HospitalizacionUi.Cama(c.Cama)" /> }</td>
-                                <td>@HospitalizacionUi.Cama(c.Cama) @if (c.Cama.EsContingencia) { <span class="urg-chip urg-chip-alerta">contingencia</span> }</td>
-                                <td>@c.HabitacionNombre</td><td>@c.UnidadNombre</td><td>@(c.Compatible ? "si" : "no")</td><td>@string.Join(" ", c.Motivos)</td>
-                            </tr>
-                        }
-                    </tbody>
-                </table>
-            }
-            @if (Elegida is { Cama.EsContingencia: true })
-            {
-                <label class="urg-check"><input type="checkbox" @bind="_contingencia" data-testid="hos-proponer-contingencia" /> Confirmo que el paciente va a un espacio de contingencia (queda registrado)</label>
-            }
+            else { <CamasTabla Camas="_camas" @bind-Elegida="_cama" @bind-Contingencia="_contingencia" /> }
             <label class="urg-campo">Nota<input class="form-control form-control-sm" @bind="_nota" maxlength="1000" /></label>
         }
     </div>

@@ -1,0 +1,34 @@
+@using Visal.Application.Hospitalizacion
+
+@* Capa 9: camas propuestas, las compatibles primero; las demas en gris con el motivo. La usan la reserva, el traslado y el regreso de un permiso. *@
+
+@if (Camas.Count == 0) { <div class="text-muted">No hay camas en esta unidad.</div> }
+else
+{
+    @if (!Camas.Any(c => c.Compatible)) { <div class="urg-aviso" data-testid="hos-proponer-ninguna">Ninguna cama sirve ahora para este paciente. El motivo de cada una esta en la lista.</div> }
+    <table class="table table-sm urg-tbl">
+        <thead><tr><th></th><th>Cama</th><th>Habitacion</th><th>Unidad</th><th>Sirve</th><th>Motivos</th></tr></thead>
+        <tbody>
+            @foreach (var c in Camas)
+            {
+                <tr @key="c.Cama.Id" class="@(c.Compatible ? "" : "hos-no")" data-testid="hos-propuesta" data-cama="@c.Cama.Codigo" data-sirve="@(c.Compatible ? "1" : "0")">
+                    <td>@if (c.Compatible) { <input type="radio" name="hos-cama" checked="@(Elegida == c.Cama.Id)" @onchange="() => ElegidaChanged.InvokeAsync(c.Cama.Id)" aria-label="@HospitalizacionUi.Cama(c.Cama)" /> }</td>
+                    <td>@HospitalizacionUi.Cama(c.Cama) @if (c.Cama.EsContingencia) { <span class="urg-chip urg-chip-alerta">contingencia</span> }</td>
+                    <td>@c.HabitacionNombre</td><td>@c.UnidadNombre</td><td>@(c.Compatible ? "si" : "no")</td><td>@string.Join(" ", c.Motivos)</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+    @if (Camas.FirstOrDefault(c => c.Compatible && c.Cama.Id == Elegida) is { Cama.EsContingencia: true })
+    {
+        <label class="urg-check"><input type="checkbox" checked="@Contingencia" @onchange="e => ContingenciaChanged.InvokeAsync(e.Value is true)" data-testid="hos-proponer-contingencia" /> Confirmo que el paciente va a un espacio de contingencia (queda registrado)</label>
+    }
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<CamaPropuestaDto> Camas { get; set; } = [];
+    [Parameter] public Guid? Elegida { get; set; }
+    [Parameter] public EventCallback<Guid?> ElegidaChanged { get; set; }
+    [Parameter] public bool Contingencia { get; set; }
+    [Parameter] public EventCallback<bool> ContingenciaChanged { get; set; }
+}

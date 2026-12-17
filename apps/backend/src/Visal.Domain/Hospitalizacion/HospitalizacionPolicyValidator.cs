@@ -41,13 +41,16 @@ public static class HospitalizacionPolicyValidator
         if (policy.LimpiezaAlertaMin < policy.MinutosLimpiezaVencida)
             errores.Add("La alerta de limpieza no puede salir antes del objetivo de limpieza.");
 
+        if (policy.ReservaLiberaMin <= policy.ReservaAvisoMin)
+            errores.Add("La reserva se libera despues de avisar: ese plazo debe ser mayor que el del aviso.");
+
         errores.AddRange(ValidarKpiUmbrales(policy.KpiUmbralesJson));
         errores.AddRange(ValidarTurnos(policy.TurnosJson));
         errores.AddRange(ValidarObjetivosInterconsulta(policy.InterconsultaObjetivoHorasJson));
         errores.AddRange(ValidarCondicionesEgreso(policy.CondicionesEgresoJson));
         errores.AddRange(ChecklistItems.ValidarLimpieza(policy.LimpiezaChecklistJson));
-        if (policy.MapaSignosRiesgoJson is not null && Leer(policy.MapaSignosRiesgoJson) is null)
-            errores.Add("El mapa de signos de riesgo no tiene un formato valido.");
+        if (MapaRiesgos.Error(policy.MapaSignosRiesgoJson) is { } errorMapa)
+            errores.Add(errorMapa);
         return errores;
     }
 
@@ -65,6 +68,8 @@ public static class HospitalizacionPolicyValidator
         (p.ReservaCohorteHoras, "El vencimiento de la reserva de cohorte"),
         (p.FallecimientoTardioHoras, "El plazo para registrar un fallecimiento sin motivo"),
         (p.TrasladoSinRecibirMin, "El aviso de traslado sin recibir"),
+        (p.ReservaAvisoMin, "El aviso de reserva sin ingreso"),
+        (p.ReservaLiberaMin, "La liberacion de la reserva"),
         (p.EstanciaProlongadaDias, "La estancia prolongada"),
         (p.EvolucionSinRegistroHoras, "El plazo sin evolucion"),
         (p.PermisoSalidaMaxHoras, "La duracion maxima del permiso de salida"),

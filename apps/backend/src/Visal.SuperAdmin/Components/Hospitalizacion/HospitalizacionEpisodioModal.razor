@@ -14,7 +14,8 @@
 @*
     Capa 9 Ola 3 (wireframes M4 Resumen y M4.2 Ubicacion): ficha del episodio hospitalario. Recibir, verificar brazalete y editar
     datos con hospitalizacion.ingresar. Al abrir se evalua el control de acceso de la Capa 20: sin el no se muestran los datos del
-    ingreso y se ofrece el acceso de emergencia. Plan de cuidados, traslado, interconsultas y egreso llegan en las olas siguientes.
+    ingreso y se ofrece el acceso de emergencia. Ola 4: plan de cuidados, historia, interconsultas, permisos de salida, alertas y
+    traslados. El egreso llega en la ola 6.
 *@
 
 <div class="urg-backdrop"></div>
@@ -27,7 +28,8 @@
                 <h3><span class="urg-num" data-testid="hos-ep-numero">@_d.Episodio.Numero</span> - @_d.PacienteNombre
                     @if (_d.Episodio.EsNn) { <span class="urg-chip urg-chip-nn">NN</span> }
                     @if (_d.Ingreso?.AislamientoRequerido is { } ais) { <text>&nbsp;</text><span class="urg-chip urg-chip-nn">aislamiento @ais.ToString().ToLowerInvariant()</span> }
-                    @if (_d.EstanciaProlongada) { <span class="urg-chip urg-sev-1">estancia prolongada</span> }</h3>
+                    @if (_d.EstanciaProlongada) { <span class="urg-chip urg-sev-1">estancia prolongada</span> }
+                    @if (_d.Traslado is { } tr) { <span class="urg-chip urg-chip-alerta">en traslado a @tr.CamaDestinoCodigo</span> }</h3>
                 <small><span data-testid="hos-ep-estado">@HospitalizacionUi.Estado(_d.Episodio.Estado)</span>
                     @if (_d.CamaCodigo is not null) { <text>&nbsp;- cama @_d.CamaCodigo@(_d.CamaEsReserva ? " (reservada)" : "") - @_d.UnidadNombre</text> }
                     @if (_d.IngresadaEn is { } ing) { <text>&nbsp;- ingreso @UrgenciasUi.FechaHora(ing) - <span data-testid="hos-ep-dias">@_d.DiasEstancia</span> dia(s)</text> }</small>
@@ -38,13 +40,27 @@
     <div class="urg-mtabs">
         <button class="urg-tab @(_tab == "resumen" ? "sel" : "")" @onclick='() => _tab = "resumen"' data-testid="hos-ep-tab-resumen">Resumen</button>
         <button class="urg-tab @(_tab == "ubicacion" ? "sel" : "")" @onclick="AbrirUbicacionAsync" data-testid="hos-ep-tab-ubicacion">Ubicacion</button>
+        @if (_d?.Ingreso is not null && Permisos.VerNombre && _acceso is { Permitido: true })
+        {
+            <button class="urg-tab @(_tab == "plan" ? "sel" : "")" @onclick='() => Ir("plan")' data-testid="hos-ep-tab-plan">Plan de cuidados</button>
+            <button class="urg-tab @(_tab == "historia" ? "sel" : "")" @onclick='() => Ir("historia")' data-testid="hos-ep-tab-historia">Historia</button>
+            <button class="urg-tab @(_tab == "interconsultas" ? "sel" : "")" @onclick='() => Ir("interconsultas")' data-testid="hos-ep-tab-interconsultas">Interconsultas @if (_d.InterconsultasAbiertas > 0) { <span class="urg-badge">@_d.InterconsultasAbiertas</span> }</button>
+            <button class="urg-tab @(_tab == "permisos" ? "sel" : "")" @onclick='() => Ir("permisos")' data-testid="hos-ep-tab-permisos">Permisos de salida</button>
+            <button class="urg-tab @(_tab == "alertas" ? "sel" : "")" @onclick='() => Ir("alertas")' data-testid="hos-ep-tab-alertas">Alertas @if (_d.AlertasAbiertas > 0) { <span class="urg-badge">@_d.AlertasAbiertas</span> }</button>
+        }
     </div>
     <div class="urg-mb">
         @if (_error is not null) { <div class="ase-alert" data-testid="hos-ep-error">@_error</div> }
         @if (_ok is not null) { <div class="urg-ok" data-testid="hos-ep-ok">@_ok</div> }
         @if (_d is null) { <div>@(_cargando ? "Cargando..." : "El episodio no existe o no es de hospitalizacion.")</div> }
+        else if (_tab == "plan") { <PlanCuidadoPanel D="_d" Permisos="Permisos" ProfesionalId="ProfesionalId" OnHecho="HijoAsync" /> }
+        else if (_tab == "historia") { <HistoriaPanel D="_d" Permisos="Permisos" OnAbrir="h => _hc = h" /> }
+        else if (_tab == "interconsultas") { <InterconsultasPanel D="_d" Permisos="Permisos" ProfesionalId="ProfesionalId" OnHecho="HijoAsync" /> }
+        else if (_tab == "permisos") { <PermisosSalidaPanel D="_d" Permisos="Permisos" ProfesionalId="ProfesionalId" OnHecho="HijoAsync" /> }
+        else if (_tab == "alertas") { <UrgenciasAlertasEpisodio EpisodioId="_d.Episodio.Id" Permisos="HospitalizacionUi.DeAlertas(Permisos)" OnCambio="@(() => HijoAsync("Alerta acusada."))" /> }
         else if (_tab == "ubicacion")
         {
+            @if (_d.Ingreso is not null && !Terminal) { <EstanciaPanel D="_d" Permisos="Permisos" OnHecho="HijoAsync" OnAnulado="OnAnulado" /> }
             @if (_historial.Count == 0) { <div class="text-muted">El paciente todavia no tiene cama.</div> }
             else
             {
@@ -53,7 +69,7 @@
                     <tbody>
                         @foreach (var u in _historial)
                         {
-                            <tr @key="u.Id"><td>@UrgenciasUi.FechaHora(u.Desde)</td><td>@UrgenciasUi.FechaHora(u.Hasta)</td><td>@u.LocationCodigo</td><td>@u.UnidadNombre</td><td>@(u.EsReserva ? "Reserva" : UrgenciasUi.Motivo(u.Motivo))</td><td>@u.Nota</td></tr>
+                            <tr @key="u.Id"><td>@UrgenciasUi.FechaHora(u.Desde)</td><td>@UrgenciasUi.FechaHora(u.Hasta)</td><td>@u.LocationCodigo</td><td>@u.UnidadNombre</td><td>@(u.EsReserva ? "Reserva" : HospitalizacionUi.Motivo(u.Motivo))</td><td>@u.Nota</td></tr>
                         }
                     </tbody>
                 </table>
@@ -89,12 +105,14 @@
                             else { <span class="urg-num">@_d.EpisodioPadreNumero</span> }
                         }
                         @_d.ReferenciaExterna</dd>
+                    @if (_d.Permiso is { } ps) { <dt>Permiso de salida</dt><dd data-testid="hos-ep-permiso">Desde @UrgenciasUi.FechaHora(ps.SalidaEn), regresa @UrgenciasUi.FechaHora(ps.RetornoEsperadoEn) @if (ps.Vencido) { <span class="urg-chip urg-chip-alerta">no ha regresado</span> }</dd> }
                     <dt>Solicitado</dt><dd>@UrgenciasUi.FechaHora(_d.SolicitadaEn)@(_d.SolicitudEstado is { } se ? " - " + HospitalizacionUi.Estado(se) : "")</dd>
                     @if (_d.Ingreso is { } i0)
                     {
                         <dt>Servicio tratante</dt><dd>@i0.ServicioTratante</dd>
                         <dt>Medico tratante</dt><dd>@_d.MedicoTratanteNombre</dd>
                         <dt>Enfermera jefe</dt><dd>@(_d.EnfermeraJefeNombre ?? "-")</dd>
+                        <dt>Alta prevista</dt><dd data-testid="hos-ep-alta">@(i0.AltaPrevistaEn is null ? "-" : UrgenciasUi.FechaHora(i0.AltaPrevistaEn) + (i0.AltaPrevistaNota is null ? "" : " - " + i0.AltaPrevistaNota))</dd>
                         <dt>Brazalete</dt>
                         <dd data-testid="hos-ep-brazalete">@if (i0.BrazaleteVerificado) { <text>Verificado @UrgenciasUi.FechaHora(i0.BrazaleteVerificadoEn)@UrgenciasUi.Por(i0.BrazaleteVerificadoPorNombre)</text> }
                             else { <text>Sin verificar </text>@if (Permisos.Ingresar && !Terminal) { <button class="btn btn-outline-primary btn-sm" disabled="@_candado.EnCurso" @onclick="BrazaleteAsync" data-testid="hos-ep-brazalete-ok">Verificar brazalete</button> } }</dd>
@@ -130,6 +148,7 @@
                         <dl class="urg-dl">
                             <dt>Diagnostico de ingreso</dt><dd>@(i.DiagnosticoIngresoCodigo is null ? "-" : $"{i.DiagnosticoIngresoCodigo} - {i.DiagnosticoIngresoNombre}")</dd>
                             <dt>Aislamiento</dt><dd>@HospitalizacionUi.Aislamiento(i.AislamientoRequerido)@(i.AislamientoMotivo is null ? "" : " - " + i.AislamientoMotivo)</dd>
+                            <dt>Plan de cuidados</dt><dd data-testid="hos-ep-plan">@if (_d.Plan is { } pl) { <text>@UrgenciasUi.FechaHora(pl.OcurridoEn)@(pl.Resumen is null ? "" : " - " + pl.Resumen) </text>@if (pl.Vencido) { <span class="urg-chip urg-chip-alerta">vencido</span> } } else { <text>Sin plan</text> }</dd>
                             <dt>Riesgos</dt><dd>@Riesgos(i)</dd>
                             <dt>Acompanante</dt><dd>@(i.AcompananteNombre is null ? "-" : string.Join(" - ", new[] { i.AcompananteNombre, i.AcompananteParentesco, i.AcompananteTelefono }.Where(x => x is not null)))@(i.RequiereAcompanantePermanente ? " (permanente)" : "")</dd>
                             <dt>Autorizacion</dt><dd>@(i.AutorizacionNumero ?? "-")@(i.DiasAutorizados is int dias ? $" - {dias} dia(s)" : "")@(i.AutorizacionVenceEn is { } v ? " - vence " + UrgenciasUi.ABogota(v).ToString("yyyy-MM-dd") : "")</dd>
@@ -141,6 +160,18 @@
         }
     </div>
 </div>
+
+@if (_hc is { } hc && _d is not null)
+{
+    <div class="urg-hc-backdrop"></div>
+    <div class="urg-hc-modal" role="dialog" aria-label="Historia clinica" data-testid="hos-hc-modal">
+        <div class="urg-mh">
+            <div><h3>Historia clinica - @_d.PacienteNombre</h3><small>@_d.TipoDocumento @_d.NumeroDocumento - episodio @_d.Episodio.Numero</small></div>
+            <button class="btn btn-outline-secondary btn-sm" @onclick="CerrarHcAsync" data-testid="hos-hc-cerrar">Cerrar</button>
+        </div>
+        <div class="urg-hc-body"><HistoriasClinicasModulo PacienteContexto="@hc.Paciente" EpisodioId="@_d.Episodio.Id" FormatoForzadoCodigo="@hc.Formato" /></div>
+    </div>
+}
 
 @if (_d is not null && _acceso is not null)
 {
@@ -155,6 +186,8 @@
     [Parameter] public Guid? ProfesionalId { get; set; }
     [Parameter] public EventCallback OnCerrar { get; set; }
     [Parameter] public EventCallback OnCambio { get; set; }
+    /// <summary>El ingreso se anulo; trae el mensaje para la pagina.</summary>
+    [Parameter] public EventCallback<string> OnAnulado { get; set; }
     /// <summary>Abre el episodio de urgencias del que viene (D26). Sin delegado se muestra solo el numero.</summary>
     [Parameter] public EventCallback<Guid> OnAbrirOrigen { get; set; }
     [CascadingParameter] private Task<AuthenticationState>? AuthState { get; set; }
@@ -170,6 +203,7 @@
     private bool _cargando = true, _puedeEmergencia, _emergencia;
     private int _version;
     private Guid? _cargado;
+    private (PacienteAsignacionDto Paciente, string? Formato)? _hc;
 
     private bool Terminal => _d?.Episodio.Estado is EpisodioEstado.Finished or EpisodioEstado.Cancelled or EpisodioEstado.EnteredInError;
 
@@ -177,7 +211,7 @@
     {
         if (_cargado == EpisodioId) { return; }
         _cargado = EpisodioId;
-        (_tab, _datos, _error, _ok) = ("resumen", null, null, null);
+        (_tab, _datos, _error, _ok, _hc) = ("resumen", null, null, null, null);
         try
         {
             _d = await Svc.GetAsync(EpisodioId, Permisos);
@@ -201,9 +235,31 @@
         catch (InvalidOperationException ex) { _error = ex.Message; }
     }
 
+    private void Ir(string tab) => (_tab, _error, _ok) = (tab, null, null);
+
+    /// <summary>Una de las pestanas guardo: se relee la ficha y se refresca la pagina.</summary>
+    private async Task HijoAsync(string? ok)
+    {
+        (_error, _ok) = (null, ok);
+        try
+        {
+            _d = await Svc.GetAsync(EpisodioId, Permisos);
+            if (_tab == "ubicacion") { await AbrirUbicacionAsync(); }
+            _ok = ok;
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+        await OnCambio.InvokeAsync();
+    }
+
+    private Task CerrarHcAsync()
+    {
+        _hc = null;
+        return HijoAsync(null);
+    }
+
     private async Task AbrirUbicacionAsync()
     {
-        _tab = "ubicacion";
+        Ir("ubicacion");
         _version++;
         try { _historial = await Ubicaciones.ListarHistorialAsync(EpisodioId); }
         catch (InvalidOperationException ex) { _error = ex.Message; }

@@ -13,7 +13,9 @@ namespace Visal.Application.Hospitalizacion;
 public sealed record HospitalizacionPermisos(bool EsAdmin, bool Configurar, bool PolicyAprobar,
     bool Ver = false, bool Solicitar = false, bool AsignarCama = false, bool Ingresar = false, bool VerNombre = false,
     bool AtenderUrgencias = false, bool VerUrgencias = false,
-    bool OperarUbicaciones = false, bool BloquearUbicaciones = false, bool SaltarLimpieza = false)
+    bool OperarUbicaciones = false, bool BloquearUbicaciones = false, bool SaltarLimpieza = false,
+    bool Trasladar = false, bool CambiarTratante = false, bool PlanCuidado = false, bool Interconsulta = false, bool ResponderInterconsulta = false,
+    bool PermisoSalida = false, bool Alertas = false, bool LevantarAislamiento = false, bool Historias = false)
 {
     public const string PermConfigurar = "cfg-hospitalizacion";
     public const string PermPolicyAprobar = "hospitalizacion.policy_aprobar";
@@ -21,6 +23,14 @@ public sealed record HospitalizacionPermisos(bool EsAdmin, bool Configurar, bool
     public const string PermSolicitar = "hospitalizacion.solicitar";
     public const string PermAsignarCama = "hospitalizacion.asignar_cama";
     public const string PermIngresar = "hospitalizacion.ingresar";
+    public const string PermTrasladar = "hospitalizacion.trasladar";
+    public const string PermCambiarTratante = "hospitalizacion.cambiar_tratante";
+    public const string PermPlanCuidado = "hospitalizacion.plan_cuidado";
+    public const string PermInterconsulta = "hospitalizacion.interconsulta";
+    public const string PermResponderInterconsulta = "hospitalizacion.interconsulta.responder";
+    public const string PermPermisoSalida = "hospitalizacion.permiso_salida";
+    public const string PermAlertas = "hospitalizacion.alertas";
+    public const string PermLevantarAislamiento = "hospitalizacion.levantar_aislamiento";
 
     public static HospitalizacionPermisos Desde(ClaimsPrincipal user)
     {
@@ -37,7 +47,10 @@ public sealed record HospitalizacionPermisos(bool EsAdmin, bool Configurar, bool
             VerNombre: Tiene("historias") || Tiene(PermIngresar),
             AtenderUrgencias: urgencias.Atender, VerUrgencias: urgencias.Ver,
             OperarUbicaciones: Tiene("ubicaciones.operar"), BloquearUbicaciones: Tiene("ubicaciones.bloquear"),
-            SaltarLimpieza: urgencias.SaltarLimpieza);
+            SaltarLimpieza: urgencias.SaltarLimpieza,
+            Trasladar: Tiene(PermTrasladar), CambiarTratante: Tiene(PermCambiarTratante), PlanCuidado: Tiene(PermPlanCuidado),
+            Interconsulta: Tiene(PermInterconsulta), ResponderInterconsulta: Tiene(PermResponderInterconsulta),
+            PermisoSalida: Tiene(PermPermisoSalida), Alertas: Tiene(PermAlertas), LevantarAislamiento: Tiene(PermLevantarAislamiento), Historias: Tiene("historias"));
     }
 
     internal static void Exigir(bool permiso, string accion, string clave)

@@ -12,6 +12,9 @@ namespace Visal.Application.Hospitalizacion;
 /// <summary>Reserva de cama e ingreso fisico (D14, D23, D28).</summary>
 public sealed partial class SolicitudIngresoService
 {
+    /// <summary>Avisos que dejan de importar cuando la solicitud consigue cama o el paciente llega.</summary>
+    private static readonly string[] AlertasDeCola = [HospitalizacionAlertaTipos.SolicitudSinCama, HospitalizacionAlertaTipos.ReservaVencida];
+
     public async Task<IReadOnlyList<CamaPropuestaDto>> ProponerCamasAsync(Guid solicitudId, Guid? unidadLocationId, HospitalizacionPermisos permisos, CancellationToken ct = default)
     {
         HospitalizacionPermisos.Exigir(permisos.AsignarCama || permisos.Ingresar, "Elegir cama", HospitalizacionPermisos.PermAsignarCama);
@@ -21,44 +24,8 @@ public sealed partial class SolicitudIngresoService
         var unidades = await HospitalizacionCamas.UnidadesAsync(db, s.SucursalId, ct);
         if (unidadLocationId is Guid u) unidades = unidades.Where(x => x.Id == u).ToList();
         var politica = await politicas.GetAsync(s.SucursalId, ct);
-        var evaluadas = await EvaluarAsync(db, unidades, s, s.AislamientoRequerido, politica, politica.PermitirContingencia, ct);
-        return evaluadas.OrderByDescending(x => x.Resultado.Compatible).ThenByDescending(x => x.Resultado.Puntaje)
-            .Select(x => new CamaPropuestaDto(EpisodiosDb.ToDto(x.Cama.Cama), x.Cama.Habitacion?.Nombre, x.Cama.Unidad.Nombre, x.Resultado.Compatible,
-                x.Resultado.Motivos, x.Resultado.Puntaje)).ToList();
-    }
-
-    private static async Task<List<(CamaUbicada Cama, CompatibilidadResultado Resultado)>> EvaluarAsync(IApplicationDbContext db, IReadOnlyCollection<Location> unidades,
-        SolicitudIngreso s, LocationAislamiento? aislamiento, HospitalizacionPolicyDto politica, bool permitirContingencia, CancellationToken ct)
-    {
-        var camas = await HospitalizacionCamas.CamasAsync(db, unidades, ct);
-        var usos = await HospitalizacionCamas.UsosAsync(db, camas.Select(c => c.Cama.Id).ToList(), ct);
-        // El sexo actual del paciente, que es el que vuelve a validar la 8.1; el de la solicitud es una copia.
-        var sexo = await db.Pacientes.AsNoTracking().Where(p => p.Id == s.PacienteId).Select(p => p.Sexo).FirstOrDefaultAsync(ct);
-        return HospitalizacionCamas.Evaluar(camas, usos, new RequisitosCama(aislamiento, sexo, s.RequiereMonitoreo, permitirContingencia),
-            s.UnidadSolicitadaId, s.EpisodioId, politica.MaxContingenciaPorUnidad);
-    }
-
-    /// <summary>
-    /// Bloquea lo que decide la cama y la vuelve a evaluar con los datos ya confirmados por los demas. Sin esto, dos pacientes
-    /// podrian quedar juntos en una habitacion que solo era compatible para cada uno por separado.
-    /// </summary>
-    private async Task<CamaUbicada> CamaValidadaAsync(IApplicationDbContext db, SolicitudIngreso s, Guid camaId, LocationAislamiento? aislamiento,
-        HospitalizacionPolicyDto politica, bool permitirContingencia, Guid? camaAnteriorId, CancellationToken ct)
-    {
-        var unidades = await HospitalizacionCamas.UnidadesAsync(db, s.SucursalId, ct);
-        var cama = await db.Locations.AsNoTracking().FirstOrDefaultAsync(l => l.Id == camaId && l.Nivel == LocationNivel.Cama && l.Activo, ct)
-            ?? throw new InvalidOperationException("La cama no existe o esta inactiva.");
-        var unidadId = (await EpisodiosDb.UnidadDeAsync(db, cama, ct))?.Id;
-        var unidad = unidades.FirstOrDefault(u => u.Id == unidadId) ?? throw new InvalidOperationException("La cama no es de una unidad de hospitalizacion de esta sede.");
-        if (cama.EsContingencia) await SolicitudesDb.BloquearNodoAsync(db, unidad.Id, s.TenantId, ct);
-        var anterior = camaAnteriorId is Guid a ? await db.Locations.AsNoTracking().Where(l => l.Id == a).Select(l => l.ParentId).FirstOrDefaultAsync(ct) : null;
-        foreach (var padre in new[] { cama.ParentId, anterior }.OfType<Guid>().Distinct().Order())
-            await SolicitudesDb.BloquearNodoAsync(db, padre, s.TenantId, ct);
-
-        var (ubicada, resultado) = (await EvaluarAsync(db, [unidad], s, aislamiento, politica, permitirContingencia, ct)).First(x => x.Cama.Cama.Id == camaId);
-        if (!resultado.Compatible)
-            throw new InvalidOperationException($"La cama {cama.Codigo ?? cama.Nombre} no es compatible. {string.Join(" ", resultado.Motivos)}");
-        return ubicada;
+        return HospitalizacionCamas.Propuestas(await HospitalizacionCamas.EvaluarParaAsync(db, unidades, NecesidadCama.De(s, s.AislamientoRequerido), politica,
+            politica.PermitirContingencia, ct));
     }
 
     public Task<SolicitudIngresoDto> AsignarCamaAsync(AsignarCamaCmd cmd, HospitalizacionPermisos permisos, CancellationToken ct = default)
@@ -71,7 +38,8 @@ public sealed partial class SolicitudIngresoService
             var s = await SolicitudesDb.BloquearAsync(db, cmd.SolicitudId, EpisodiosDb.Tenant(tenant), ct);
             if (SolicitudIngresoTransicionValidator.Validar(s.Estado, SolicitudEstado.CamaAsignada) is { } err) throw new InvalidOperationException(err);
             var politica = await politicas.GetAsync(s.SucursalId, ct);
-            var cama = await CamaValidadaAsync(db, s, cmd.CamaLocationId, s.AislamientoRequerido, politica, politica.PermitirContingencia, null, ct);
+            var cama = await HospitalizacionCamas.ValidarDestinoAsync(db, NecesidadCama.De(s, s.AislamientoRequerido), cmd.CamaLocationId, politica,
+                politica.PermitirContingencia, null, ct);
             if (cama.Cama.EsContingencia && !cmd.ForzarContingencia) throw new InvalidOperationException(MsgContingenciaSinConfirmar);
 
             await ubicaciones.ReservarAsync(db, new ReservarUbicacionCmd(s.EpisodioId, cama.Cama.Id, nota), ct);
@@ -82,7 +50,7 @@ public sealed partial class SolicitudIngresoService
             s.CamaAsignadaId = cama.Cama.Id;
             s.CamaAsignadaEn = clock.GetUtcNow();
             s.CamaAsignadaPorUsuarioId = tenant.UserId;
-            await alertas.CerrarPorEpisodioAsync(db, s.EpisodioId, AlertaModulo.Hospitalizacion, [HospitalizacionAlertaTipos.SolicitudSinCama], "Cama asignada", ct);
+            await HospitalizacionAlertas.CerrarAsync(alertas, db, s.EpisodioId, "Cama asignada", ct, AlertasDeCola);
             if (cama.Cama.EsContingencia)
                 audit.Auditar(db, tenant, "hospitalizacion.contingencia_forzada", nameof(SolicitudIngreso), s.Id, null,
                     new { CamaLocationId = cama.Cama.Id, UnidadLocationId = cama.Unidad.Id }, s.TenantId, nota);
@@ -104,6 +72,7 @@ public sealed partial class SolicitudIngresoService
             var cama = s.CamaAsignadaId;
             await SoltarReservaAsync(db, s, texto, ct);
             s.Estado = SolicitudEstado.Pendiente;
+            await HospitalizacionAlertas.CerrarAsync(alertas, db, s.EpisodioId, "Reserva liberada", ct, HospitalizacionAlertaTipos.ReservaVencida);
             audit.Auditar(db, tenant, "hospitalizacion.liberar_reserva", nameof(SolicitudIngreso), s.Id,
                 new { Estado = nameof(SolicitudEstado.CamaAsignada), CamaLocationId = cama }, new { Estado = s.Estado.ToString() }, s.TenantId, texto);
             await db.SaveChangesAsync(ct);
@@ -111,14 +80,30 @@ public sealed partial class SolicitudIngresoService
         }, ct);
     }
 
-    private async Task SoltarReservaAsync(IApplicationDbContext db, SolicitudIngreso s, string motivo, CancellationToken ct)
+    /// <summary>
+    /// La reserva vence si el paciente no llega (aviso y despues liberacion, usuario 2026-12-17): renovarla vuelve a contar
+    /// el plazo desde ahora.
+    /// </summary>
+    public Task<SolicitudIngresoDto> RenovarReservaAsync(Guid solicitudId, string? nota, HospitalizacionPermisos permisos, CancellationToken ct = default)
     {
-        await ubicaciones.CancelarReservaAsync(db, new CancelarReservaCmd(s.EpisodioId, motivo), ct);
-        await HospitalizacionCamas.LevantarVecinasAsync(db, locations, s.EpisodioId, "Reserva liberada", HospitalizacionCamas.OrigenLiberar, ct);
-        s.CamaAsignadaId = null;
-        s.CamaAsignadaEn = null;
-        s.CamaAsignadaPorUsuarioId = null;
+        HospitalizacionPermisos.Exigir(permisos.AsignarCama, "Renovar la reserva", HospitalizacionPermisos.PermAsignarCama);
+        var texto = Opcional(nota, MotivoMax, "La nota");
+        return EnTransaccion(async db =>
+        {
+            var s = await SolicitudesDb.BloquearAsync(db, solicitudId, EpisodiosDb.Tenant(tenant), ct);
+            if (s.Estado != SolicitudEstado.CamaAsignada) throw new InvalidOperationException("La solicitud ya no tiene una cama reservada.");
+            var antes = s.CamaAsignadaEn;
+            (s.CamaAsignadaEn, s.CamaAsignadaPorUsuarioId) = (clock.GetUtcNow(), tenant.UserId);
+            await HospitalizacionAlertas.CerrarAsync(alertas, db, s.EpisodioId, "Reserva renovada", ct, HospitalizacionAlertaTipos.ReservaVencida);
+            audit.Auditar(db, tenant, "hospitalizacion.renovar_reserva", nameof(SolicitudIngreso), s.Id, new { CamaAsignadaEn = antes },
+                new { s.CamaAsignadaEn, CamaLocationId = s.CamaAsignadaId }, s.TenantId, texto);
+            await db.SaveChangesAsync(ct);
+            return await DtoAsync(db, s, permisos, ct);
+        }, ct);
     }
+
+    private Task SoltarReservaAsync(IApplicationDbContext db, SolicitudIngreso s, string motivo, CancellationToken ct) =>
+        SolicitudesDb.SoltarReservaAsync(db, ubicaciones, locations, s, motivo, ct);
 
     public Task<Guid> IngresarAsync(IngresarCmd cmd, HospitalizacionPermisos permisos, CancellationToken ct = default)
     {
@@ -138,7 +123,8 @@ public sealed partial class SolicitudIngresoService
 
             var camaId = cmd.CamaLocationId ?? s.CamaAsignadaId ?? throw new InvalidOperationException("Elige la cama del paciente.");
             var reservada = s.CamaAsignadaId;
-            var cama = await CamaValidadaAsync(db, s, camaId, cmd.AislamientoRequerido, politica, politica.PermitirContingencia || camaId == reservada, reservada, ct);
+            var cama = await HospitalizacionCamas.ValidarDestinoAsync(db, NecesidadCama.De(s, cmd.AislamientoRequerido), camaId, politica,
+                politica.PermitirContingencia || camaId == reservada, reservada, ct);
             if (cama.Cama.EsContingencia && camaId != reservada) throw new InvalidOperationException(MsgContingenciaSinReserva);
             if (reservada is not null && reservada != camaId) await SoltarReservaAsync(db, s, "Ingreso en otra cama", ct);
 
@@ -146,7 +132,10 @@ public sealed partial class SolicitudIngresoService
             await episodios.ActualizarDatosExtraAsync(db, new ActualizarDatosExtraCmd(s.EpisodioId,
                 JsonSerializer.Serialize(new { aislamiento = cmd.AislamientoRequerido?.ToString(), servicioTratante = datos.Servicio })), ct);
             var ubicacion = await ubicaciones.OcuparAsync(db, new OcuparUbicacionCmd(s.EpisodioId, camaId, UbicacionMotivo.Ingreso, llegadaMotivo, cmd.LlegadaEn), ct);
-            await AislarAsync(db, cama, s.EpisodioId, cmd.AislamientoRequerido, politica.AislamientoBloqueaHermanas, ct);
+            // Si el ingreso quito el aislamiento pedido, se sueltan las vecinas que bloqueo la reserva.
+            if (cmd.AislamientoRequerido is { } aislamiento)
+                await HospitalizacionCamas.AislarAsync(db, locations, cama, s.EpisodioId, aislamiento, politica.AislamientoBloqueaHermanas, HospitalizacionCamas.OrigenIngresar, ct);
+            else await HospitalizacionCamas.LevantarVecinasAsync(db, locations, s.EpisodioId, "Ingreso sin aislamiento", HospitalizacionCamas.OrigenIngresar, ct);
             await episodios.CambiarEstadoAsync(db, new CambiarEstadoEpisodioCmd(s.EpisodioId, EpisodioEstado.Arrived, null), ct);
 
             db.HospitalizacionIngresos.Add(new HospitalizacionIngreso
@@ -187,37 +176,15 @@ public sealed partial class SolicitudIngresoService
             s.CamaAsignadaPorUsuarioId ??= tenant.UserId;
             s.IngresadaEn = ubicacion.Desde;
             s.CerradaEn = clock.GetUtcNow();
-            await alertas.CerrarPorEpisodioAsync(db, s.EpisodioId, AlertaModulo.Hospitalizacion, [HospitalizacionAlertaTipos.SolicitudSinCama], "Paciente ingresado", ct);
+            await HospitalizacionAlertas.CerrarAsync(alertas, db, s.EpisodioId, "Paciente ingresado", ct, AlertasDeCola);
             if (cama.Cama.EsContingencia)
-                await alertas.CrearSiNoExisteAsync(db, new CrearAlertaCmd(AlertaModulo.Hospitalizacion, HospitalizacionAlertaTipos.ContingenciaActiva, AlertaSeveridad.Advertencia,
-                    "Paciente en un espacio de contingencia", $"Ocupa {cama.Cama.Codigo ?? cama.Cama.Nombre}; debe pasar a una cama habilitada.", s.EpisodioId, s.PacienteId,
-                    cama.Unidad.Id, null, null, null, null, null), ct);
+                await HospitalizacionAlertas.ContingenciaAsync(alertas, db, s.EpisodioId, s.PacienteId, cama.Unidad.Id, cama.Cama, ct);
             audit.Auditar(db, tenant, "hospitalizacion.ingresar", nameof(SolicitudIngreso), s.Id, new { Estado = antes.ToString(), CamaReservadaId = reservada },
                 new { Estado = s.Estado.ToString(), s.EpisodioId, CamaLocationId = camaId, s.IngresadaEn, Aislamiento = cmd.AislamientoRequerido?.ToString(),
                     CerroUrgencias = urgenciasAbierta }, tenantId, llegadaMotivo);
             await EpisodiosDb.GuardarAsync(db, ct, "El paciente ya fue ingresado. Actualiza la pantalla.");
             return s.EpisodioId;
         }, ct);
-    }
-
-    /// <summary>
-    /// Con el paciente en la cama, la cama pasa a Aislamiento y las vecinas quedan bloqueadas debiendo limpieza: al
-    /// levantarlas ya no basta con liberarlas. Si el ingreso quito el aislamiento pedido, se sueltan.
-    /// </summary>
-    private async Task AislarAsync(IApplicationDbContext db, CamaUbicada cama, Guid episodioId, LocationAislamiento? aislamiento, bool bloquearVecinas, CancellationToken ct)
-    {
-        if (aislamiento is null)
-        {
-            await HospitalizacionCamas.LevantarVecinasAsync(db, locations, episodioId, "Ingreso sin aislamiento", HospitalizacionCamas.OrigenIngresar, ct);
-            return;
-        }
-        await locations.CambiarEstadoAsync(db, new CambiarEstadoLocationCmd(cama.Cama.Id, LocationEstado.Aislamiento, $"Aislamiento {CamaCompatibilidad.NombreAislamiento(aislamiento.Value)}"),
-            new LocationOperacionContexto(false, false, HospitalizacionCamas.OrigenIngresar), ct);
-        if (!bloquearVecinas) return;
-        await HospitalizacionCamas.BloquearVecinasAsync(db, locations, cama, episodioId, HospitalizacionCamas.OrigenIngresar, ct);
-        foreach (var b in await db.LocationBloqueos.Where(b => b.EpisodioOrigenId == episodioId && b.Tipo == LocationBloqueoTipo.AislamientoVecino && b.Hasta == null).ToListAsync(ct))
-            b.RequiereLimpieza = true;
-        await db.SaveChangesAsync(ct);
     }
 
     private sealed record DatosIngreso(string Servicio, string? DxCodigo, string? DxNombre, string? AislamientoMotivo, string? AcompananteNombre,

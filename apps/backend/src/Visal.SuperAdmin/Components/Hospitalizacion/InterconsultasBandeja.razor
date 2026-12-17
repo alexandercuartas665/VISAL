@@ -1,0 +1,57 @@
+@using Visal.Application.Hospitalizacion
+@using Visal.Domain.Hospitalizacion
+@using Visal.SuperAdmin.Components.Urgencias
+@inject IInterconsultaService Svc
+
+@* Capa 9 Ola 4: interconsultas de la sede que esperan respuesta. Con profesional: las que nadie ha aceptado y las suyas. *@
+
+<div class="ase-card" data-testid="hos-bandeja">
+    @if (_error is not null) { <div class="ase-alert">@_error</div> }
+    @if (_filas is null) { <div class="ase-empty">@(_error is null ? "Cargando..." : "")</div> }
+    else if (_filas.Count == 0) { <div class="ase-empty">No hay interconsultas por responder.</div> }
+    else
+    {
+        <div style="overflow-x:auto">
+        <table class="table table-sm table-hover urg-tbl">
+            <thead><tr><th>Responder antes de</th><th>Prioridad</th><th>Especialidad</th><th>Paciente</th><th>Cama</th><th>Pregunta clinica</th><th>Pedida por</th><th>Estado</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var i in _filas)
+                {
+                    <tr @key="i.Id" data-testid="hos-bandeja-fila">
+                        <td class="hos-espera @(i.Vencida ? "urg-tarde" : "")">@(i.Vencida ? "! " : "")@UrgenciasUi.FechaHora(i.VenceEn)</td>
+                        <td>@i.Prioridad</td><td>@i.EspecialidadNombre</td>
+                        <td>@i.PacienteNombre<div class="urg-num">@i.EpisodioNumero</div></td><td>@(i.CamaCodigo ?? "-")</td>
+                        <td>@i.Motivo</td><td>@i.SolicitadaPorNombre</td><td>@InterconsultaTransicionValidator.Nombre(i.Estado)</td>
+                        <td><button class="btn btn-primary btn-sm" @onclick="() => OnAbrir.InvokeAsync(i.EpisodioId)" data-testid="hos-bandeja-abrir">Abrir</button></td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Guid SucursalId { get; set; }
+    [Parameter, EditorRequired] public HospitalizacionPermisos Permisos { get; set; } = default!;
+    [Parameter] public Guid? ProfesionalId { get; set; }
+    /// <summary>Cambia en cada refresco de la pagina: vuelve a leer la bandeja.</summary>
+    [Parameter] public int Version { get; set; }
+    [Parameter] public EventCallback<Guid> OnAbrir { get; set; }
+
+    private IReadOnlyList<InterconsultaDto>? _filas;
+    private string? _error;
+    private (Guid, int)? _cargado;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_cargado == (SucursalId, Version)) { return; }
+        _cargado = (SucursalId, Version);
+        try
+        {
+            _filas = await Svc.ListarBandejaAsync(SucursalId, ProfesionalId, Permisos);
+            _error = null;
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+    }
+}

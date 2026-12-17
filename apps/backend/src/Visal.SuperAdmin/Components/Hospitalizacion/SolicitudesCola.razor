@@ -52,6 +52,7 @@
                                     @if (pendiente && Permisos.AsignarCama) { <button class="btn btn-primary btn-sm" @onclick="() => OnProponer.InvokeAsync(s)" data-testid="hos-cola-proponer">Proponer camas</button> }
                                     @if (!pendiente && Permisos.Ingresar) { <button class="btn btn-primary btn-sm" @onclick="() => OnIngresar.InvokeAsync(s)" data-testid="hos-cola-ingresar">Ingresar</button> }
                                     @if (!pendiente && Permisos.AsignarCama) { <button class="btn btn-outline-secondary btn-sm" @onclick="() => OnLiberar.InvokeAsync(s)" data-testid="hos-cola-liberar">Liberar reserva</button> }
+                                    @if (!pendiente && Permisos.AsignarCama) { <button class="btn btn-outline-secondary btn-sm" @onclick="() => OnRenovar.InvokeAsync(s)" data-testid="hos-cola-renovar">Renovar reserva</button> }
                                     @if (Permisos.Solicitar)
                                     {
                                         <button class="btn btn-outline-secondary btn-sm" @onclick="() => OnEditar.InvokeAsync(s)" data-testid="hos-cola-editar">@(pendiente ? "Prioridad y requisitos" : "Prioridad")</button>
@@ -99,6 +100,7 @@
     [Parameter] public EventCallback<SolicitudIngresoDto> OnProponer { get; set; }
     [Parameter] public EventCallback<SolicitudIngresoDto> OnIngresar { get; set; }
     [Parameter] public EventCallback<SolicitudIngresoDto> OnLiberar { get; set; }
+    [Parameter] public EventCallback<SolicitudIngresoDto> OnRenovar { get; set; }
     [Parameter] public EventCallback<SolicitudIngresoDto> OnEditar { get; set; }
     [Parameter] public EventCallback<SolicitudIngresoDto> OnCancelar { get; set; }
     [Parameter] public EventCallback<SolicitudIngresoDto> OnRechazar { get; set; }

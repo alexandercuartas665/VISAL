@@ -24,4 +24,9 @@ public static class HospitalizacionAlertaTipos
     public const string Fuga = "hos.fuga";
     public const string PlanCuidadoVencido = "hos.plan_cuidado_vencido";
     public const string ReporteDiario = "hos.reporte_diario";
+    /// <summary>Reserva sin ingreso: primero avisa y despues dice que la cama se libero sola.</summary>
+    public const string ReservaVencida = "hos.reserva_vencida";
+    public const string TrasladoSinRecibir = "hos.traslado_sin_recibir";
+    /// <summary>Aviso al comite de infecciones (D30).</summary>
+    public const string AislamientoDeclarado = "hos.aislamiento_declarado";
 }

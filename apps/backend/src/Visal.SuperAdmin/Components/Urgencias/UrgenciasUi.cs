@@ -237,7 +237,8 @@ internal static class UrgenciasUi
     }
 
     /// <summary>R-fix H-R-9 (Q-RF-2 a): responsable de la alerta: el rol si lo hay; si no, la unidad (sin cambiar el ruteo).</summary>
-    public static string Para(Visal.Application.AlertasClinicas.AlertaClinicaDto a) => RolDestino(a) ?? "la unidad de urgencias";
+    public static string Para(Visal.Application.AlertasClinicas.AlertaClinicaDto a) =>
+        RolDestino(a) ?? (a.Modulo == AlertaModulo.Hospitalizacion ? "la unidad de hospitalizacion" : "la unidad de urgencias");
 
     /// <summary>
     /// Ola 8D (U9, P3): rol destino de la alerta para el chip "Para: rol". DestinatarioRol si la alerta nacio con el; si no,
@@ -281,6 +282,7 @@ internal static class UrgenciasUi
         ["urgencias.reconsulta_detectada"] = "Reconsulta en menos de 72 h",
         ["urgencias.reconsulta_misma_causa"] = "Reconsulta marcada por el medico",
         ["urgencias.observacion_pasar"] = "Pasa a observacion",
+        ["urgencias.reabrir_ingreso_anulado"] = "Vuelve a urgencias: se anulo el ingreso a hospitalizacion",
     };
 
     /// <summary>Ola 5B (D-5A-11): las claves de codigo del tablero y del DTO se muestran con el nombre del catalogo.</summary>

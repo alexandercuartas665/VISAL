@@ -1,0 +1,62 @@
+@using Visal.Application.Hospitalizacion
+@using Visal.Application.Tenancy
+@using Visal.Domain.Entities
+@using Visal.Domain.Hospitalizacion
+@using Visal.SuperAdmin.Components.Urgencias
+@inject IAsignacionService Asignaciones
+@inject IFormDefinitionService Formularios
+
+@* Capa 9 Ola 4 (wireframe M4.4): historia de ingreso y evoluciones del episodio, con el mismo modulo de historias de siempre. *@
+
+<div class="urg-sec" data-testid="hos-hc">
+    <div class="urg-sec-t"><span>Historia clinica y evoluciones</span></div>
+    <div>Ultima evolucion o historia: <b data-testid="hos-hc-ultima">@(D.UltimaEvolucionEn is null ? "ninguna en este episodio" : UrgenciasUi.FechaHora(D.UltimaEvolucionEn))</b>
+        @if (D.SinEvolucion) { <span class="urg-chip urg-chip-alerta">sin evolucion a tiempo</span> }</div>
+    @if (Bloqueo is not null) { <small class="text-muted">@Bloqueo</small> }
+    else
+    {
+        <div class="hos-acc" style="justify-content:flex-start; margin-top:8px">
+            <select class="form-select form-select-sm" style="max-width:340px" @bind="_formato" data-testid="hos-hc-formato">
+                <option value="">Formato de la historia nueva...</option>
+                @foreach (var g in _formatos.GroupBy(f => string.IsNullOrWhiteSpace(f.Tipo) ? "Sin tipo" : f.Tipo!).OrderBy(g => g.Key))
+                {
+                    <optgroup label="@g.Key">@foreach (var f in g) { <option value="@f.Codigo">[@f.Codigo] @f.Nombre</option> }</optgroup>
+                }
+            </select>
+            <button class="btn btn-primary btn-sm" @onclick="AbrirAsync" data-testid="hos-hc-abrir">Abrir historia clinica</button>
+        </div>
+        <small class="text-muted">Para escribir una evolucion, abre la historia del episodio y usa Evoluciones. El formato solo hace falta para una historia nueva.</small>
+    }
+    @if (_error is not null) { <div class="urg-err">@_error</div> }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public HospitalizacionEpisodioDto D { get; set; } = default!;
+    [Parameter, EditorRequired] public HospitalizacionPermisos Permisos { get; set; } = default!;
+    /// <summary>La pinta la ficha FUERA de su caja (su transform atrapa el position:fixed).</summary>
+    [Parameter] public EventCallback<(PacienteAsignacionDto Paciente, string? Formato)> OnAbrir { get; set; }
+
+    private List<FormDefinitionDto> _formatos = [];
+    private string _formato = "";
+    private string? _error;
+
+    private string? Bloqueo => !Permisos.Historias ? "Tu usuario no tiene el permiso de historias clinicas."
+        : D.Episodio.Estado is EpisodioEstado.Planned ? "El paciente todavia no ha ingresado."
+        : D.Episodio.EsNn ? "Paciente NN sin identificar: reconcilia su identidad antes de abrir la historia."
+        : null;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Bloqueo is null)
+        {
+            _formatos = (await Formularios.ListAsync()).Where(f => f.Activo && !HospitalizacionFormatos.EsDeHospitalizacion(f.Tipo)).OrderBy(f => f.Nombre, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+    }
+
+    private async Task AbrirAsync()
+    {
+        _error = null;
+        if (await Asignaciones.GetPacienteAsync(D.Episodio.PacienteId) is not { } p) { _error = "No se encontro el paciente del episodio."; return; }
+        await OnAbrir.InvokeAsync((p, UrgenciasUi.Vacio(_formato)));
+    }
+}

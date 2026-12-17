@@ -111,12 +111,12 @@ public sealed class HospitalizacionService(
     }
 
     private async Task<HospitalizacionEpisodioDto> DtoAsync(IApplicationDbContext db, Episodio e, HospitalizacionPermisos permisos, CancellationToken ct) =>
-        (await HospitalizacionLectura.DtosAsync(db, [e], permisos, await ProlongadasAsync([e.SucursalId], ct), clock.GetUtcNow(), ct))[0];
+        (await HospitalizacionLectura.DtosAsync(db, [e], permisos, await PoliticasAsync([e.SucursalId], ct), clock.GetUtcNow(), ct))[0];
 
-    private async Task<Dictionary<Guid, int>> ProlongadasAsync(IEnumerable<Guid> sedes, CancellationToken ct)
+    private async Task<Dictionary<Guid, HospitalizacionPolicyDto>> PoliticasAsync(IEnumerable<Guid> sedes, CancellationToken ct)
     {
-        var r = new Dictionary<Guid, int>();
-        foreach (var sede in sedes.Distinct()) r[sede] = (await politicas.GetAsync(sede, ct)).EstanciaProlongadaDias; // en cache
+        var r = new Dictionary<Guid, HospitalizacionPolicyDto>();
+        foreach (var sede in sedes.Distinct()) r[sede] = await politicas.GetAsync(sede, ct); // en cache
         return r;
     }
 
@@ -151,7 +151,7 @@ public sealed class HospitalizacionService(
         }
         var total = await q.LongCountAsync(ct);
         var lista = await q.OrderByDescending(e => e.FechaInicio).ThenBy(e => e.Id).Skip((pagina - 1) * tamano).Take(tamano).ToListAsync(ct);
-        var dtos = await HospitalizacionLectura.DtosAsync(db, lista, permisos, await ProlongadasAsync(lista.Select(e => e.SucursalId), ct), clock.GetUtcNow(), ct);
+        var dtos = await HospitalizacionLectura.DtosAsync(db, lista, permisos, await PoliticasAsync(lista.Select(e => e.SucursalId), ct), clock.GetUtcNow(), ct);
         return new PaginaDto<HospitalizacionEpisodioDto>(dtos, pagina, tamano, total);
     }
 

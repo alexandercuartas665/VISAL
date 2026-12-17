@@ -54,6 +54,8 @@ internal static class HospitalizacionUi
 
     public static string Aislamiento(LocationAislamiento? a) => a?.ToString() ?? "Ninguno";
 
+    public static string Motivo(UbicacionMotivo m) => m == UbicacionMotivo.CambioCama ? "Cambio de cama" : Urgencias.UrgenciasUi.Motivo(m);
+
     /// <summary>"54 a F"; vacio si no hay edad ni sexo (NN).</summary>
     public static string EdadSexo(int? edad, string? sexo) =>
         string.Join(" ", new[] { edad is int e ? e + " a" : null, string.IsNullOrWhiteSpace(sexo) ? null : sexo[..1] }.Where(x => x is not null));
@@ -67,6 +69,9 @@ internal static class HospitalizacionUi
         LocationEstado.Bloqueada => "X",
         _ => "",
     };
+
+    /// <summary>Los componentes de alertas son los de Urgencias; solo miran estos dos permisos.</summary>
+    public static Visal.Application.Urgencias.UrgenciasPermisos DeAlertas(HospitalizacionPermisos p) => new(p.EsAdmin, false, false, false, Alertas: p.Alertas);
 
     public static string Cama(LocationDto c) => c.Codigo ?? c.Nombre;
 
@@ -84,5 +89,14 @@ internal static class HospitalizacionUi
     public static readonly IReadOnlyDictionary<string, string> EtiquetasTimeline = new Dictionary<string, string>
     {
         ["hospitalizacion.recibir"] = "Recibido por enfermeria",
+        ["hospitalizacion.trasladar"] = "Traslado pedido",
+        ["hospitalizacion.traslado_recibir"] = "Traslado recibido",
+        ["hospitalizacion.traslado_cancelar"] = "Traslado cancelado",
+        ["hospitalizacion.aislamiento_declarar"] = "Aislamiento declarado",
+        ["hospitalizacion.aislamiento_levantar"] = "Aislamiento levantado",
+        ["hospitalizacion.cambiar_tratante"] = "Cambio de medico tratante",
+        ["hospitalizacion.cambiar_servicio"] = "Cambio de servicio tratante",
+        ["hospitalizacion.alta_prevista"] = "Alta prevista",
+        ["hospitalizacion.ingreso_anular"] = "Ingreso anulado",
     };
 }

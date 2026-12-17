@@ -16,4 +16,6 @@ public static class UrgenciasAlertaTipos
     public const string TriajeCompletoPendiente = "urg.triaje_completo_pendiente";
     /// <summary>IMP-133 (Capa 9, D28): hospitalizacion cancelo o rechazo la cama; el paciente sigue en atencion en urgencias.</summary>
     public const string IngresoDevuelto = "urg.ingreso_devuelto";
+    /// <summary>IMP-135: se anulo un ingreso a cama hecho por error; el paciente vuelve a urgencias sin box.</summary>
+    public const string IngresoAnulado = "urg.ingreso_anulado";
 }

@@ -1,0 +1,189 @@
+@using Visal.Application.Hospitalizacion
+@using Visal.Application.Tenancy
+@using Visal.Domain.Entities
+@using Visal.Domain.Enums
+@using Visal.Domain.Hospitalizacion
+@using Visal.SuperAdmin.Components.Urgencias
+@inject IInterconsultaService Svc
+@inject ICatalogoServicioService Catalogo
+
+@* Capa 9 Ola 4 (wireframe M4.5): interconsultas del episodio. Las pide y cierra el tratante; las acepta y responde el interconsultor. *@
+
+<div class="urg-sec" data-testid="hos-ic">
+    <div class="urg-sec-t"><span>Interconsultas</span>
+        @if (Permisos.Interconsulta && Abierto && !_nueva) { <button class="btn btn-primary btn-sm" @onclick="Nueva" data-testid="hos-ic-nueva">Pedir interconsulta</button> }</div>
+    @if (_error is not null) { <div class="urg-err" data-testid="hos-ic-error">@_error</div> }
+
+    @if (_nueva)
+    {
+        <div class="urg-grid">
+            <label><span class="urg-req">Especialidad o servicio</span>
+                <input class="form-control form-control-sm" value="@_especialidad" @oninput="BuscarAsync" maxlength="200" placeholder="Escribe para buscar en el catalogo" data-testid="hos-ic-especialidad" /></label>
+            <label>Prioridad
+                <select class="form-select form-select-sm" @bind="_prioridad" data-testid="hos-ic-prioridad">@foreach (var p in Enum.GetValues<InterconsultaPrioridad>()) { <option value="@p">@p</option> }</select></label>
+        </div>
+        @if (_opciones.Count > 0)
+        {
+            <div class="hos-acc" style="justify-content:flex-start; margin-top:4px">
+                @foreach (var o in _opciones) { <button class="btn btn-outline-secondary btn-sm" @onclick="() => Elegir(o)" data-testid="hos-ic-opcion">@o.Codigo - @o.Nombre</button> }
+            </div>
+        }
+        <label class="urg-campo"><span class="urg-req">Pregunta clinica</span><textarea class="form-control form-control-sm" rows="2" @bind="_motivo" maxlength="4000" data-testid="hos-ic-motivo"></textarea></label>
+        <label class="urg-campo">Resumen clinico<textarea class="form-control form-control-sm" rows="2" @bind="_resumen" maxlength="4000"></textarea></label>
+        <div class="hos-acc" style="margin-top:8px">
+            <button class="btn btn-light btn-sm" @onclick="() => _nueva = false">Descartar</button>
+            <button class="btn btn-primary btn-sm" disabled="@_candado.EnCurso" @onclick="SolicitarAsync" data-testid="hos-ic-pedir">Pedir</button>
+        </div>
+    }
+
+    @if (_lista is null) { <div>@(_error is null ? "Cargando..." : "")</div> }
+    else if (_lista.Count == 0) { <div class="text-muted">Sin interconsultas.</div> }
+    else
+    {
+        @foreach (var i in _lista)
+        {
+            <div class="urg-sec" @key="i.Id" data-testid="hos-ic-fila" data-estado="@i.Estado">
+                <div class="urg-sec-t">
+                    <span>@i.EspecialidadNombre <span class="urg-chip">@i.Prioridad.ToString().ToLowerInvariant()</span>
+                        <span class="urg-chip" data-testid="hos-ic-estado">@InterconsultaTransicionValidator.Nombre(i.Estado)</span>
+                        @if (i.Vencida) { <span class="urg-chip urg-chip-alerta">vencida</span> }</span>
+                    <small class="text-muted">pedida @UrgenciasUi.FechaHora(i.SolicitadaEn)@UrgenciasUi.Por(i.SolicitadaPorNombre)@(InterconsultaTransicionValidator.EsperaRespuesta(i.Estado) ? " - responder antes de " + UrgenciasUi.FechaHora(i.VenceEn) : "")</small>
+                </div>
+                <div class="urg-txt">@i.Motivo</div>
+                @if (i.ResumenClinico is not null) { <div class="text-muted">@i.ResumenClinico</div> }
+                @if (i.InterconsultorNombre is not null) { <div>Interconsultor: @i.InterconsultorNombre@(i.AceptadaEn is null ? "" : ", acepto " + UrgenciasUi.FechaHora(i.AceptadaEn))</div> }
+                @if (i.RespondidaEn is not null) { <div class="urg-ok" data-testid="hos-ic-respuesta">@UrgenciasUi.FechaHora(i.RespondidaEn): @i.RespuestaResumen@(i.RespuestaDocumento is null ? "" : $" ({i.RespuestaDocumento})")</div> }
+                @if (i.CierreMotivo is not null) { <div class="text-muted">@i.CierreMotivo</div> }
+                <div class="hos-acc">
+                    @if (i.Estado == InterconsultaEstado.Solicitada && Permisos.ResponderInterconsulta)
+                    {
+                        if (ProfesionalId is Guid yo) { <button class="btn btn-primary btn-sm" disabled="@_candado.EnCurso" @onclick="@(() => HacerAsync(() => Svc.AceptarAsync(i.Id, yo, Permisos), "Interconsulta aceptada."))" data-testid="hos-ic-aceptar">Aceptar</button> }
+                        else { <small class="text-muted">Para aceptarla, tu usuario debe estar vinculado a un profesional.</small> }
+                        <button class="btn btn-outline-danger btn-sm" @onclick="() => Motivo(i, false)" data-testid="hos-ic-rechazar">Rechazar</button>
+                    }
+                    @if (i.Estado == InterconsultaEstado.Aceptada && Permisos.ResponderInterconsulta && _responder != i.Id) { <button class="btn btn-primary btn-sm" @onclick="() => ResponderAsync(i)" data-testid="hos-ic-responder">Responder</button> }
+                    @if (i.Estado == InterconsultaEstado.Respondida && Permisos.Interconsulta) { <button class="btn btn-primary btn-sm" disabled="@_candado.EnCurso" @onclick="@(() => HacerAsync(() => Svc.CerrarAsync(i.Id, null, Permisos), "Interconsulta cerrada."))" data-testid="hos-ic-cerrar">Leida, cerrar</button> }
+                    @if (InterconsultaTransicionValidator.EsperaRespuesta(i.Estado) && Permisos.Interconsulta) { <button class="btn btn-outline-secondary btn-sm" @onclick="() => Motivo(i, true)" data-testid="hos-ic-cancelar">Cancelar</button> }
+                </div>
+                @if (_responder == i.Id)
+                {
+                    <div class="urg-sec" data-testid="hos-ic-forma">
+                        <label class="urg-campo">Historia o evolucion con la respuesta
+                            <select class="form-select form-select-sm" @bind="_respuesta" data-testid="hos-ic-documento"><option value="">Solo texto</option>@foreach (var r in _respuestas) { <option value="@r.Id">@r.Nombre - @UrgenciasUi.FechaHora(r.Fecha)</option> }</select></label>
+                        @if (_respuestas.Count == 0) { <small class="text-muted">Todavia no hay una historia o evolucion cerrada despues de la solicitud. Escribela en Historia clinica y vuelve.</small> }
+                        <label class="urg-campo"><span class="urg-req">Conclusion</span><textarea class="form-control form-control-sm" rows="2" @bind="_conclusion" maxlength="4000" data-testid="hos-ic-conclusion"></textarea></label>
+                        <div class="hos-acc" style="margin-top:8px">
+                            <button class="btn btn-light btn-sm" @onclick="() => _responder = null">Descartar</button>
+                            <button class="btn btn-primary btn-sm" disabled="@_candado.EnCurso" @onclick="() => EnviarRespuestaAsync(i.Id)" data-testid="hos-ic-responder-ok">Enviar respuesta</button>
+                        </div>
+                    </div>
+                }
+            </div>
+        }
+    }
+</div>
+
+@if (_motivoDe is { } m)
+{
+    <UrgenciasMotivoModal Titulo="@(_cancelar ? "Cancelar interconsulta" : "Rechazar interconsulta")" Texto="@m.EspecialidadNombre" Boton="@(_cancelar ? "Cancelar interconsulta" : "Rechazar")" Error="@_errorMotivo"
+                          Ocupado="_candado.EnCurso" OnCerrar="() => _motivoDe = null" OnConfirmar="ConfirmarMotivoAsync" />
+}
+
+@code {
+    [Parameter, EditorRequired] public HospitalizacionEpisodioDto D { get; set; } = default!;
+    [Parameter, EditorRequired] public HospitalizacionPermisos Permisos { get; set; } = default!;
+    [Parameter] public Guid? ProfesionalId { get; set; }
+    [Parameter] public EventCallback<string> OnHecho { get; set; }
+
+    private readonly ReentradaGuard _candado = new();
+    private IReadOnlyList<InterconsultaDto>? _lista;
+    private IReadOnlyList<CatalogoServicioDto> _opciones = [];
+    private IReadOnlyList<RespuestaClinicaDto> _respuestas = [];
+    private InterconsultaPrioridad _prioridad;
+    private InterconsultaDto? _motivoDe;
+    private Guid? _responder;
+    private bool _nueva, _cancelar;
+    private string _especialidad = "", _respuesta = "";
+    private string? _codigo, _motivo, _resumen, _conclusion, _error, _errorMotivo;
+
+    private bool Abierto => D.Episodio.Estado is EpisodioEstado.InProgress or EpisodioEstado.OnLeave;
+
+    protected override Task OnInitializedAsync() => CargarAsync();
+
+    private async Task CargarAsync()
+    {
+        try { _lista = await Svc.ListarPorEpisodioAsync(D.Episodio.Id, Permisos); }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+    }
+
+    private void Nueva()
+    {
+        (_nueva, _error, _especialidad, _codigo, _motivo, _resumen, _opciones, _prioridad) = (true, null, "", null, null, null, [], InterconsultaPrioridad.Normal);
+        if (ProfesionalId is null) { (_nueva, _error) = (false, "Para pedirla, tu usuario debe estar vinculado a un profesional."); }
+    }
+
+    private async Task BuscarAsync(ChangeEventArgs e)
+    {
+        (_especialidad, _codigo) = (e.Value?.ToString() ?? "", null);
+        var q = _especialidad.Trim();
+        var filas = q.Length < 3 ? [] : (await Catalogo.SearchAsync(TipoCatalogoServicio.ServicioGeneral, q, 0, 8)).rows;
+        if (q == _especialidad.Trim()) { _opciones = filas; }   // si siguio escribiendo, manda la ultima busqueda
+    }
+
+    private void Elegir(CatalogoServicioDto o) => (_especialidad, _codigo, _opciones) = (o.Nombre, o.Codigo, []);
+
+    private Task SolicitarAsync() => HacerAsync(async () =>
+    {
+        await Svc.SolicitarAsync(new SolicitarInterconsultaCmd(D.Episodio.Id, _codigo, _especialidad, _prioridad, _motivo ?? "", UrgenciasUi.Vacio(_resumen), ProfesionalId!.Value), Permisos);
+        _nueva = false;
+    }, "Interconsulta pedida.");
+
+    private async Task ResponderAsync(InterconsultaDto i)
+    {
+        (_error, _conclusion) = (null, null);
+        try
+        {
+            _respuestas = await Svc.ListarRespuestasAsync(i.Id, Permisos);
+            (_responder, _respuesta) = (i.Id, _respuestas.Count > 0 ? _respuestas[0].Id.ToString() : "");
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+    }
+
+    private Task EnviarRespuestaAsync(Guid id) => HacerAsync(async () =>
+    {
+        var r = _respuestas.FirstOrDefault(x => x.Id.ToString() == _respuesta);
+        await Svc.ResponderAsync(new ResponderInterconsultaCmd(id, r is { EsDocumento: false } ? r.Id : null, r is { EsDocumento: true } ? r.Id : null, _conclusion ?? ""), Permisos);
+        _responder = null;
+    }, "Respuesta enviada.");
+
+    private void Motivo(InterconsultaDto i, bool cancelar) => (_motivoDe, _cancelar, _errorMotivo) = (i, cancelar, null);
+
+    private async Task HacerAsync(Func<Task> accion, string ok)
+    {
+        if (!_candado.Entrar()) { return; }
+        _error = null;
+        try
+        {
+            await accion();
+            await CargarAsync();
+            await OnHecho.InvokeAsync(ok);
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+        finally { _candado.Salir(); }
+    }
+
+    private async Task ConfirmarMotivoAsync(string motivo)
+    {
+        if (_motivoDe is not { } i || !_candado.Entrar()) { return; }
+        _errorMotivo = null;
+        try
+        {
+            await (_cancelar ? Svc.CancelarAsync(i.Id, motivo, Permisos) : Svc.RechazarAsync(i.Id, motivo, Permisos));
+            _motivoDe = null;
+            await CargarAsync();
+            await OnHecho.InvokeAsync(_cancelar ? "Interconsulta cancelada." : "Interconsulta rechazada.");
+        }
+        catch (InvalidOperationException ex) { _errorMotivo = ex.Message; }
+        finally { _candado.Salir(); }
+    }
+}

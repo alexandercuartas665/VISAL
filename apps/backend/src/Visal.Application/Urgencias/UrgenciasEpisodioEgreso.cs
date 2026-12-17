@@ -331,8 +331,38 @@ public sealed partial class UrgenciasEpisodioService
         await CerrarNucleoAsync(db, cmd, false, false, episodioHijoId, ct);
     }
 
+    public async Task ReabrirPorIngresoAnuladoAsync(IApplicationDbContext db, Guid episodioId, Guid episodioHijoId, string motivo, CancellationToken ct = default)
+    {
+        EpisodiosDb.RequerirTransaccion(db);
+        var e = await EpisodioUrgenciasAsync(db, episodioId, ct);
+        var cerradoEn = e.FechaFin;
+        await episodios.ReabrirPorIngresoAnuladoAsync(db, new ReabrirEpisodioCmd(e.Id, motivo), episodioHijoId, ct);
+        // Los datos del egreso ya no valen; quedan en la auditoria de urgencias.cerrar.
+        await episodios.ActualizarDatosExtraAsync(db, new ActualizarDatosExtraCmd(e.Id, X.Merge((X.Egreso, null), (X.Pendientes, null))), ct);
+        // El cierre termino la participacion del tratante: sigue siendo su paciente.
+        var tratante = await db.EpisodioParticipantes.AsNoTracking().Where(p => p.EpisodioId == e.Id && p.Rol == ParticipanteRol.MedicoTratante)
+            .OrderByDescending(p => p.Hasta == cerradoEn).ThenByDescending(p => p.Desde).Select(p => (Guid?)p.ProfesionalId).FirstOrDefaultAsync(ct);
+        if (tratante is Guid profesional)
+            await episodios.AgregarParticipanteAsync(db, new AgregarParticipanteCmd(e.Id, profesional, ParticipanteRol.MedicoTratante, clock.GetUtcNow()), ct);
+        // Si la sede reevalua en atencion, la que cancelo el cierre vuelve a estar pendiente.
+        var politica = await politicas.GetAsync(e.SucursalId, ct);
+        if (politica.SeguirReevaluandoEnAtencion
+            && await db.ReevaluacionesProgramadas.Where(r => r.EpisodioId == e.Id && r.Estado == ReevaluacionEstado.Cancelada && r.CanceladaMotivo == MotivoCerrado)
+                .OrderByDescending(r => r.VenceEn).FirstOrDefaultAsync(ct) is { } reevaluacion)
+            (reevaluacion.Estado, reevaluacion.CanceladaMotivo) = (ReevaluacionEstado.Pendiente, null);
+        // Los avisos que dejo el cierre (historia abierta, documentos) no aplican con el paciente de nuevo en atencion.
+        await UrgenciasAlertas.CerrarAsync(alertas, db, e.Id, "Ingreso a cama anulado", ct);
+        if (await db.UrgenciasIngresos.AsNoTracking().FirstOrDefaultAsync(i => i.EpisodioId == e.Id, ct) is { } ingreso)
+            await UrgenciasAlertas.SincronizarIngresoAsync(alertas, db, e, ingreso, ct);
+        await alertas.CrearSiNoExisteAsync(db, UrgenciasAlertas.Cmd(UrgenciasAlertaTipos.IngresoAnulado, AlertaSeveridad.Critica,
+            $"Paciente sin box por ingreso anulado - {e.Numero}", $"Se anulo su ingreso a hospitalizacion: ubicalo en un box. Motivo: {motivo}", e), ct);
+        audit.Auditar(db, tenant, "urgencias.reabrir_ingreso_anulado", nameof(Episodio), e.Id, new { Estado = nameof(EpisodioEstado.Finished) },
+            new { Estado = nameof(EpisodioEstado.InProgress), EpisodioHijoId = episodioHijoId, MedicoTratanteId = tratante }, EpisodiosDb.Tenant(tenant), motivo);
+        await db.SaveChangesAsync(ct);
+    }
+
     /// <summary>Q6: HistoriaClinicaDocumento Tipo CONSENTIMIENTO, Estado Cerrada, de una HC del mismo paciente.</summary>
-    private static async Task ValidarDocumentoFirmadoAsync(IApplicationDbContext db, Guid documentoId, Guid pacienteId, string que, CancellationToken ct)
+    internal static async Task ValidarDocumentoFirmadoAsync(IApplicationDbContext db, Guid documentoId, Guid pacienteId, string que, CancellationToken ct)
     {
         var ok = await (from d in db.HistoriaClinicaDocumentos.AsNoTracking()
                         join h in db.HistoriasClinicas.AsNoTracking() on d.HistoriaClinicaId equals h.Id

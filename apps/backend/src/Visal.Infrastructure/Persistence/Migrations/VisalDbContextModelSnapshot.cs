@@ -7934,9 +7934,17 @@ namespace Visal.Infrastructure.Persistence.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("permitir_ingreso_directo_sin_solicitud");
 
+                    b.Property<int>("ReservaAvisoMin")
+                        .HasColumnType("integer")
+                        .HasColumnName("reserva_aviso_min");
+
                     b.Property<int>("ReservaCohorteHoras")
                         .HasColumnType("integer")
                         .HasColumnName("reserva_cohorte_horas");
+
+                    b.Property<int>("ReservaLiberaMin")
+                        .HasColumnType("integer")
+                        .HasColumnName("reserva_libera_min");
 
                     b.Property<Guid?>("RolCalidadId")
                         .HasColumnType("uuid")

@@ -119,6 +119,8 @@
         new("Cola e ingreso",
         [
             new("Alerta de solicitud sin cama (min)", d => d.SolicitudSinCamaAlertaMin, (d, v) => d.SolicitudSinCamaAlertaMin = v),
+            new("Reserva sin ingreso: avisar a los (min)", d => d.ReservaAvisoMin, (d, v) => d.ReservaAvisoMin = v),
+            new("Reserva sin ingreso: liberar la cama a los (min)", d => d.ReservaLiberaMin, (d, v) => d.ReservaLiberaMin = v),
             new("Maximo de contingencia por unidad", d => d.MaxContingenciaPorUnidad, (d, v) => d.MaxContingenciaPorUnidad = v, 0),
         ],
         [

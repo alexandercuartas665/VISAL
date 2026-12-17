@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Logging.Abstractions;
 using Visal.Application.Common;
 using Visal.Application.Episodios;
 using Visal.Application.GobiernoClinico;
@@ -16,7 +17,14 @@ namespace Visal.Application.Tests.Hospitalizacion;
 /// </summary>
 internal sealed class HospitalizacionOperacionKit
 {
-    public static readonly HospitalizacionPermisos Todo = new(true, true, false, true, true, true, true, true, true, true, true, true, true);
+    public static readonly HospitalizacionPermisos Todo = new(true, true, false, true, true, true, true, true, true, true, true, true, true,
+        true, true, true, true, true, true, true, true);
+    public const string SchemaPlan = """
+        {"children":[{"id":"s1","type":"section","label":"Valoracion","children":[
+          {"id":"f1","type":"field","name":"riesgo_caidas","label":"Riesgo de caidas","fieldType":"select","required":true},
+          {"id":"f2","type":"field","name":"riesgo_ulceras","label":"Riesgo de ulceras","fieldType":"select"},
+          {"id":"f3","type":"field","name":"cuidados","label":"Cuidados","fieldType":"textarea","required":true}]}]}
+        """;
 
     public Kit K { get; }
     public Sucursal Suc { get; }
@@ -24,12 +32,19 @@ internal sealed class HospitalizacionOperacionKit
     public SolicitudIngresoService Solicitudes { get; }
     public HospitalizacionService Servicio { get; }
     public HospitalizacionTableroService Tablero { get; }
+    public HospitalizacionEstanciaService Estancia { get; }
+    public PlanCuidadoService Planes { get; }
+    public InterconsultaService Interconsultas { get; }
+    public PermisoSalidaService Permisos { get; }
+    public HospitalizacionVencimientosService Vencimientos { get; }
     /// <summary>Urgencias con el gancho de la Capa 9 registrado, como en la aplicacion.</summary>
     public UrgenciasEpisodioService Urgencias { get; }
     public Guid Medico { get; }
     public Guid Enfermera { get; }
     public Guid Unidad { get; private set; }
     public Dictionary<string, Guid> Camas { get; } = [];
+
+    private readonly MemoryCache _cache = new(new MemoryCacheOptions());
 
     private HospitalizacionOperacionKit(string db, Guid? tenantId)
     {
@@ -40,7 +55,7 @@ internal sealed class HospitalizacionOperacionKit
         var audit = new AuditWriter(K.Db);
         var aprobacion = new AprobacionClinicaService(K.Factory, K.Tenant, new UsuarioTenantActual(K.Factory, K.Tenant),
             new AmbitoAprobacionRegistry(Array.Empty<AmbitoAprobacion>()), audit, K.Clock);
-        Politicas = new HospitalizacionPolicyService(K.Factory, K.Tenant, new MemoryCache(new MemoryCacheOptions()), audit, K.Clock, aprobacion,
+        Politicas = new HospitalizacionPolicyService(K.Factory, K.Tenant, _cache, audit, K.Clock, aprobacion,
             new UsuarioTenantActual(K.Factory, K.Tenant));
         var cierre = new SolicitudIngresoCierre(K.Tenant, audit, K.Clock, K.Episodios, K.Locations, K.Alertas);
         Urgencias = new UrgenciasEpisodioService(K.Factory, K.Tenant, audit, K.Clock, K.Episodios, K.Ubicaciones, new Visal.Application.Tests.Common.InMemoryConsecutivoService(K.Tenant),
@@ -48,6 +63,12 @@ internal sealed class HospitalizacionOperacionKit
         Solicitudes = new SolicitudIngresoService(K.Factory, K.Tenant, audit, K.Clock, K.Episodios, K.Ubicaciones, K.Locations, K.Alertas, Politicas, Urgencias, cierre);
         Servicio = new HospitalizacionService(K.Factory, K.Tenant, audit, K.Clock, K.Episodios, Politicas);
         Tablero = new HospitalizacionTableroService(K.Factory, K.Clock, Politicas);
+        Estancia = new HospitalizacionEstanciaService(K.Factory, K.Tenant, audit, K.Clock, K.Episodios, K.Ubicaciones, K.Locations, K.Alertas, Politicas, Urgencias);
+        Planes = new PlanCuidadoService(K.Factory, K.Tenant, audit, K.Clock, K.Alertas, Politicas);
+        Interconsultas = new InterconsultaService(K.Factory, K.Tenant, audit, K.Clock, K.Episodios, K.Alertas, Politicas);
+        Permisos = new PermisoSalidaService(K.Factory, K.Tenant, audit, K.Clock, K.Episodios, K.Ubicaciones, K.Locations, K.Alertas, Politicas);
+        Vencimientos = new HospitalizacionVencimientosService(K.Factory, K.Tenant, audit, K.Clock, K.Ubicaciones, K.Locations, K.Alertas, Politicas,
+            NullLogger<HospitalizacionVencimientosService>.Instance);
     }
 
     public static async Task<HospitalizacionOperacionKit> CrearAsync(Action<HospitalizacionPolicy>? politica = null, string? db = null, Guid? tenantId = null)
@@ -93,6 +114,55 @@ internal sealed class HospitalizacionOperacionKit
     public IngresarCmd CmdIngreso(Guid solicitud, string? cama = null, LocationAislamiento? aislamiento = null) =>
         new(solicitud, cama is null ? null : Camas[cama], null, "Medicina Interna", Medico, null, "CA40", "Neumonia", aislamiento, null, false, false,
             null, null, null, null, null, null, null);
+
+    /// <summary>Paciente en su cama; con <paramref name="recibido"/>, ya recibido por enfermeria.</summary>
+    public async Task<Guid> IngresadoAsync(string doc, string cama, LocationAislamiento? aislamiento = null, bool recibido = true, string? sexo = null)
+    {
+        var s = await PedirAsync(doc, aislamiento, sexo: sexo);
+        var ep = await Solicitudes.IngresarAsync(CmdIngreso(s.Id, cama, aislamiento), Todo);
+        if (!recibido) return ep;
+        await Servicio.VerificarBrazaleteAsync(ep, Todo);
+        await Servicio.RecibirAsync(new RecibirCmd(ep, Enfermera), Todo);
+        return ep;
+    }
+
+    public void CambiarPolitica(Action<HospitalizacionPolicy> cambio)
+    {
+        Editar(db => cambio(db.HospitalizacionPolicies.Single()));
+        _cache.Clear();
+    }
+
+    /// <summary>Camas aptas para aislamiento por contacto.</summary>
+    public void DeContacto(params string[] camas) =>
+        Editar(db => db.Locations.Where(l => camas.Contains(l.Codigo)).ToList().ForEach(l => l.AislamientoTipo = LocationAislamiento.Contacto));
+
+    /// <summary>Historia del episodio, o con <paramref name="tipo"/> un documento de una historia suya.</summary>
+    public Guid Historia(Guid episodio, string? tipo = null, bool cerrada = true)
+    {
+        Guid id = Guid.Empty;
+        Editar(db =>
+        {
+            var (t, ahora) = (K.Tenant.TenantId!.Value, K.Clock.GetUtcNow());
+            var form = db.FormDefinitions.FirstOrDefault(f => f.Codigo == "HC") ?? db.FormDefinitions.Add(new FormDefinition { TenantId = t, Codigo = "HC", Nombre = "Historia" }).Entity;
+            var hc = new HistoriaClinica
+            {
+                TenantId = t, EpisodioId = episodio, PacienteId = db.Episodios.Single(e => e.Id == episodio).PacienteId, FormDefinitionId = form.Id, FechaApertura = ahora,
+                Estado = cerrada ? HistoriaClinicaEstado.Cerrada : HistoriaClinicaEstado.Abierta, FechaCierre = cerrada ? ahora : null,
+            };
+            db.HistoriasClinicas.Add(hc);
+            id = hc.Id;
+            if (tipo is null) return;
+            var doc = new HistoriaClinicaDocumento { TenantId = t, HistoriaClinicaId = hc.Id, FormDefinitionId = form.Id, Tipo = tipo, Estado = hc.Estado, FechaApertura = ahora, FechaCierre = hc.FechaCierre };
+            db.HistoriaClinicaDocumentos.Add(doc);
+            id = doc.Id;
+        });
+        return id;
+    }
+
+    public List<AlertaClinica> Alertas(string tipo, bool abiertas = true) =>
+        Leer(db => db.AlertasClinicas.Where(a => a.Tipo == tipo && (a.Estado != AlertaEstado.Cerrada) == abiertas).ToList());
+
+    public Task<HospitalizacionVencimientosResultado> VencerAsync() => Vencimientos.ProcesarUnidadAsync(Unidad);
 
     /// <summary>Paciente atendido en urgencias, en un box, al que el medico decide hospitalizar.</summary>
     public async Task<(Guid Episodio, Guid Box, SolicitudIngresoDto Solicitud)> DesdeUrgenciasAsync(LocationAislamiento? aislamiento = null)

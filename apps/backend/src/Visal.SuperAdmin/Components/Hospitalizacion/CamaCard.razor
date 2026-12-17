@@ -18,6 +18,13 @@
         <span>@HospitalizacionUi.EdadSexo(r.Edad, r.Sexo)@(r.OrigenAbierto ? " - viene de " + r.EpisodioOrigenNumero : "")</span>
         <span class="text-muted">reservada hace @UrgenciasUi.Transcurrido(r.CamaAsignadaEn, Ahora)@UrgenciasUi.Por(r.CamaAsignadaPorNombre)</span>
     }
+    else if (Cama.Llega is { } ll)
+    {
+        <span class="urg-card-num">@ll.Episodio.Numero</span>
+        <span class="urg-card-nom">@(MostrarNombre ? ll.PacienteNombre : ll.PacienteIniciales)</span>
+        <span class="hos-acc" style="justify-content:flex-start"><span class="urg-chip urg-chip-alerta" data-testid="hos-cama-llega">llega de @(ll.CamaCodigo ?? "otra cama")</span>
+            @if (ll.Traslado?.Vencido == true) { <span class="urg-chip urg-sev-1">sin recibir a tiempo</span> }</span>
+    }
     else if (Cama.Ocupante is { } o)
     {
         <span class="urg-card-num">@o.Episodio.Numero</span>
@@ -26,12 +33,20 @@
         @if (o.MedicoTratanteNombre is not null) { <span class="text-muted">Dr(a). @o.MedicoTratanteNombre</span> }
         <span class="hos-acc" style="justify-content:flex-start">
             @if (o.Episodio.Estado == EpisodioEstado.Arrived) { <span class="urg-chip urg-chip-alerta">sin recibir</span> }
+            @if (o.Permiso is { } pe) { <span class="urg-chip @(pe.Vencido ? "urg-chip-alerta" : "")" data-testid="hos-cama-permiso">@(pe.Vencido ? "no ha regresado" : "permiso hasta " + UrgenciasUi.Hora(pe.RetornoEsperadoEn))</span> }
+            @if (o.Traslado is { } tr) { <span class="urg-chip urg-chip-alerta">en traslado a @tr.CamaDestinoCodigo</span> }
             @if (o.Ingreso?.AislamientoRequerido is { } a) { <span class="urg-chip urg-chip-nn">aislamiento @a.ToString().ToLowerInvariant()</span> }
             @if (o.Ingreso?.RiesgoCaidas == true) { <span class="urg-chip">riesgo de caidas</span> }
+            @if (o.Ingreso?.RiesgoUlceras == true) { <span class="urg-chip">riesgo de ulceras</span> }
             @if (o.Ingreso?.RiesgoFuga == true) { <span class="urg-chip urg-chip-alerta">riesgo de fuga</span> }
             @if (o.EstanciaProlongada) { <span class="urg-chip urg-sev-1">estancia prolongada</span> }
             @if (o.HijoCriticoNumero is not null) { <span class="urg-chip">en @o.HijoCriticoNumero</span> }
+            @if (o.InterconsultasAbiertas > 0) { <span class="urg-chip @(o.InterconsultasVencidas > 0 ? "urg-chip-alerta" : "")">@o.InterconsultasAbiertas interconsulta(s)</span> }
+            @if (o.SinEvolucion) { <span class="urg-chip urg-sev-1">sin evolucion</span> }
+            @if (o.Plan is { Vencido: true }) { <span class="urg-chip urg-sev-1">plan vencido</span> }
+            @if (o.AlertasAbiertas > 0) { <span class="urg-chip urg-chip-alerta">@o.AlertasAbiertas alerta(s)</span> }
         </span>
+        @if (o.Plan?.Resumen is { } res) { <span class="text-muted" data-testid="hos-cama-plan">@res</span> }
     }
     else if (Cama.Cama.Estado != LocationEstado.Disponible)
     {

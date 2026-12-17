@@ -35,7 +35,8 @@ public sealed partial class LocationService
         var tenantId = EpisodiosDb.Tenant(tenant);
         var l = await CargarOcupableAsync(db, cmd.LocationId, tenantId, ct);
         if (LocationTransicionValidator.TienePaciente(l.Estado)
-            || await db.EpisodioUbicaciones.AnyAsync(u => u.LocationId == l.Id && u.Hasta == null, ct))
+            || await db.EpisodioUbicaciones.AnyAsync(u => u.LocationId == l.Id && u.Hasta == null, ct)
+            || await EsperaTrasladoAsync(db, l.Id, ct))
             throw new InvalidOperationException("No se puede bloquear ni poner en mantenimiento un recurso con paciente o reserva.");
 
         var vigentes = await VigentesAsync(db, l.Id, ct);

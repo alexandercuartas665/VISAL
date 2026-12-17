@@ -3,6 +3,7 @@
 @attribute [ModuloUrgencias(SoloHospitalizacion = true)]
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
 @implements IDisposable
+@using Visal.Application.AlertasClinicas
 @using Visal.Application.Episodios
 @using Visal.Application.Hospitalizacion
 @using Visal.Application.Tenancy
@@ -14,6 +15,7 @@
 @inject ISolicitudIngresoService Solicitudes
 @inject IHospitalizacionTableroService TableroSvc
 @inject IEpisodioService Episodios
+@inject IAlertaClinicaService AlertasSvc
 @inject ITenantContext Tenant
 @inject IUrgenciasFeature UrgenciasActiva
 
@@ -70,10 +72,12 @@ else
         <div class="urg-banner-rojo" data-testid="hos-no-habilitada">Hospitalizacion no esta habilitada en esta sede: se pueden pedir y reservar camas, pero todavia no ingresar pacientes.
             @if (_perm.Configurar) { <a href="config/hospitalizacion">Ir a la configuracion</a> }</div>
     }
+    <UrgenciasAlertasBanda Alertas="_alertas" Permisos="HospitalizacionUi.DeAlertas(_perm)" OnAbrir="AbrirAlerta" OnCambio="RecargarAsync" />
     <div class="urg-tabs" role="tablist">
         <button class="urg-tab @(_tab == "mapa" ? "sel" : "")" role="tab" @onclick='() => _tab = "mapa"' data-testid="hos-tab-mapa">Mapa de camas</button>
         <button class="urg-tab @(_tab == "solicitudes" ? "sel" : "")" role="tab" @onclick='() => _tab = "solicitudes"' data-testid="hos-tab-solicitudes">Solicitudes @if (_mapa is { SolicitudesPendientes.Count: > 0 }) { <span class="urg-badge">@_mapa.SolicitudesPendientes.Count</span> }</button>
         <button class="urg-tab @(_tab == "lista" ? "sel" : "")" role="tab" @onclick='() => _tab = "lista"' data-testid="hos-tab-lista">Lista</button>
+        @if (_perm.ResponderInterconsulta && _perm.VerNombre) { <button class="urg-tab @(_tab == "interconsultas" ? "sel" : "")" role="tab" @onclick='() => _tab = "interconsultas"' data-testid="hos-tab-interconsultas">Interconsultas</button> }
         <span class="urg-tab-info">@(_mapa is null ? "" : "Actualizado " + UrgenciasUi.Hora(_mapa.GeneradoEn))</span>
     </div>
     @switch (_tab)
@@ -81,14 +85,17 @@ else
         case "solicitudes":
             <SolicitudesCola SucursalId="sede" UnidadId="unidad" Permisos="_perm" Ahora="@(_mapa?.GeneradoEn ?? DateTimeOffset.UtcNow)" Version="_version" OnAbrir="id => _episodioId = id"
                              OnProponer="s => Abrir(Ventana.Camas, s)" OnIngresar="s => Abrir(Ventana.Ingresar, s)" OnLiberar="s => Abrir(Ventana.Liberar, s)" OnEditar="s => Abrir(Ventana.Editar, s)"
-                             OnCancelar="s => Abrir(Ventana.Cancelar, s)" OnRechazar="s => Abrir(Ventana.Rechazar, s)" OnCrear="CrearDesdeEpisodioAsync" />
+                             OnRenovar="RenovarAsync" OnCancelar="s => Abrir(Ventana.Cancelar, s)" OnRechazar="s => Abrir(Ventana.Rechazar, s)" OnCrear="CrearDesdeEpisodioAsync" />
             break;
         case "lista":
             <HospitalizacionLista SucursalId="sede" UnidadId="unidad" Permisos="_perm" OnAbrir="id => _episodioId = id" />
             break;
+        case "interconsultas":
+            <InterconsultasBandeja SucursalId="sede" Permisos="_perm" ProfesionalId="_profesionalId" Version="_version" OnAbrir="id => _episodioId = id" />
+            break;
         default:
             <HospitalizacionMapaCamas Mapa="_mapa" Permisos="_perm" OnAbrir="id => _episodioId = id" OnIngresar="s => Abrir(Ventana.Ingresar, s)" OnLiberar="s => Abrir(Ventana.Liberar, s)"
-                                      OnAsignar="c => { _s = null; _camaId = c.Cama.Id; _ventana = Ventana.Camas; }" OnCambio="RecargarAsync" />
+                                      OnRenovar="RenovarAsync" OnAsignar="c => { _s = null; _camaId = c.Cama.Id; _ventana = Ventana.Camas; }" OnCambio="RecargarAsync" />
             break;
     }
 }
@@ -97,7 +104,7 @@ else
 {
     @if (_episodioId is Guid ep)
     {
-        <HospitalizacionEpisodioModal EpisodioId="ep" Permisos="_perm" ProfesionalId="_profesionalId" OnCerrar="() => _episodioId = null" OnCambio="RecargarAsync" OnAbrirOrigen="AbrirOrigen" />
+        <HospitalizacionEpisodioModal EpisodioId="ep" Permisos="_perm" ProfesionalId="_profesionalId" OnCerrar="() => _episodioId = null" OnCambio="RecargarAsync" OnAbrirOrigen="AbrirOrigen" OnAnulado="AnuladoAsync" />
     }
     @if (_origenId is Guid og && _permUrg is not null)
     {
@@ -139,6 +146,7 @@ else
     private List<SucursalDto> _sedes = [];
     private IReadOnlyList<UnidadResumenDto> _unidades = [];
     private MapaCamasDto? _mapa;
+    private IReadOnlyList<AlertaClinicaDto> _alertas = [];
     private SolicitudIngresoDto? _s;
     private LocationDto? _cama;
     private SolicitudIngresoModal.Datos? _precarga;
@@ -177,6 +185,7 @@ else
             _unidades = await TableroSvc.GetResumenSedeAsync(sede);
             if (!_unidades.Any(u => u.UnidadLocationId == _unidadId)) { _unidadId = _unidades.FirstOrDefault()?.UnidadLocationId; }
             _mapa = _unidadId is Guid unidad ? await TableroSvc.GetMapaAsync(unidad, _perm) : null;
+            _alertas = _unidadId is Guid u ? await AlertasSvc.ListarAbiertasAsync(AlertaModulo.Hospitalizacion, u, null) : [];
             _version++;
             _error = null;
             ProgramarTimer();
@@ -222,6 +231,29 @@ else
     }
 
     private void Cerrar() => Abrir(Ventana.Ninguna, null);
+
+    private void AbrirAlerta(AlertaClinicaDto a)
+    {
+        if (a.EpisodioId is Guid id) { _episodioId = id; }
+    }
+
+    private Task AnuladoAsync(string mensaje)
+    {
+        _episodioId = null;
+        return HechoAsync(mensaje);
+    }
+
+    private async Task RenovarAsync(SolicitudIngresoDto s)
+    {
+        if (!_candado.Entrar()) { return; }
+        try
+        {
+            await Solicitudes.RenovarReservaAsync(s.Id, null, _perm!);
+            await HechoAsync($"Reserva de {s.CamaAsignadaCodigo} renovada para {s.EpisodioNumero}.");
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+        finally { _candado.Salir(); }
+    }
 
     private void AbrirOrigen(Guid id)
     {

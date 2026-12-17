@@ -351,23 +351,39 @@ public sealed class EpisodioService(
         {
             if (!tienePermisoReabrir)
                 throw new InvalidOperationException("Reabrir un episodio requiere el permiso episodios.reabrir.");
-            var tenantId = EpisodiosDb.Tenant(tenant);
-            var motivo = MotivoObligatorio(cmd.Motivo, "reabrir el episodio");
-            var e = await CargarAsync(db, cmd.EpisodioId, ct);
-            if (e.Estado != EpisodioEstado.Finished)
-                throw new InvalidOperationException("Solo se puede reabrir un episodio cerrado.");
-            Validar(e, EpisodioEstado.InProgress);
-            await ValidarUnicoAbiertoAsync(db, e.PacienteId, e.Tipo, e.SucursalId, e.Id, ct);
-            var previo = new { Estado = e.Estado.ToString(), e.FechaFin, TipoEgreso = e.TipoEgreso?.ToString(), e.DestinoEgreso };
-            e.Estado = EpisodioEstado.InProgress;
-            e.FechaFin = null;
-            e.TipoEgreso = null;
-            e.DestinoEgreso = null;
-            audit.Auditar(db, tenant, "episodio.reabrir", nameof(Episodio), e.Id,
-                previo, new { Estado = e.Estado.ToString() }, tenantId, motivo);
-            await db.SaveChangesAsync(ct);
-            return await EpisodiosDb.EpisodioDtoAsync(db, e, ct);
+            return await ReabrirNucleoAsync(db, cmd, null, ct);
         }, ct);
+
+    public async Task<EpisodioDto> ReabrirPorIngresoAnuladoAsync(IApplicationDbContext db, ReabrirEpisodioCmd cmd, Guid episodioHijoId, CancellationToken ct = default)
+    {
+        EpisodiosDb.RequerirTransaccion(db);
+        var e = await CargarAsync(db, cmd.EpisodioId, ct);
+        if (e.TipoEgreso != EpisodioTipoEgreso.Hospitalizacion
+            || !await db.Episodios.AnyAsync(h => h.Id == episodioHijoId && h.EpisodioPadreId == e.Id && h.Estado == EpisodioEstado.Cancelled, ct))
+            throw new InvalidOperationException("El episodio no se cerro por un ingreso a cama que se haya anulado.");
+        return await ReabrirNucleoAsync(db, cmd, episodioHijoId, ct);
+    }
+
+    private async Task<EpisodioDto> ReabrirNucleoAsync(IApplicationDbContext db, ReabrirEpisodioCmd cmd, Guid? hijoAnuladoId, CancellationToken ct)
+    {
+        var tenantId = EpisodiosDb.Tenant(tenant);
+        var motivo = MotivoObligatorio(cmd.Motivo, "reabrir el episodio");
+        var e = await CargarAsync(db, cmd.EpisodioId, ct);
+        if (e.Estado != EpisodioEstado.Finished)
+            throw new InvalidOperationException("Solo se puede reabrir un episodio cerrado.");
+        Validar(e, EpisodioEstado.InProgress);
+        await ValidarUnicoAbiertoAsync(db, e.PacienteId, e.Tipo, e.SucursalId, e.Id, ct);
+        var previo = new { Estado = e.Estado.ToString(), e.FechaFin, TipoEgreso = e.TipoEgreso?.ToString(), e.DestinoEgreso };
+        e.Estado = EpisodioEstado.InProgress;
+        e.FechaFin = null;
+        e.TipoEgreso = null;
+        e.DestinoEgreso = null;
+        audit.Auditar(db, tenant, "episodio.reabrir", nameof(Episodio), e.Id, previo,
+            hijoAnuladoId is Guid hijo ? new { Estado = e.Estado.ToString(), IngresoAnulado = true, EpisodioHijoId = hijo } : (object)new { Estado = e.Estado.ToString() },
+            tenantId, motivo);
+        await db.SaveChangesAsync(ct);
+        return await EpisodiosDb.EpisodioDtoAsync(db, e, ct);
+    }
 
     /// <summary>
     /// ADT A40: mueve los episodios, HC y notas del paciente provisional al real, desactiva el provisional

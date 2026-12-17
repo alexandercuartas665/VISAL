@@ -73,6 +73,7 @@ else
                 <div class="hos-acc" style="justify-content:flex-start">
                     @if (Permisos.Ingresar) { <button class="btn btn-primary btn-sm" @onclick="() => Salir(OnIngresar, r)" data-testid="hos-menu-ingresar">Ingresar</button> }
                     @if (Permisos.AsignarCama) { <button class="btn btn-outline-secondary btn-sm" @onclick="() => Salir(OnLiberar, r)" data-testid="hos-menu-liberar">Liberar reserva</button> }
+                    @if (Permisos.AsignarCama) { <button class="btn btn-outline-secondary btn-sm" @onclick="() => Salir(OnRenovar, r)" data-testid="hos-menu-renovar">Renovar reserva</button> }
                     <button class="btn btn-light btn-sm" @onclick="() => Salir(OnAbrir, r.EpisodioId)">Ver episodio</button>
                 </div>
             }
@@ -115,6 +116,7 @@ else
     [Parameter] public EventCallback<Guid> OnAbrir { get; set; }
     [Parameter] public EventCallback<SolicitudIngresoDto> OnIngresar { get; set; }
     [Parameter] public EventCallback<SolicitudIngresoDto> OnLiberar { get; set; }
+    [Parameter] public EventCallback<SolicitudIngresoDto> OnRenovar { get; set; }
     [Parameter] public EventCallback<CamaMapaDto> OnAsignar { get; set; }
     [Parameter] public EventCallback OnCambio { get; set; }
 
@@ -141,7 +143,7 @@ else
 
     private async Task ElegirAsync(CamaMapaDto c)
     {
-        if (c.Reserva is null && c.Ocupante is { } o) { await OnAbrir.InvokeAsync(o.Episodio.Id); return; }
+        if (c.Reserva is null && (c.Llega ?? c.Ocupante) is { } o) { await OnAbrir.InvokeAsync(o.Episodio.Id); return; }
         (_sel, _motivo, _error) = (c, null, null);
         _acciones = UbicacionAcciones.De(c.Cama, Permisos.OperarUbicaciones, Permisos.BloquearUbicaciones, Permisos.SaltarLimpieza);
     }

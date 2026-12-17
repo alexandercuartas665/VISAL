@@ -1,0 +1,225 @@
+@using Visal.Application.Hospitalizacion
+@using Visal.Domain.Entities
+@using Visal.SuperAdmin.Components.Urgencias
+@inject IHospitalizacionEstanciaService Svc
+@inject ISolicitudIngresoService Solicitudes
+
+@*
+    Capa 9 Ola 4 (wireframe M4.2): traslado con recepcion, aislamiento, responsables, alta prevista y anulacion del ingreso.
+    Una sola forma abierta a la vez; el servicio vuelve a exigir el permiso y las reglas.
+*@
+
+<div class="urg-sec" data-testid="hos-est">
+    @if (D.Traslado is { } t)
+    {
+        <div class="urg-aviso" data-testid="hos-est-traslado">
+            En traslado de @(t.CamaOrigenCodigo ?? "-") a <b>@t.CamaDestinoCodigo</b> (@t.UnidadDestinoNombre), pedido @UrgenciasUi.FechaHora(t.SolicitadoEn).
+            @t.Justificacion @if (t.Vencido) { <span class="urg-chip urg-chip-alerta">sin recibir a tiempo</span> }
+        </div>
+    }
+    <div class="hos-acc" style="justify-content:flex-start">
+        @if (D.Traslado is null)
+        {
+            if (Permisos.Trasladar && D.CamaCodigo is not null && !D.CamaEsReserva && D.Episodio.Estado != EpisodioEstado.OnLeave) { @Boton(Forma.Traslado, "Trasladar", "trasladar") }
+        }
+        else
+        {
+            if (Permisos.Ingresar) { @Boton(Forma.Recibir, "Recibir traslado", "recibir") }
+            if (Permisos.Trasladar || Permisos.Ingresar) { @Boton(Forma.CancelarTraslado, "Cancelar traslado", "cancelar") }
+        }
+        @if (Permisos.Ingresar || Permisos.PlanCuidado) { @Boton(Forma.Aislar, D.Ingreso?.AislamientoRequerido is null ? "Declarar aislamiento" : "Cambiar aislamiento", "aislar") }
+        @if (D.Ingreso?.AislamientoRequerido is not null && Permisos.LevantarAislamiento) { @Boton(Forma.LevantarAislamiento, "Levantar aislamiento", "levantar") }
+        @if (Permisos.CambiarTratante) { @Boton(Forma.Tratante, "Cambiar medico tratante", "tratante") @Boton(Forma.Servicio, "Cambiar servicio", "servicio") }
+        @if (Permisos.Ingresar || Permisos.CambiarTratante) { @Boton(Forma.AltaPrevista, "Alta prevista", "alta") }
+        @if (Permisos.Ingresar && D.Episodio.Estado == EpisodioEstado.Arrived) { @Boton(Forma.Anular, "Anular ingreso", "anular") }
+    </div>
+
+    @if (_forma != Forma.Ninguna)
+    {
+        <div class="urg-sec" style="margin-top:8px" data-testid="hos-est-forma">
+            @switch (_forma)
+            {
+                case Forma.Traslado:
+                    <div class="urg-grid">
+                        <label>Unidad
+                            <select class="form-select form-select-sm" value="@_unidad" @onchange="UnidadAsync" data-testid="hos-est-unidad"><option value="">Todas las de la sede</option>@foreach (var u in _unidades) { <option value="@u.Id">@u.Nombre</option> }</select>
+                        </label>
+                        <label>Tipo
+                            <select class="form-select form-select-sm" @bind="_motivoTraslado" data-testid="hos-est-tipo">@foreach (var m in MotivosTraslado) { <option value="@m.Motivo">@m.Nombre</option> }</select>
+                        </label>
+                        @if (_motivoTraslado == UbicacionMotivo.Correccion)
+                        {
+                            <label>Desde cuando esta en esa cama<input type="datetime-local" class="form-control form-control-sm" value="@_hora" @onchange="e => _hora = e.Value?.ToString()" data-testid="hos-est-hora" /></label>
+                        }
+                    </div>
+                    @if (_camas is null) { <div>Cargando...</div> }
+                    else { <CamasTabla Camas="_camas" @bind-Elegida="_cama" @bind-Contingencia="_contingencia" /> }
+                    <small class="text-muted">@(_motivoTraslado == UbicacionMotivo.Correccion ? "Corrige el registro: el paciente ya esta en esa cama." : "La cama queda apartada. El paciente cambia de cama cuando enfermeria del destino confirme que lo recibio.")</small>
+                    break;
+                case Forma.Recibir:
+                    <div class="urg-grid"><label>Hora en que llego (vacia = ahora)<input type="datetime-local" class="form-control form-control-sm" value="@_hora" @onchange="e => _hora = e.Value?.ToString()" data-testid="hos-est-hora" /></label></div>
+                    break;
+                case Forma.Aislar:
+                    <div class="urg-grid"><label><span class="urg-req">Aislamiento</span>
+                        <select class="form-select form-select-sm" @bind="_texto" data-testid="hos-est-aislamiento"><option value="">Elige...</option>@foreach (var a in Enum.GetValues<LocationAislamiento>().Where(a => a != D.Ingreso?.AislamientoRequerido)) { <option value="@a">@a</option> }</select></label></div>
+                    <small class="text-muted">Las camas vecinas libres se bloquean si la sede lo tiene configurado. Se avisa al comite de infecciones.</small>
+                    break;
+                case Forma.LevantarAislamiento:
+                    <small class="text-muted">Las camas vecinas bloqueadas por este aislamiento pasan por limpieza antes de volver a usarse.</small>
+                    break;
+                case Forma.Tratante:
+                    <div class="urg-grid"><label><span class="urg-req">Medico tratante</span>
+                        <select class="form-select form-select-sm" @bind="_texto" data-testid="hos-est-medico"><option value="">Elige...</option>@foreach (var p in _profesionales.Where(p => p.Id != D.MedicoTratanteProfesionalId)) { <option value="@p.Id">@p.Nombre</option> }</select></label></div>
+                    break;
+                case Forma.Servicio:
+                    <div class="urg-grid"><label><span class="urg-req">Servicio tratante</span><input class="form-control form-control-sm" @bind="_texto" maxlength="200" data-testid="hos-est-servicio" /></label></div>
+                    break;
+                case Forma.AltaPrevista:
+                    <div class="urg-grid"><label>Fecha y hora (vacia = quitarla)<input type="datetime-local" class="form-control form-control-sm" value="@_hora" @onchange="e => _hora = e.Value?.ToString()" data-testid="hos-est-hora" /></label></div>
+                    break;
+                case Forma.Anular:
+                    <div class="urg-aviso">Solo si el ingreso se hizo por error. El episodio queda cancelado y la cama pasa a limpieza.@(D.EpisodioPadreTipo == EpisodioTipo.Urgencias ? $" {D.EpisodioPadreNumero} se reabre en urgencias, sin box, con un aviso para ubicar al paciente." : "")</div>
+                    break;
+            }
+            <label class="urg-campo"><span class="@(MotivoObligatorio ? "urg-req" : "")">@(_forma == Forma.AltaPrevista ? "Nota" : "Motivo")</span>
+                <input class="form-control form-control-sm" @bind="_motivo" maxlength="500" data-testid="hos-est-motivo" /></label>
+            <div class="hos-acc" style="margin-top:8px">
+                <button class="btn btn-light btn-sm" @onclick="Cerrar">Descartar</button>
+                <button class="btn @(_forma is Forma.Anular or Forma.CancelarTraslado ? "btn-danger" : "btn-primary") btn-sm" disabled="@_candado.EnCurso" @onclick="ConfirmarAsync" data-testid="hos-est-ok">Confirmar</button>
+            </div>
+        </div>
+    }
+    @if (_error is not null) { <div class="urg-err" data-testid="hos-est-error">@_error</div> }
+</div>
+
+@code {
+    private enum Forma { Ninguna, Traslado, Recibir, CancelarTraslado, Aislar, LevantarAislamiento, Tratante, Servicio, AltaPrevista, Anular }
+
+    private static readonly (UbicacionMotivo Motivo, string Nombre)[] MotivosTraslado =
+        [(UbicacionMotivo.CambioCama, "Cambio de cama"), (UbicacionMotivo.Traslado, "Traslado a otra unidad"), (UbicacionMotivo.Aislamiento, "Por aislamiento"), (UbicacionMotivo.Correccion, "Correccion del registro")];
+
+    [Parameter, EditorRequired] public HospitalizacionEpisodioDto D { get; set; } = default!;
+    [Parameter, EditorRequired] public HospitalizacionPermisos Permisos { get; set; } = default!;
+    /// <summary>Guardo: el mensaje para el usuario.</summary>
+    [Parameter] public EventCallback<string> OnHecho { get; set; }
+    /// <summary>El ingreso se anulo: la ficha ya no tiene que mostrar.</summary>
+    [Parameter] public EventCallback<string> OnAnulado { get; set; }
+
+    private readonly ReentradaGuard _candado = new();
+    private Forma _forma;
+    private IReadOnlyList<Visal.Application.Episodios.LocationDto> _unidades = [];
+    private IReadOnlyList<ProfesionalOpcionDto> _profesionales = [];
+    private IReadOnlyList<CamaPropuestaDto>? _camas;
+    private UbicacionMotivo _motivoTraslado;
+    private string _unidad = "", _texto = "";
+    private string? _motivo, _hora, _error;
+    private Guid? _cama;
+    private bool _contingencia;
+
+    private bool MotivoObligatorio => _forma is not (Forma.AltaPrevista or Forma.Recibir) || (_forma == Forma.Recibir && !string.IsNullOrWhiteSpace(_hora));
+
+    private RenderFragment Boton(Forma forma, string texto, string clave) =>
+        @<button class="btn btn-sm @(_forma == forma ? "btn-primary" : "btn-outline-secondary")" @onclick="() => AbrirAsync(forma)" data-testid="@("hos-est-" + clave)">@texto</button>;
+
+    private async Task AbrirAsync(Forma forma)
+    {
+        (_forma, _error, _motivo, _hora, _texto, _cama, _camas, _contingencia, _motivoTraslado) = (forma, null, null, null, "", null, null, false, UbicacionMotivo.CambioCama);
+        try
+        {
+            if (forma == Forma.AltaPrevista && D.Ingreso is { AltaPrevistaEn: { } alta } i) { (_hora, _motivo) = (UrgenciasUi.ParaInput(alta), i.AltaPrevistaNota); }
+            if (forma == Forma.Tratante) { _profesionales = await Solicitudes.ListarProfesionalesAsync(D.Episodio.SucursalId); }
+            if (forma == Forma.Traslado)
+            {
+                _unidades = await Solicitudes.ListarUnidadesAsync(D.Episodio.SucursalId);
+                _unidad = D.UnidadLocationId?.ToString() ?? "";
+                await CamasAsync();
+            }
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+    }
+
+    private void Cerrar() => (_forma, _error) = (Forma.Ninguna, null);
+
+    private Task UnidadAsync(ChangeEventArgs e)
+    {
+        (_unidad, _cama) = (e.Value?.ToString() ?? "", null);
+        return CamasAsync();
+    }
+
+    private async Task CamasAsync()
+    {
+        try { _camas = await Svc.ProponerCamasAsync(D.Episodio.Id, Guid.TryParse(_unidad, out var u) ? u : null, Permisos); }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+    }
+
+    private async Task ConfirmarAsync()
+    {
+        if (!_candado.Entrar()) { return; }
+        _error = null;
+        var forma = _forma;
+        try
+        {
+            var id = D.Episodio.Id;
+            var motivo = _motivo?.Trim() ?? "";
+            DateTimeOffset? hora = null;
+            if (!string.IsNullOrWhiteSpace(_hora) && (hora = UrgenciasUi.DeInput(_hora)) is null) { _error = "La fecha no es valida."; return; }
+            string ok;
+            switch (forma)
+            {
+                case Forma.Traslado:
+                    if (_cama is not Guid cama) { _error = "Elige la cama de destino."; return; }
+                    var correccion = _motivoTraslado == UbicacionMotivo.Correccion;
+                    var r = await Svc.TrasladarAsync(new TrasladarCmd(id, cama, _motivoTraslado, motivo, _contingencia, correccion ? hora : null), Permisos);
+                    ok = correccion ? $"Cama corregida: {r.CamaCodigo}." : $"Traslado pedido a {r.Traslado?.CamaDestinoCodigo}. Falta que el destino lo reciba.";
+                    break;
+                case Forma.Recibir:
+                    ok = $"Paciente recibido en {(await Svc.ConfirmarRecepcionAsync(new RecibirTrasladoCmd(id, hora, UrgenciasUi.Vacio(motivo)), Permisos)).CamaCodigo}.";
+                    break;
+                case Forma.CancelarTraslado:
+                    await Svc.CancelarTrasladoAsync(id, motivo, Permisos);
+                    ok = "Traslado cancelado.";
+                    break;
+                case Forma.Aislar:
+                    if (!Enum.TryParse<LocationAislamiento>(_texto, out var tipo)) { _error = "Elige el tipo de aislamiento."; return; }
+                    await Svc.DeclararAislamientoAsync(new DeclararAislamientoCmd(id, tipo, motivo), Permisos);
+                    ok = "Aislamiento declarado.";
+                    break;
+                case Forma.LevantarAislamiento:
+                    await Svc.LevantarAislamientoAsync(id, motivo, Permisos);
+                    ok = "Aislamiento levantado.";
+                    break;
+                case Forma.Tratante:
+                    if (!Guid.TryParse(_texto, out var medico)) { _error = "Elige el medico tratante."; return; }
+                    await Svc.CambiarMedicoTratanteAsync(id, medico, motivo, Permisos);
+                    ok = "Medico tratante actualizado.";
+                    break;
+                case Forma.Servicio:
+                    await Svc.CambiarServicioTratanteAsync(id, _texto, motivo, Permisos);
+                    ok = "Servicio tratante actualizado.";
+                    break;
+                case Forma.AltaPrevista:
+                    await Svc.RegistrarAltaPrevistaAsync(id, hora, UrgenciasUi.Vacio(motivo), Permisos);
+                    ok = hora is null ? "Alta prevista quitada." : "Alta prevista registrada.";
+                    break;
+                case Forma.Anular:
+                    var a = await Svc.AnularIngresoAsync(id, motivo, Permisos);
+                    Cerrar();
+                    await OnAnulado.InvokeAsync($"Ingreso {a.EpisodioNumero} anulado.{(a.UrgenciasReabierta ? " El paciente volvio a urgencias y alli se aviso para ubicarlo." : "")}");
+                    return;
+                default: return;
+            }
+            Cerrar();
+            await OnHecho.InvokeAsync(ok);
+        }
+        catch (InvalidOperationException ex)
+        {
+            _error = ex.Message;
+            if (forma == Forma.Traslado)   // otra persona pudo tomar la cama
+            {
+                await CamasAsync();
+                _error = ex.Message;
+            }
+        }
+        finally { _candado.Salir(); }
+    }
+}

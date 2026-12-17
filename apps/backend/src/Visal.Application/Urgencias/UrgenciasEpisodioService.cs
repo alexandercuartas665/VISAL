@@ -333,7 +333,7 @@ public sealed partial class UrgenciasEpisodioService(
             var antes = new { e.UnidadActualId, e.UbicacionActualId };
             await ubicaciones.OcuparAsync(db, new OcuparUbicacionCmd(e.Id, cmd.BoxLocationId, UbicacionMotivo.Ingreso, Txt(cmd.Nota)), ct);
             await UrgenciasAlertas.CerrarAsync(alertas, db, e.Id, "Paciente ubicado en box", ct,
-                UrgenciasAlertaTipos.CriticoSinUbicacion, UrgenciasAlertaTipos.TiempoObjetivoExcedido);
+                UrgenciasAlertaTipos.CriticoSinUbicacion, UrgenciasAlertaTipos.TiempoObjetivoExcedido, UrgenciasAlertaTipos.IngresoAnulado);
             audit.Auditar(db, tenant, "urgencias.ubicar", nameof(Episodio), e.Id, antes, new { e.UnidadActualId, e.UbicacionActualId }, tenantId, Txt(cmd.Nota));
             await db.SaveChangesAsync(ct);
             return true;

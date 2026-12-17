@@ -38,15 +38,22 @@ public sealed record HospitalizacionIngresoDto(string ServicioTratante, string? 
     bool BrazaleteVerificado, DateTimeOffset? BrazaleteVerificadoEn, string? BrazaleteVerificadoPorNombre,
     bool RiesgoCaidas, bool RiesgoUlceras, bool RiesgoFuga, bool MonitoreoIntensivoEnPiso,
     string? AcompananteNombre, string? AcompananteParentesco, string? AcompananteTelefono,
-    string? AutorizacionNumero, int? DiasAutorizados, DateTimeOffset? AutorizacionVenceEn, string? Observaciones);
+    string? AutorizacionNumero, int? DiasAutorizados, DateTimeOffset? AutorizacionVenceEn, string? Observaciones,
+    DateTimeOffset? AltaPrevistaEn = null, string? AltaPrevistaNota = null);
+
+/// <param name="Resumen">null sin permiso para ver datos clinicos.</param>
+public sealed record PlanCuidadoResumenDto(int Secuencia, string? Turno, string? Resumen, DateTimeOffset OcurridoEn, bool Vencido);
+
+public sealed record PermisoSalidaResumenDto(Guid Id, DateTimeOffset SalidaEn, DateTimeOffset RetornoEsperadoEn, bool Vencido, bool CamaLiberada);
 
 /// <summary>
 /// Episodio de Hospitalizacion para el mapa, la lista y la ficha. Mismo recorte que <see cref="SolicitudIngresoDto"/>: sin
-/// VerNombre no trae nombre, documento ni datos clinicos. Plan de cuidados, interconsultas, permisos de salida, egreso y
-/// codigo azul se agregan al final en las olas que los llenan.
+/// VerNombre no trae nombre, documento ni datos clinicos. Egreso y codigo azul se agregan al final en las olas que los llenan.
 /// </summary>
 /// <param name="EnCamaDesde">Inicio de la ubicacion actual.</param>
 /// <param name="IngresadaEn">Llegada fisica a la primera cama; de aqui salen los dias de estancia.</param>
+/// <param name="UltimaEvolucionEn">Ultima historia o evolucion del episodio.</param>
+/// <param name="SinEvolucion">Paso el plazo de la sede sin una.</param>
 /// <param name="HijoCriticoNumero">Episodio de UCI o quirofano abierto, si lo hay.</param>
 public sealed record HospitalizacionEpisodioDto(EpisodioDto Episodio, Guid PacienteId, string PacienteNombre, string PacienteIniciales,
     int? Edad, string? Sexo, string? TipoDocumento, string? NumeroDocumento, string? AseguradoraNombre,
@@ -55,7 +62,9 @@ public sealed record HospitalizacionEpisodioDto(EpisodioDto Episodio, Guid Pacie
     HospitalizacionIngresoDto? Ingreso, string? CamaCodigo, Guid? CamaLocationId, bool CamaEsReserva, string? HabitacionNombre, string? UnidadNombre,
     Guid? UnidadLocationId, DateTimeOffset? EnCamaDesde, bool CamaEsContingencia, DateTimeOffset? IngresadaEn,
     Guid? MedicoTratanteProfesionalId, string? MedicoTratanteNombre, Guid? EnfermeraJefeProfesionalId, string? EnfermeraJefeNombre,
-    int DiasEstancia, int AlertasAbiertas, bool EstanciaProlongada, string? HijoCriticoNumero, bool TienePlanVigente, bool PuedeVerNombre);
+    int DiasEstancia, int AlertasAbiertas, bool EstanciaProlongada, string? HijoCriticoNumero, bool TienePlanVigente, bool PuedeVerNombre,
+    PlanCuidadoResumenDto? Plan = null, int InterconsultasAbiertas = 0, int InterconsultasVencidas = 0, PermisoSalidaResumenDto? Permiso = null,
+    TrasladoPendienteDto? Traslado = null, DateTimeOffset? UltimaEvolucionEn = null, bool SinEvolucion = false);
 
 public sealed record MapaCamasDto(Guid UnidadLocationId, string UnidadNombre, string? UnidadCodigo, Guid SucursalId, DateTimeOffset GeneradoEn,
     IReadOnlyList<HabitacionMapaDto> Habitaciones, MapaCamasContadoresDto Contadores, IReadOnlyList<SolicitudIngresoDto> SolicitudesPendientes,
@@ -65,8 +74,10 @@ public sealed record MapaCamasDto(Guid UnidadLocationId, string UnidadNombre, st
 public sealed record HabitacionMapaDto(LocationDto? Habitacion, IReadOnlyList<CamaMapaDto> Camas);
 
 /// <param name="Reserva">Solicitud que tiene reservada la cama.</param>
+/// <param name="Llega">Paciente que viene en traslado a esta cama; sigue en la suya hasta que lo reciban.</param>
 /// <param name="NivelRealce">1 aislamiento, 2 estancia prolongada o riesgo, 4 contingencia ocupada, 0 ninguno. El 3 (alta medica) llega con el egreso.</param>
-public sealed record CamaMapaDto(LocationDto Cama, HospitalizacionEpisodioDto? Ocupante, SolicitudIngresoDto? Reserva, bool TieneMonitor, int NivelRealce);
+public sealed record CamaMapaDto(LocationDto Cama, HospitalizacionEpisodioDto? Ocupante, SolicitudIngresoDto? Reserva, bool TieneMonitor, int NivelRealce,
+    HospitalizacionEpisodioDto? Llega = null);
 
 public sealed record MapaCamasContadoresDto(int Disponibles, int Ocupadas, int Reservadas, int Limpieza, int Aislamiento, int Bloqueadas, int Mantenimiento,
     int ContingenciaEnUso, int ContingenciaMax, int SolicitudesPendientes, int CapacidadActiva, decimal OcupacionPct);

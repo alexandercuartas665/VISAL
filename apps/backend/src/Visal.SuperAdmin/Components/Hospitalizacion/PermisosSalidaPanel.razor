@@ -1,0 +1,201 @@
+@using Visal.Application.Hospitalizacion
+@using Visal.Domain.Entities
+@using Visal.SuperAdmin.Components.Urgencias
+@inject IPermisoSalidaService Svc
+@inject IHospitalizacionEstanciaService Estancia
+@inject ISolicitudIngresoService Solicitudes
+
+@*
+    Capa 9 Ola 4 (wireframe M4.6, D32): permisos de salida con regreso esperado. El vencido avisa; que el paciente no vuelva se
+    registra en el egreso (ola 6), nunca solo.
+*@
+
+<div class="urg-sec" data-testid="hos-ps">
+    <div class="urg-sec-t"><span>Permisos de salida</span>
+        @if (Permisos.PermisoSalida && D.Episodio.Estado == EpisodioEstado.InProgress && _req is null) { <button class="btn btn-primary btn-sm" @onclick="NuevoAsync" data-testid="hos-ps-nuevo">Registrar salida</button> }</div>
+    @if (_error is not null) { <div class="urg-err" data-testid="hos-ps-error">@_error</div> }
+
+    @if (_req is { } r)
+    {
+        @if (r.Bloqueo is not null)
+        {
+            <div class="ase-alert" data-testid="hos-ps-bloqueo">@r.Bloqueo</div>
+            <div class="hos-acc"><button class="btn btn-light btn-sm" @onclick="() => _req = null">Cerrar</button></div>
+        }
+        else
+        {
+            <div class="urg-grid">
+                <label>Sale (vacia = ahora)<input type="datetime-local" class="form-control form-control-sm" value="@_sale" @onchange="e => _sale = e.Value?.ToString()" /></label>
+                <label><span class="urg-req">Regresa (maximo @r.MaxHoras h)</span><input type="datetime-local" class="form-control form-control-sm" value="@_regresa" @onchange="e => _regresa = e.Value?.ToString()" data-testid="hos-ps-regresa" /></label>
+                <label><span class="urg-req">Autoriza</span>
+                    <select class="form-select form-select-sm" @bind="_autoriza" data-testid="hos-ps-autoriza"><option value="">Elige...</option>@foreach (var p in _profesionales) { <option value="@p.Id">@p.Nombre</option> }</select></label>
+                @if (r.ExigeAvalPsiquiatria)
+                {
+                    <label><span class="urg-req">Aval de Psiquiatria</span>
+                        <select class="form-select form-select-sm" @bind="_aval" data-testid="hos-ps-aval"><option value="">Elige...</option>@foreach (var p in _profesionales) { <option value="@p.Id">@p.Nombre</option> }</select></label>
+                }
+                <label><span class="@Req(r.ExigeAcompanante)">Acompanante</span><input class="form-control form-control-sm" @bind="_acompanante" maxlength="200" data-testid="hos-ps-acompanante" /></label>
+                <label><span class="@Req(r.ExigeAcompanante)">Documento</span><input class="form-control form-control-sm" @bind="_documento" maxlength="60" data-testid="hos-ps-documento" /></label>
+                <label><span class="@Req(r.ExigeAcompanante)">Parentesco</span><input class="form-control form-control-sm" @bind="_parentesco" maxlength="60" data-testid="hos-ps-parentesco" /></label>
+                <label><span class="@Req(r.ExigeConsentimiento)">Consentimiento firmado</span>
+                    <select class="form-select form-select-sm" @bind="_consentimiento" data-testid="hos-ps-consentimiento"><option value="">@(r.Consentimientos.Count == 0 ? "No hay consentimientos cerrados" : "Elige...")</option>@foreach (var c in r.Consentimientos) { <option value="@c.Id">@c.Formato @UrgenciasUi.FechaHora(c.FechaCierre)</option> }</select></label>
+            </div>
+            <label class="urg-campo"><span class="urg-req">Motivo</span><input class="form-control form-control-sm" @bind="_motivo" maxlength="2000" data-testid="hos-ps-motivo" /></label>
+            @if (r.PuedeLiberarCama) { <label class="urg-check"><input type="checkbox" @bind="_liberar" data-testid="hos-ps-liberar" /> Liberar la cama durante el permiso (al regresar se elige otra)</label> }
+            <div class="hos-acc" style="margin-top:8px">
+                <button class="btn btn-light btn-sm" @onclick="() => _req = null">Descartar</button>
+                <button class="btn btn-primary btn-sm" disabled="@_candado.EnCurso" @onclick="SalirAsync" data-testid="hos-ps-ok">Registrar salida</button>
+            </div>
+        }
+    }
+
+    @if (_lista is null) { <div>@(_error is null ? "Cargando..." : "")</div> }
+    else if (_lista.Count == 0) { <div class="text-muted">Sin permisos de salida.</div> }
+    else
+    {
+        @foreach (var p in _lista)
+        {
+            <div class="urg-sec" @key="p.Id" data-testid="hos-ps-fila" data-estado="@p.Estado">
+                <div class="urg-sec-t">
+                    <span>@UrgenciasUi.FechaHora(p.SalidaEn) a @UrgenciasUi.FechaHora(p.RetornoEsperadoEn) <span class="urg-chip @(p.Vencido ? "urg-chip-alerta" : "")">@Estado(p)</span>
+                        @if (p.CamaLiberada) { <span class="urg-chip">cama liberada</span> }</span>
+                    @if (p.Abierto && Permisos.PermisoSalida && _retorno != p.Id)
+                    {
+                        <span class="hos-acc">
+                            @if (p.SalidaEn <= DateTimeOffset.UtcNow) { <button class="btn btn-primary btn-sm" @onclick="() => RetornoAsync(p)" data-testid="hos-ps-retorno">Registrar regreso</button> }
+                            else { <button class="btn btn-outline-secondary btn-sm" @onclick="() => (_cancelar, _errorMotivo) = (p.Id, null)" data-testid="hos-ps-cancelar">Cancelar permiso</button> }
+                        </span>
+                    }
+                </div>
+                <div class="urg-txt">@p.Motivo</div>
+                <small class="text-muted">Autoriza @(p.AutorizadoPorNombre ?? "-")@(p.AvalPsiquiatriaPorNombre is null ? "" : $" - aval de Psiquiatria: {p.AvalPsiquiatriaPorNombre}")@(p.AcompananteNombre is null ? "" : $" - acompana {p.AcompananteNombre} ({p.AcompananteParentesco})")@(p.TieneConsentimiento ? " - con consentimiento" : "")@(p.RetornoRealEn is null ? "" : " - regreso " + UrgenciasUi.FechaHora(p.RetornoRealEn))@(p.Nota is null ? "" : " - " + p.Nota)</small>
+                @if (_retorno == p.Id)
+                {
+                    <div class="urg-sec" data-testid="hos-ps-forma-retorno">
+                        <div class="urg-grid">
+                            <label>Regreso (vacia = ahora)<input type="datetime-local" class="form-control form-control-sm" value="@_hora" @onchange="e => _hora = e.Value?.ToString()" /></label>
+                            <label>Nota<input class="form-control form-control-sm" @bind="_nota" maxlength="1000" /></label>
+                        </div>
+                        @if (p.CamaLiberada && _camas is not null) { <CamasTabla Camas="_camas" @bind-Elegida="_cama" @bind-Contingencia="_contingencia" /> }
+                        <div class="hos-acc" style="margin-top:8px">
+                            <button class="btn btn-light btn-sm" @onclick="() => _retorno = null">Descartar</button>
+                            <button class="btn btn-primary btn-sm" disabled="@_candado.EnCurso" @onclick="() => RegresarAsync(p.Id)" data-testid="hos-ps-retorno-ok">Confirmar regreso</button>
+                        </div>
+                    </div>
+                }
+            </div>
+        }
+    }
+</div>
+
+@if (_cancelar is Guid cancelar)
+{
+    <UrgenciasMotivoModal Titulo="Cancelar el permiso" Boton="Cancelar permiso" Error="@_errorMotivo" Ocupado="_candado.EnCurso" OnCerrar="() => _cancelar = null" OnConfirmar="m => CancelarAsync(cancelar, m)" />
+}
+
+@code {
+    [Parameter, EditorRequired] public HospitalizacionEpisodioDto D { get; set; } = default!;
+    [Parameter, EditorRequired] public HospitalizacionPermisos Permisos { get; set; } = default!;
+    [Parameter] public Guid? ProfesionalId { get; set; }
+    [Parameter] public EventCallback<string> OnHecho { get; set; }
+
+    private readonly ReentradaGuard _candado = new();
+    private IReadOnlyList<PermisoSalidaDto>? _lista;
+    private IReadOnlyList<ProfesionalOpcionDto> _profesionales = [];
+    private IReadOnlyList<CamaPropuestaDto>? _camas;
+    private PermisoSalidaRequisitosDto? _req;
+    private Guid? _retorno, _cama, _cancelar;
+    private bool _liberar, _contingencia;
+    private string _autoriza = "", _aval = "", _consentimiento = "";
+    private string? _sale, _regresa, _acompanante, _documento, _parentesco, _motivo, _hora, _nota, _error, _errorMotivo;
+
+    protected override Task OnInitializedAsync() => CargarAsync();
+
+    private static string Req(bool si) => si ? "urg-req" : "";
+
+    private static string Estado(PermisoSalidaDto p) => p.Vencido ? "no ha regresado" : p.Estado switch
+    {
+        PermisoSalidaEstado.Vigente => p.SalidaEn > DateTimeOffset.UtcNow ? "programado" : "afuera",
+        PermisoSalidaEstado.Retornado => "regreso",
+        PermisoSalidaEstado.NoRetorno => "no regreso",
+        _ => p.Estado.ToString().ToLowerInvariant(),
+    };
+
+    private async Task CargarAsync()
+    {
+        try { _lista = await Svc.ListarPorEpisodioAsync(D.Episodio.Id, Permisos); }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+    }
+
+    private async Task NuevoAsync()
+    {
+        (_error, _sale, _motivo, _aval, _liberar) = (null, null, null, "", false);
+        (_acompanante, _parentesco, _documento) = (D.Ingreso?.AcompananteNombre, D.Ingreso?.AcompananteParentesco, null);
+        _regresa = UrgenciasUi.ParaInput(DateTimeOffset.UtcNow.AddHours(4));
+        try
+        {
+            _profesionales = await Solicitudes.ListarProfesionalesAsync(D.Episodio.SucursalId);
+            _autoriza = (_profesionales.FirstOrDefault(p => p.Id == D.MedicoTratanteProfesionalId))?.Id.ToString() ?? "";
+            _req = await Svc.GetRequisitosAsync(D.Episodio.Id, Permisos);
+            _consentimiento = _req.ExigeConsentimiento && _req.Consentimientos.Count == 1 ? _req.Consentimientos[0].Id.ToString() : "";
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+    }
+
+    private Task SalirAsync() => HacerAsync(async () =>
+    {
+        if (Hora(_regresa) is not { } regresa) { throw new InvalidOperationException("Indica cuando regresa."); }
+        if (!Guid.TryParse(_autoriza, out var autoriza)) { throw new InvalidOperationException("Elige el profesional que autoriza."); }
+        await Svc.RegistrarSalidaAsync(new RegistrarPermisoCmd(D.Episodio.Id, Hora(_sale), regresa, _motivo ?? "", autoriza, UrgenciasUi.Vacio(_acompanante), UrgenciasUi.Vacio(_documento),
+            UrgenciasUi.Vacio(_parentesco), Id(_consentimiento), Id(_aval), _liberar), Permisos);
+        _req = null;
+    }, "Permiso de salida registrado.");
+
+    private async Task RetornoAsync(PermisoSalidaDto p)
+    {
+        (_error, _retorno, _hora, _nota, _cama, _camas, _contingencia) = (null, p.Id, null, null, null, null, false);
+        if (!p.CamaLiberada) { return; }
+        try { _camas = await Estancia.ProponerCamasAsync(D.Episodio.Id, null, Permisos); }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+    }
+
+    private Task RegresarAsync(Guid id) => HacerAsync(async () =>
+    {
+        await Svc.RegistrarRetornoAsync(new RegistrarRetornoCmd(id, Hora(_hora), _cama, UrgenciasUi.Vacio(_nota), _contingencia), Permisos);
+        _retorno = null;
+    }, "Regreso registrado.");
+
+    private async Task CancelarAsync(Guid id, string motivo)
+    {
+        if (!_candado.Entrar()) { return; }
+        _errorMotivo = null;
+        try
+        {
+            await Svc.CancelarAsync(id, motivo, Permisos);
+            _cancelar = null;
+            await CargarAsync();
+            await OnHecho.InvokeAsync("Permiso cancelado.");
+        }
+        catch (InvalidOperationException ex) { _errorMotivo = ex.Message; }
+        finally { _candado.Salir(); }
+    }
+
+    private static Guid? Id(string s) => Guid.TryParse(s, out var g) ? g : null;
+
+    private static DateTimeOffset? Hora(string? s) =>
+        string.IsNullOrWhiteSpace(s) ? null : UrgenciasUi.DeInput(s) ?? throw new InvalidOperationException("La fecha no es valida.");
+
+    private async Task HacerAsync(Func<Task> accion, string ok)
+    {
+        if (!_candado.Entrar()) { return; }
+        _error = null;
+        try
+        {
+            await accion();
+            await CargarAsync();
+            await OnHecho.InvokeAsync(ok);
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+        finally { _candado.Salir(); }
+    }
+}

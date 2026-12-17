@@ -82,6 +82,8 @@ public sealed record HospitalizacionPolicyDto
     public int ReservaCohorteHoras { get; set; }
     public int FallecimientoTardioHoras { get; set; }
     public int TrasladoSinRecibirMin { get; set; }
+    public int ReservaAvisoMin { get; set; }
+    public int ReservaLiberaMin { get; set; }
 
     private static readonly (PropertyInfo Dto, PropertyInfo Fila)[] Editables = typeof(HospitalizacionPolicyDto)
         .GetProperties(BindingFlags.Public | BindingFlags.Instance)

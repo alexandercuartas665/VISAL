@@ -20,6 +20,10 @@ public class PermisoSalida : TenantEntity
     public Guid RegistradoPorUsuarioId { get; set; }
     public string? AcompananteNombre { get; set; }
     public string? AcompananteDocumento { get; set; }
+    public string? AcompananteParentesco { get; set; }
+    /// <summary>Aval obligatorio con marca de conducta suicida (D32).</summary>
+    public Guid? AvalPsiquiatriaPorProfesionalId { get; set; }
+    public DateTimeOffset? AvalPsiquiatriaEn { get; set; }
     /// <summary>HistoriaClinicaDocumento CONSENTIMIENTO firmado (policy).</summary>
     public Guid? ConsentimientoDocumentoId { get; set; }
     public PermisoSalidaEstado Estado { get; set; } = PermisoSalidaEstado.Vigente;

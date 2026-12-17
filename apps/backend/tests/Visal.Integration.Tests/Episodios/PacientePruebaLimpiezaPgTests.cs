@@ -105,7 +105,11 @@ public sealed class PacientePruebaLimpiezaPgTests(EpisodiosPgFixture fx) : IClas
                 new Interconsulta { TenantId = s.TenantId, EpisodioId = ep, EspecialidadNombre = "Cardiologia", Motivo = "Concepto", SolicitadaPorProfesionalId = prof.Id, SolicitadaEn = ahora, VenceEn = ahora },
                 new PermisoSalida { TenantId = s.TenantId, EpisodioId = ep, SalidaEn = ahora, RetornoEsperadoEn = ahora, Motivo = "Tramite", AutorizadoPorProfesionalId = prof.Id, RegistradoPorUsuarioId = EpisodiosPgFixture.Actor },
                 new EgresoHospitalario { TenantId = s.TenantId, EpisodioId = ep },
+                new TrasladoPendiente { TenantId = s.TenantId, EpisodioId = ep, LocationOrigenId = boxes[0], LocationDestinoId = boxes[1], UnidadDestinoId = unidad, Justificacion = "Cambio", Estado = TrasladoPendienteEstado.Recibido, SolicitadoEn = ahora, SolicitadoPorUsuarioId = EpisodiosPgFixture.Actor },
+                new LocationBloqueo { TenantId = s.TenantId, LocationId = boxes[0], Tipo = LocationBloqueoTipo.AislamientoVecino, EpisodioOrigenId = ep, Motivo = "Aislamiento en habitacion", Desde = ahora, Hasta = ahora },
                 new TareaLimpieza { TenantId = s.TenantId, LocationId = boxes[0], UnidadLocationId = unidad, EpisodioOrigenId = ep, SolicitadaEn = ahora, Estado = TareaLimpiezaEstado.Terminada });
+            var aviso = new EpisodioBitacora { TenantId = s.TenantId, EpisodioId = ep, Detalle = "Aviso", OcurridoEn = ahora, RegistradoPorUsuarioId = EpisodiosPgFixture.Actor };
+            c.AddRange(aviso, new EpisodioBitacora { TenantId = s.TenantId, EpisodioId = ep, Detalle = "Correccion", OcurridoEn = ahora, RegistradoPorUsuarioId = EpisodiosPgFixture.Actor, CorrigeId = aviso.Id });
             await c.SaveChangesAsync();
         }
         var svc = new PacientePruebaService(s.Factory, new Tenant(s.TenantId));
@@ -113,6 +117,10 @@ public sealed class PacientePruebaLimpiezaPgTests(EpisodiosPgFixture fx) : IClas
         await svc.LimpiarAsync(pacs[0], EpisodiosPgFixture.Actor);
 
         await using var db = fx.NewContext(s.TenantId);
+        Assert.Equal(2, await db.EpisodioBitacoras.CountAsync());
+        Assert.Equal(1, await db.TrasladosPendientes.CountAsync());
+        Assert.Equal(2, await db.LocationBloqueos.CountAsync());
+        Assert.Equal(1, await db.LocationBloqueos.CountAsync(b => b.EpisodioOrigenId == null));
         Assert.Equal(pacs[1], (await db.Episodios.SingleAsync()).PacienteId);
         Assert.Equal(pacs[1], (await db.SolicitudesIngreso.SingleAsync()).PacienteId);
         Assert.Equal(2, await db.PlanesCuidadoEnfermeria.CountAsync());
@@ -187,7 +195,7 @@ public sealed class PacientePruebaLimpiezaPgTests(EpisodiosPgFixture fx) : IClas
             "triajes", "urgencias_ingresos",
             // Capa 9 Hospitalizacion.
             "egresos_hospitalarios", "hospitalizacion_ingresos", "interconsultas", "permisos_salida", "planes_cuidado_enfermeria",
-            "solicitudes_ingreso", "tareas_limpieza",
+            "solicitudes_ingreso", "tareas_limpieza", "episodio_bitacora", "location_bloqueos", "traslados_pendientes",
         ];
         await using var db = fx.NewContext(null);
         var reales = await db.Database.SqlQueryRaw<string>(

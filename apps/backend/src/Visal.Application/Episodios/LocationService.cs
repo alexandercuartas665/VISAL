@@ -9,7 +9,7 @@ namespace Visal.Application.Episodios;
 /// Arbol fisico y estado operativo de los recursos (Fase 8.1). Contexto corto por operacion con la
 /// factory; la sobrecarga de CambiarEstadoAsync con db trabaja en la transaccion del llamador (D16).
 /// </summary>
-public sealed class LocationService(
+public sealed partial class LocationService(
     IApplicationDbContextFactory dbFactory,
     ITenantContext tenant,
     IAuditWriter audit,
@@ -281,10 +281,12 @@ public sealed class LocationService(
         if (errHora is not null) throw new InvalidOperationException(errHora);
 
         var anterior = l.Estado;
-        Aplicar(l, cmd.NuevoEstado, cmd.Motivo, cmd.HoraReal?.ToUniversalTime());
+        // Capa 9 (D37): si queda otra causa de bloqueo, el recurso sigue bloqueado por ella.
+        var (resultante, motivoResultante) = await RegistrarBloqueosAsync(db, l, anterior, cmd, tenantId, ct);
+        Aplicar(l, resultante, motivoResultante, cmd.HoraReal?.ToUniversalTime());
 
         if (!LocationTransicionValidator.EsOcupable(l.Nivel))
-            await CascadaAsync(db, l, anterior, cmd.NuevoEstado, ct);
+            await CascadaAsync(db, l, anterior, cmd.NuevoEstado, tenantId, ct);
 
         var accion = cmd.NuevoEstado switch
         {
@@ -301,8 +303,8 @@ public sealed class LocationService(
             audit.Write(db, tenant.UserId ?? Guid.Empty, accion, nameof(Location), l.Id,
                 new { Estado = anterior.ToString() },
                 cmd.HoraReal is { } real
-                    ? new { Estado = cmd.NuevoEstado.ToString(), Origen = ctx.OrigenSistema, HoraReal = real.ToUniversalTime(), RegistradoEn = clock.GetUtcNow() }
-                    : (object)new { Estado = cmd.NuevoEstado.ToString(), Origen = ctx.OrigenSistema },
+                    ? new { Estado = resultante.ToString(), Origen = ctx.OrigenSistema, HoraReal = real.ToUniversalTime(), RegistradoEn = clock.GetUtcNow() }
+                    : (object)new { Estado = resultante.ToString(), Origen = ctx.OrigenSistema },
                 tenantId, cmd.Motivo,
                 esSistema || tenant.UserId is null || tenant.UserId == Guid.Empty
                     ? Visal.Domain.Enums.AuditActorType.System : Visal.Domain.Enums.AuditActorType.Human);
@@ -324,19 +326,33 @@ public sealed class LocationService(
     /// Limpieza; nunca ocupados ni reservados). Al liberarlo vuelven a Disponible solo los que se bloquearon
     /// en cascada desde ese nodo (se reconocen por el motivo).
     /// </summary>
-    private async Task CascadaAsync(IApplicationDbContext db, Location nodo, LocationEstado anterior, LocationEstado nuevo, CancellationToken ct)
+    private async Task CascadaAsync(IApplicationDbContext db, Location nodo, LocationEstado anterior, LocationEstado nuevo, Guid tenantId, CancellationToken ct)
     {
         var descendientes = await DescendientesAsync(db, nodo.Id, ct);
         var marca = PrefijoCascada + (nodo.Codigo ?? nodo.Nombre);
+        var ids = descendientes.Select(d => d.Id).ToList();
+        var vigentes = (await db.LocationBloqueos.Where(b => ids.Contains(b.LocationId) && b.Hasta == null).ToListAsync(ct)).ToLookup(b => b.LocationId);
         if (nuevo is LocationEstado.Bloqueada or LocationEstado.Mantenimiento)
         {
             foreach (var d in descendientes.Where(d => d.Activo && d.Estado is LocationEstado.Disponible or LocationEstado.Limpieza))
+            {
                 Aplicar(d, nuevo, marca);
+                db.LocationBloqueos.Add(NuevoBloqueo(tenantId, d.Id, LocationBloqueoTipo.Cascada, marca, nodo.Id, null, false, null));
+            }
+            // Un recurso ya bloqueado por el sistema suma esta causa: no puede quedar libre con su unidad bloqueada.
+            foreach (var d in descendientes.Where(d => vigentes[d.Id].Any(b => LocationBloqueoRegla.EsDeSistema(b.Tipo))
+                && !vigentes[d.Id].Any(b => b.Tipo == LocationBloqueoTipo.Cascada && b.OrigenLocationId == nodo.Id)))
+                db.LocationBloqueos.Add(NuevoBloqueo(tenantId, d.Id, LocationBloqueoTipo.Cascada, marca, nodo.Id, null, false, null));
         }
         else if (nuevo == LocationEstado.Disponible && anterior is LocationEstado.Bloqueada or LocationEstado.Mantenimiento)
         {
-            foreach (var d in descendientes.Where(d => d.Estado is LocationEstado.Bloqueada or LocationEstado.Mantenimiento && d.EstadoMotivo == marca))
-                Aplicar(d, LocationEstado.Disponible, null);
+            foreach (var d in descendientes.Where(d => d.Estado is LocationEstado.Bloqueada or LocationEstado.Mantenimiento))
+            {
+                var abiertos = vigentes[d.Id].ToList();
+                var (estado, motivo) = Levantar(abiertos, abiertos.Where(b => b.Tipo == LocationBloqueoTipo.Cascada
+                    && (b.OrigenLocationId == nodo.Id || b.Motivo == marca)).ToList(), false, "Se libero " + (nodo.Codigo ?? nodo.Nombre));
+                if (d.EstadoMotivo == marca) Aplicar(d, estado, motivo);
+            }
         }
     }
 

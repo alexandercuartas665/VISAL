@@ -13,21 +13,21 @@ using Visal.SuperAdmin.Components.Pages;
 namespace Visal.SuperAdmin.Tests;
 
 /// <summary>
-/// Capa 9 Ola 1: la pantalla real de Roles (/cfg-roles) con un rol abierto pinta las 21 casillas de Hospitalizacion con el
+/// Capa 9 Ola 1: la pantalla real de Roles (/cfg-roles) con un rol abierto pinta las 24 casillas de Hospitalizacion con el
 /// interruptor encendido y ninguna con el interruptor apagado, sin cambiar las de Urgencias. Los servicios son dobles:
 /// aqui solo se prueba lo que se ve.
 /// </summary>
 public sealed class HospitalizacionRolesPantallaTests
 {
     [Theory]
-    [InlineData(true, 21)]
+    [InlineData(true, 24)]
     [InlineData(false, 0)]
     public async Task Roles_muestra_los_permisos_de_hospitalizacion_solo_con_el_interruptor(bool encendida, int esperados)
     {
         var html = await PintarAsync(encendida);
 
         var etiquetas = ModuloCatalogo.Todos.Where(m => HospitalizacionFeature.EsClaveDeHospitalizacion(m.Key)).Select(m => m.Label).ToList();
-        Assert.Equal(21, etiquetas.Count);
+        Assert.Equal(24, etiquetas.Count);
         Assert.Equal(esperados, etiquetas.Count(l => html.Contains("<td>" + l + "</td>", StringComparison.Ordinal)));
         Assert.Contains("<td>" + ModuloCatalogo.Todos.Single(m => m.Key == "urgencias.triaje").Label + "</td>", html, StringComparison.Ordinal);
         Assert.Contains("<td>" + ModuloCatalogo.Todos.Single(m => m.Key == "ubicaciones.bloquear").Label + "</td>", html, StringComparison.Ordinal);

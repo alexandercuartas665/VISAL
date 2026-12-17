@@ -76,6 +76,15 @@ public interface ILocationService
     Task DesactivarAsync(Guid locationId, string motivo, CancellationToken ct = default);
     Task<LocationDto> CambiarEstadoAsync(CambiarEstadoLocationCmd cmd, LocationOperacionContexto ctx, CancellationToken ct = default);
     Task<LocationDto> CambiarEstadoAsync(IApplicationDbContext db, CambiarEstadoLocationCmd cmd, LocationOperacionContexto ctx, CancellationToken ct = default);
+    /// <summary>Capa 9 (D37): causas de bloqueo de un recurso, la mas reciente primero.</summary>
+    Task<IReadOnlyList<LocationBloqueoDto>> ListarBloqueosAsync(Guid locationId, bool soloVigentes = true, CancellationToken ct = default);
+    /// <summary>
+    /// Capa 9 (D25, D37): suma una causa del SISTEMA (cama vecina de un aislado, reserva de cohorte) en la transaccion de
+    /// quien llama. Repetirla no duplica. Las causas del usuario siguen entrando por CambiarEstadoAsync.
+    /// </summary>
+    Task<LocationBloqueoDto> AgregarBloqueoAsync(IApplicationDbContext db, AgregarBloqueoCmd cmd, string origenSistema, CancellationToken ct = default);
+    /// <summary>Levanta una causa del sistema. El recurso se libera (o pasa a limpieza) solo si era la ultima.</summary>
+    Task<LocationDto> LevantarBloqueoAsync(IApplicationDbContext db, Guid bloqueoId, string motivo, string origenSistema, CancellationToken ct = default);
     /// <summary>Crea el Location Sede de la sucursal si no existe (idempotente). Devuelve su Id.</summary>
     Task<Guid> AsegurarSedeAsync(Guid sucursalId, CancellationToken ct = default);
 }

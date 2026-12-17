@@ -106,6 +106,10 @@ public static class ModuloCatalogo
         new("hospitalizacion.codigos", "Hospitalizacion - Activar y cerrar codigo azul en piso", "Operacion Hospitalaria"),
         new("hospitalizacion.alertas", "Hospitalizacion - Acusar y gestionar alertas", "Operacion Hospitalaria"),
         new("hospitalizacion.kpis", "Hospitalizacion - Ver indicadores", "Operacion Hospitalaria"),
+        // Doc 3 seccion 17.5 (decision 2, aprobada por el usuario 2026-12-16).
+        new("hospitalizacion.levantar_aislamiento", "Hospitalizacion - Levantar un aislamiento (comite de infecciones o delegado)", "Operacion Hospitalaria"),
+        new("hospitalizacion.egreso_menor_autorizar", "Hospitalizacion - Autorizar: egreso de menor sin acudiente (codigo de segunda persona)", "Operacion Hospitalaria"),
+        new("hospitalizacion.ver_casos_sensibles", "Hospitalizacion - Ver casos sensibles (salud mental, violencia y menores en riesgo)", "Operacion Hospitalaria"),
         new("cfg-hospitalizacion", "Configuracion de hospitalizacion (politica por sede, lista de egreso, turnos; no aprueba)", "Configuracion de la Entidad"),
         // Autorizaciones: genera tokens de 6 chars (30 min, un solo uso) para saltar el
         // control de fecha de atencion. Solo los "usuarios de autorizacion" (y Owner/Admin

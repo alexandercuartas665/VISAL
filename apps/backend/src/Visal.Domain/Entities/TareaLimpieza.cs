@@ -24,7 +24,11 @@ public class TareaLimpieza : TenantEntity
     public Guid? AsignadaAUsuarioId { get; set; }
     public DateTimeOffset? AsignadaEn { get; set; }
     public DateTimeOffset? IniciadaEn { get; set; }
+    /// <summary>Hora real de la terminacion (D39).</summary>
     public DateTimeOffset? TerminadaEn { get; set; }
+    /// <summary>Solo si se registro tarde; exige motivo.</summary>
+    public DateTimeOffset? TerminadaRegistradaEn { get; set; }
+    public string? RegistroTardioMotivo { get; set; }
     public Guid? TerminadaPorUsuarioId { get; set; }
     /// <summary>Verificacion de enfermeria, opcional por policy.</summary>
     public Guid? VerificadaPorUsuarioId { get; set; }

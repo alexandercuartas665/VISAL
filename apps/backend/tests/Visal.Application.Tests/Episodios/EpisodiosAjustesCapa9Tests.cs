@@ -186,13 +186,18 @@ public class EpisodiosAjustesCapa9Tests
     {
         var k = Kit();
         var a = await k.ArbolAsync(k.Sucursal());
-        await k.Locations.CambiarEstadoAsync(new CambiarEstadoLocationCmd(a.Boxes[0], LocationEstado.Bloqueada, "Aislamiento de la habitacion"), Sistema);
+        using (var db = k.Nuevo())
+            await k.Locations.AgregarBloqueoAsync(db, new AgregarBloqueoCmd(a.Boxes[0], LocationBloqueoTipo.AislamientoVecino, "Aislamiento de la habitacion"), "Hospitalizacion");
         var limpiar = new CambiarEstadoLocationCmd(a.Boxes[0], LocationEstado.Limpieza, "Limpieza terminal");
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => k.Locations.CambiarEstadoAsync(limpiar, new LocationOperacionContexto(true, true)));
         await k.Locations.CambiarEstadoAsync(limpiar, Sistema);
 
         Assert.Equal(LocationEstado.Limpieza, k.Location(a.Boxes[0]).Estado);
+
+        // El bloqueo que puso una persona no lo quita el sistema.
+        await k.Locations.CambiarEstadoAsync(new CambiarEstadoLocationCmd(a.Boxes[1], LocationEstado.Bloqueada, "Sin colchon"), new LocationOperacionContexto(true, false));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => k.Locations.CambiarEstadoAsync(limpiar with { LocationId = a.Boxes[1] }, Sistema));
     }
 
     [Fact]

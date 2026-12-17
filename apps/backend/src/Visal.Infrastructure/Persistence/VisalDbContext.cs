@@ -250,6 +250,9 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
     public DbSet<ConteoFisicoCamas> ConteosFisicosCamas => Set<ConteoFisicoCamas>();
     public DbSet<HospitalizacionPolicy> HospitalizacionPolicies => Set<HospitalizacionPolicy>();
     public DbSet<EgresoChecklistVersion> EgresoChecklistVersiones => Set<EgresoChecklistVersion>();
+    public DbSet<LocationBloqueo> LocationBloqueos => Set<LocationBloqueo>();
+    public DbSet<TrasladoPendiente> TrasladosPendientes => Set<TrasladoPendiente>();
+    public DbSet<EpisodioBitacora> EpisodioBitacoras => Set<EpisodioBitacora>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
@@ -2737,6 +2740,55 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
     /// </summary>
     private static void ConfigureHospitalizacion(ModelBuilder modelBuilder)
     {
+        modelBuilder.Entity<LocationBloqueo>(b =>
+        {
+            b.ToTable("location_bloqueos");
+            b.Property(x => x.Motivo).HasMaxLength(1000).IsRequired();
+            b.Property(x => x.LevantadoMotivo).HasMaxLength(1000);
+            b.HasOne(x => x.Location).WithMany().HasForeignKey(x => x.LocationId).OnDelete(DeleteBehavior.Restrict);
+            b.HasOne<Location>().WithMany().HasForeignKey(x => x.OrigenLocationId).OnDelete(DeleteBehavior.Restrict);
+            b.HasOne<Episodio>().WithMany().HasForeignKey(x => x.EpisodioOrigenId).OnDelete(DeleteBehavior.Restrict);
+            // Una causa vigente de cada tipo y origen por recurso.
+            b.HasIndex(x => new { x.TenantId, x.LocationId, x.Tipo, x.OrigenLocationId }).IsUnique().AreNullsDistinct(false)
+                .HasFilter("hasta IS NULL").HasDatabaseName("ux_location_bloqueos_vigente");
+            b.HasIndex(x => new { x.TenantId, x.VenceEn }).HasFilter("hasta IS NULL AND vence_en IS NOT NULL")
+                .HasDatabaseName("ix_location_bloqueos_por_vencer");
+        });
+
+        modelBuilder.Entity<TrasladoPendiente>(b =>
+        {
+            b.ToTable("traslados_pendientes");
+            b.Property(x => x.Justificacion).HasMaxLength(1000).IsRequired();
+            b.Property(x => x.RecibidoTardeMotivo).HasMaxLength(1000);
+            b.Property(x => x.CerradoMotivo).HasMaxLength(1000);
+            b.HasOne(x => x.Episodio).WithMany().HasForeignKey(x => x.EpisodioId).OnDelete(DeleteBehavior.Restrict);
+            b.HasOne(x => x.LocationDestino).WithMany().HasForeignKey(x => x.LocationDestinoId).OnDelete(DeleteBehavior.Restrict);
+            b.HasOne<Location>().WithMany().HasForeignKey(x => x.LocationOrigenId).OnDelete(DeleteBehavior.Restrict);
+            b.HasOne<Location>().WithMany().HasForeignKey(x => x.UnidadDestinoId).OnDelete(DeleteBehavior.Restrict);
+            b.HasIndex(x => new { x.TenantId, x.EpisodioId }).IsUnique().HasFilter("estado IN (0, 1)")
+                .HasDatabaseName("ux_traslados_pendientes_episodio");
+            b.HasIndex(x => new { x.TenantId, x.LocationDestinoId }).IsUnique().HasFilter("estado IN (0, 1)")
+                .HasDatabaseName("ux_traslados_pendientes_destino");
+            b.HasIndex(x => new { x.TenantId, x.VenceEn }).HasFilter("estado IN (0, 1)")
+                .HasDatabaseName("ix_traslados_pendientes_por_vencer");
+        });
+
+        modelBuilder.Entity<EpisodioBitacora>(b =>
+        {
+            b.ToTable("episodio_bitacora");
+            b.Property(x => x.Detalle).HasMaxLength(2000).IsRequired();
+            b.Property(x => x.PersonaNombre).HasMaxLength(200);
+            b.Property(x => x.PersonaParentesco).HasMaxLength(60);
+            b.Property(x => x.Canal).HasMaxLength(60);
+            b.Property(x => x.Referencia).HasMaxLength(100);
+            b.Property(x => x.ResolucionNota).HasMaxLength(1000);
+            b.HasOne(x => x.Episodio).WithMany().HasForeignKey(x => x.EpisodioId).OnDelete(DeleteBehavior.Restrict);
+            b.HasOne(x => x.Corrige).WithMany().HasForeignKey(x => x.CorrigeId).OnDelete(DeleteBehavior.Restrict);
+            b.HasIndex(x => new { x.TenantId, x.EpisodioId, x.OcurridoEn }).IsDescending(false, false, true);
+            b.HasIndex(x => new { x.TenantId, x.EpisodioId, x.Tipo }).IsUnique().HasFilter("es_pendiente AND resuelto_en IS NULL")
+                .HasDatabaseName("ux_episodio_bitacora_pendiente");
+        });
+
         modelBuilder.Entity<HospitalizacionIngreso>(b =>
         {
             b.ToTable("hospitalizacion_ingresos");
@@ -2830,6 +2882,7 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
             b.HasOne(x => x.Location).WithMany().HasForeignKey(x => x.LocationId).OnDelete(DeleteBehavior.Restrict);
             b.HasOne<Location>().WithMany().HasForeignKey(x => x.UnidadLocationId).OnDelete(DeleteBehavior.Restrict);
             b.HasOne<Episodio>().WithMany().HasForeignKey(x => x.EpisodioOrigenId).OnDelete(DeleteBehavior.Restrict);
+            b.Property(x => x.RegistroTardioMotivo).HasMaxLength(1000);
             // Una tarea abierta por cama.
             b.HasIndex(x => new { x.TenantId, x.LocationId }).IsUnique().HasFilter("estado IN (0, 1)")
                 .HasDatabaseName("ux_tareas_limpieza_abierta");
@@ -2845,6 +2898,8 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
             b.Property(x => x.Nota).HasMaxLength(2000);
             b.HasOne(x => x.Episodio).WithMany().HasForeignKey(x => x.EpisodioId).OnDelete(DeleteBehavior.Restrict);
             b.HasOne<Profesional>().WithMany().HasForeignKey(x => x.AutorizadoPorProfesionalId).OnDelete(DeleteBehavior.Restrict);
+            b.Property(x => x.AcompananteParentesco).HasMaxLength(60);
+            b.HasOne<Profesional>().WithMany().HasForeignKey(x => x.AvalPsiquiatriaPorProfesionalId).OnDelete(DeleteBehavior.Restrict);
             // Un permiso abierto (Vigente o Vencido) por episodio.
             b.HasIndex(x => new { x.TenantId, x.EpisodioId }).IsUnique().HasFilter("estado IN (0, 2)")
                 .HasDatabaseName("ux_permisos_salida_abierto");
@@ -2877,6 +2932,13 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
             b.HasOne<Profesional>().WithMany().HasForeignKey(x => x.MedicoAltaProfesionalId).OnDelete(DeleteBehavior.Restrict);
             b.HasOne<Profesional>().WithMany().HasForeignKey(x => x.MedicoCertificanteProfesionalId).OnDelete(DeleteBehavior.Restrict);
             b.HasOne(x => x.ChecklistVersion).WithMany().HasForeignKey(x => x.ChecklistVersionId).OnDelete(DeleteBehavior.Restrict);
+            b.Property(x => x.AcudienteNombre).HasMaxLength(200);
+            b.Property(x => x.AcudienteDocumento).HasMaxLength(60);
+            b.Property(x => x.AcudienteParentesco).HasMaxLength(60);
+            b.Property(x => x.AvalDireccionNota).HasMaxLength(1000);
+            b.Property(x => x.RegistroTardioMotivo).HasMaxLength(1000);
+            b.HasOne<Profesional>().WithMany().HasForeignKey(x => x.CapacidadValoradaPorProfesionalId).OnDelete(DeleteBehavior.Restrict);
+            b.HasOne<AutorizacionToken>().WithMany().HasForeignKey(x => x.AutorizacionMenorId).OnDelete(DeleteBehavior.Restrict);
             b.HasIndex(x => new { x.TenantId, x.EpisodioId }).IsUnique().HasFilter("NOT anulado")
                 .HasDatabaseName("ux_egresos_hospitalarios_vigente");
             b.HasIndex(x => new { x.TenantId, x.AltaMedicaEn }).HasFilter("salida_fisica_en IS NULL")
@@ -2927,6 +2989,12 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
             b.HasOne(x => x.Sucursal).WithMany().HasForeignKey(x => x.SucursalId).OnDelete(DeleteBehavior.Restrict);
             b.HasOne<TenantUser>().WithMany().HasForeignKey(x => x.AprobadoPorUsuarioId).OnDelete(DeleteBehavior.Restrict);
             b.HasOne<Rol>().WithMany().HasForeignKey(x => x.EscalarAlertaARolId).OnDelete(DeleteBehavior.Restrict);
+            b.HasOne<Rol>().WithMany().HasForeignKey(x => x.RolTrabajoSocialId).OnDelete(DeleteBehavior.Restrict);
+            b.HasOne<Rol>().WithMany().HasForeignKey(x => x.RolPsiquiatriaId).OnDelete(DeleteBehavior.Restrict);
+            b.HasOne<Rol>().WithMany().HasForeignKey(x => x.RolCalidadId).OnDelete(DeleteBehavior.Restrict);
+            b.HasOne<Rol>().WithMany().HasForeignKey(x => x.RolDireccionMedicaId).OnDelete(DeleteBehavior.Restrict);
+            b.HasOne<Rol>().WithMany().HasForeignKey(x => x.RolComiteInfeccionesId).OnDelete(DeleteBehavior.Restrict);
+            b.HasOne<Rol>().WithMany().HasForeignKey(x => x.RolCoordinacionCamasId).OnDelete(DeleteBehavior.Restrict);
             b.HasIndex(x => new { x.TenantId, x.SucursalId }).IsUnique().AreNullsDistinct(false)
                 .HasDatabaseName("ux_hospitalizacion_policies_sede");
         });

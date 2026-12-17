@@ -81,6 +81,13 @@ public class HospitalizacionPolicy : TenantEntity, IVersionClinicaAprobable
     public int EscalarAlertaSinAcuseMin { get; set; } = 15;
     /// <summary>Rol del tenant al que se escala; null = no escala.</summary>
     public Guid? EscalarAlertaARolId { get; set; }
+    // Roles del tenant que reciben avisos; null = alerta de la unidad (doc 3 seccion 17.4, igual que en Urgencias).
+    public Guid? RolTrabajoSocialId { get; set; }
+    public Guid? RolPsiquiatriaId { get; set; }
+    public Guid? RolCalidadId { get; set; }
+    public Guid? RolDireccionMedicaId { get; set; }
+    public Guid? RolComiteInfeccionesId { get; set; }
+    public Guid? RolCoordinacionCamasId { get; set; }
     public int WorkerIntervaloSeg { get; set; } = 60;
     public int TableroRefrescoSeg { get; set; } = 15;
     /// <summary>Campos del PLAN_CUIDADO que alimentan RiesgoCaidas y RiesgoUlceras.</summary>

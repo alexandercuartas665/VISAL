@@ -11,7 +11,8 @@ public class EgresoValidatorTests
     private static EgresoContexto Completo(EpisodioTipoEgreso tipo = EpisodioTipoEgreso.AltaMedica) => new(
         TipoEgreso: tipo, AltaMedicaRegistrada: true, TieneDiagnosticoEgreso: true, TieneMedicoAlta: true, EpicrisisCerrada: true,
         HcIngresoCerrada: true, ConciliacionConfirmada: true, ChecklistObligatorioCompleto: true,
-        TieneDestino: true, TieneCausaMuerte: true, TieneCertificante: true, TieneAltaVoluntariaFirmada: true);
+        TieneDestino: true, TieneCausaMuerte: true, TieneCertificante: true, TieneAltaVoluntariaFirmada: true,
+        Capacidad: CapacidadDecidir.Conservada, TieneMedicoCapacidad: true, Firmante: AltaVoluntariaFirmante.Paciente);
 
     private static EgresoContexto NoRetorno(EpisodioTipoEgreso tipo) =>
         new(TipoEgreso: tipo, EsNoRetorno: true, TienePermisoNoRetorno: true, TieneMotivoNoRetorno: true);
@@ -66,6 +67,62 @@ public class EgresoValidatorTests
         var ctx = Completo(EpisodioTipoEgreso.AltaVoluntaria) with { TieneAltaVoluntariaFirmada = false };
         Assert.Single(EgresoValidator.ValidarAltaMedica(ctx));
         Assert.Single(EgresoValidator.ValidarSalidaFisica(ctx, Exige));
+    }
+
+    private static EgresoContexto Voluntaria() => Completo(EpisodioTipoEgreso.AltaVoluntaria);
+
+    [Fact]
+    public void D35_la_capacidad_de_decidir_y_quien_la_valoro_son_obligatorias()
+    {
+        Assert.Single(EgresoValidator.ValidarAltaMedica(Voluntaria() with { Capacidad = null }));
+        Assert.Single(EgresoValidator.ValidarAltaMedica(Voluntaria() with { TieneMedicoCapacidad = false }));
+        Assert.Empty(EgresoValidator.ValidarAltaMedica(Completo() with { Capacidad = null, Firmante = null }));   // solo alta voluntaria
+    }
+
+    [Theory]
+    [InlineData(CapacidadDecidir.Conservada, AltaVoluntariaFirmante.Paciente, false, true)]
+    [InlineData(CapacidadDecidir.Conservada, AltaVoluntariaFirmante.Representante, true, false)]
+    [InlineData(CapacidadDecidir.NoConservada, AltaVoluntariaFirmante.Representante, true, true)]
+    [InlineData(CapacidadDecidir.NoConservada, AltaVoluntariaFirmante.Representante, false, false)]
+    [InlineData(CapacidadDecidir.NoConservada, AltaVoluntariaFirmante.Paciente, true, false)]
+    public void D35_quien_puede_firmar_por_un_adulto(CapacidadDecidir capacidad, AltaVoluntariaFirmante firmante, bool soporte, bool valido) =>
+        Assert.Equal(valido, EgresoValidator.ValidarAltaMedica(Voluntaria() with
+            { Capacidad = capacidad, Firmante = firmante, TieneSoporteIncapacidad = soporte }).Count == 0);
+
+    [Fact]
+    public void D35_por_un_menor_firma_el_representante()
+    {
+        var menor = Voluntaria() with { EsMenor = true, TieneAcudiente = true, Capacidad = null, TieneMedicoCapacidad = false };
+        Assert.Single(EgresoValidator.ValidarAltaMedica(menor));
+        Assert.Empty(EgresoValidator.ValidarAltaMedica(menor with { Firmante = AltaVoluntariaFirmante.Representante }));
+    }
+
+    [Fact]
+    public void D36_salud_mental_sin_capacidad_no_sale_aunque_firme_el_representante()
+    {
+        var ctx = Voluntaria() with { EsSaludMental = true, Capacidad = CapacidadDecidir.NoConservada, Firmante = AltaVoluntariaFirmante.Representante, TieneSoporteIncapacidad = true };
+        Assert.Contains("bloqueada", Assert.Single(EgresoValidator.ValidarSalidaFisica(ctx, Exige)));
+        Assert.Empty(EgresoValidator.ValidarSalidaFisica(Voluntaria() with { EsSaludMental = true }, Exige));
+    }
+
+    [Theory]
+    [InlineData(EpisodioTipoEgreso.AltaMedica, false)]
+    [InlineData(EpisodioTipoEgreso.Remision, false)]
+    [InlineData(EpisodioTipoEgreso.Fallecimiento, true)]
+    public void D29_un_menor_sale_con_acudiente_o_con_autorizacion(EpisodioTipoEgreso tipo, bool sinNadie)
+    {
+        var menor = Completo(tipo) with { EsMenor = true };
+        Assert.Equal(sinNadie, EgresoValidator.ValidarSalidaFisica(menor, Exige).Count == 0);
+        Assert.Empty(EgresoValidator.ValidarSalidaFisica(menor with { TieneAcudiente = true }, Exige));
+        Assert.Empty(EgresoValidator.ValidarSalidaFisica(menor with { TieneAutorizacionMenor = true }, Exige));
+    }
+
+    [Fact]
+    public void D40_el_fallecimiento_registrado_tarde_exige_motivo()
+    {
+        var ctx = Completo(EpisodioTipoEgreso.Fallecimiento) with { FallecimientoTardio = true };
+        Assert.Single(EgresoValidator.ValidarSalidaFisica(ctx, Exige));
+        Assert.Empty(EgresoValidator.ValidarSalidaFisica(ctx with { TieneMotivoTardio = true }, Exige));
     }
 
     [Fact]

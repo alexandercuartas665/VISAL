@@ -102,3 +102,11 @@ public sealed record CambiarEstadoLocationCmd(Guid LocationId, LocationEstado Nu
 /// origen y NO exige el permiso ubicaciones.bloquear. Si es null mandan PuedeBloquear / PuedeSaltarLimpieza.
 /// </summary>
 public sealed record LocationOperacionContexto(bool PuedeBloquear, bool PuedeSaltarLimpieza, string? OrigenSistema = null);
+
+/// <summary>Capa 9 (D37): causa de bloqueo de un recurso. Sin el episodio de origen: no es dato para limpieza.</summary>
+public sealed record LocationBloqueoDto(Guid Id, Guid LocationId, LocationBloqueoTipo Tipo, string Motivo, Guid? OrigenLocationId,
+    bool RequiereLimpieza, DateTimeOffset Desde, DateTimeOffset? VenceEn, DateTimeOffset? Hasta, string? LevantadoMotivo);
+
+/// <summary>Capa 9 (D25, D37): causa que pone el sistema (AislamientoVecino o Cohorte).</summary>
+public sealed record AgregarBloqueoCmd(Guid LocationId, LocationBloqueoTipo Tipo, string Motivo, Guid? OrigenLocationId = null,
+    Guid? EpisodioOrigenId = null, bool RequiereLimpieza = false, DateTimeOffset? VenceEn = null);

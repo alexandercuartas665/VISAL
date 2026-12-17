@@ -37,6 +37,11 @@ public sealed class HospitalizacionDominioPgTests(EpisodiosPgFixture fx) : IClas
     [InlineData("ux_hospitalizacion_policies_sede", "NULLS NOT DISTINCT")]
     [InlineData("ux_egreso_checklist_versiones_version", "NULLS NOT DISTINCT")]
     [InlineData("ux_egreso_checklist_versiones_activo", "NULLS NOT DISTINCT WHERE (estado = 2)")]
+    [InlineData("ux_location_bloqueos_vigente", "NULLS NOT DISTINCT WHERE (hasta IS NULL)")]
+    [InlineData("ix_location_bloqueos_por_vencer", "WHERE ((hasta IS NULL) AND (vence_en IS NOT NULL))")]
+    [InlineData("ux_traslados_pendientes_episodio", "WHERE (estado = ANY (ARRAY[0, 1]))")]
+    [InlineData("ux_traslados_pendientes_destino", "WHERE (estado = ANY (ARRAY[0, 1]))")]
+    [InlineData("ux_episodio_bitacora_pendiente", "WHERE (es_pendiente AND (resuelto_en IS NULL))")]
     public async Task Migracion_crea_los_indices_del_doc3(string indice, string fragmento)
     {
         await using var db = fx.NewContext(null);
@@ -119,6 +124,51 @@ public sealed class HospitalizacionDominioPgTests(EpisodiosPgFixture fx) : IClas
     }
 
     [Fact]
+    public async Task Un_traslado_por_recibir_por_episodio_y_por_cama_destino()
+    {
+        var m = await MontarAsync();
+        await GuardarAsync(m, Traslado(m, TrasladoPendienteEstado.Cancelado));
+        await GuardarAsync(m, Traslado(m, TrasladoPendienteEstado.EnTraslado));
+        await ViolaAsync(m, "ux_traslados_pendientes_episodio", Traslado(m, TrasladoPendienteEstado.EnCola, m.Unidad));
+    }
+
+    [Fact]
+    public async Task Un_pendiente_sin_resolver_de_cada_tipo_por_episodio()
+    {
+        var m = await MontarAsync();
+        await GuardarAsync(m, Bitacora(m, EpisodioBitacoraTipo.PendienteSalida, resuelto: true));
+        await GuardarAsync(m, Bitacora(m, EpisodioBitacoraTipo.PendienteSalida, resuelto: false));
+        await ViolaAsync(m, "ux_episodio_bitacora_pendiente", Bitacora(m, EpisodioBitacoraTipo.PendienteSalida, resuelto: false));
+        await GuardarAsync(m, Bitacora(m, EpisodioBitacoraTipo.AvisoTrabajoSocial, resuelto: false));
+    }
+
+    /// <summary>Bloquear, pasar a mantenimiento y volver a bloquear cierra y abre causas en el mismo guardado sin chocar con el UNIQUE.</summary>
+    [Fact]
+    public async Task Las_causas_de_bloqueo_se_reemplazan_y_se_acumulan_en_postgres()
+    {
+        var m = await MontarAsync();
+        var jefe = new LocationOperacionContexto(true, false);
+        Task CambiarAsync(LocationEstado e) => m.S.Locations.CambiarEstadoAsync(new CambiarEstadoLocationCmd(m.Box, e, "Prueba de bloqueo"), jefe);
+        await CambiarAsync(LocationEstado.Bloqueada);
+        await CambiarAsync(LocationEstado.Mantenimiento);
+        await CambiarAsync(LocationEstado.Bloqueada);
+        await using (var c = fx.NewContext(m.T))
+        {
+            await using var tx = await c.Database.BeginTransactionAsync();
+            await m.S.Locations.AgregarBloqueoAsync(c, new AgregarBloqueoCmd(m.Box, LocationBloqueoTipo.AislamientoVecino, "Aislamiento en habitacion",
+                m.Unidad, m.Episodio, true), "Hospitalizacion");
+            await tx.CommitAsync();
+        }
+        await CambiarAsync(LocationEstado.Disponible);
+        await using var r = fx.NewContext(m.T);
+        Assert.Equal(LocationEstado.Bloqueada, (await r.Locations.SingleAsync(l => l.Id == m.Box)).Estado);
+        Assert.Equal(4, await r.LocationBloqueos.CountAsync());
+        Assert.Equal(LocationBloqueoTipo.AislamientoVecino, (await r.LocationBloqueos.SingleAsync(b => b.Hasta == null)).Tipo);
+        await ViolaAsync(m, "ux_location_bloqueos_vigente", new LocationBloqueo
+            { TenantId = m.T, LocationId = m.Box, Tipo = LocationBloqueoTipo.AislamientoVecino, OrigenLocationId = m.Unidad, Motivo = "Repetida", Desde = Ahora });
+    }
+
+    [Fact]
     public async Task Otra_empresa_no_ve_ni_choca_con_los_registros()
     {
         var a = await MontarAsync();
@@ -185,6 +235,18 @@ public sealed class HospitalizacionDominioPgTests(EpisodiosPgFixture fx) : IClas
     private static TareaLimpieza Tarea(Montaje m, TareaLimpiezaEstado estado) => new()
     {
         TenantId = m.T, LocationId = m.Box, UnidadLocationId = m.Unidad, EpisodioOrigenId = m.Episodio, SolicitadaEn = Ahora, Estado = estado,
+    };
+
+    private static TrasladoPendiente Traslado(Montaje m, TrasladoPendienteEstado estado, Guid? destino = null) => new()
+    {
+        TenantId = m.T, EpisodioId = m.Episodio, LocationOrigenId = m.Unidad, LocationDestinoId = destino ?? m.Box, UnidadDestinoId = m.Unidad,
+        Justificacion = "Cambio de unidad", Estado = estado, SolicitadoEn = Ahora, SolicitadoPorUsuarioId = Guid.NewGuid(),
+    };
+
+    private static EpisodioBitacora Bitacora(Montaje m, EpisodioBitacoraTipo tipo, bool resuelto) => new()
+    {
+        TenantId = m.T, EpisodioId = m.Episodio, Tipo = tipo, OcurridoEn = Ahora, RegistradoPorUsuarioId = Guid.NewGuid(), Detalle = "Registrar la salida",
+        EsPendiente = true, ResueltoEn = resuelto ? Ahora : null,
     };
 
     private static PermisoSalida Permiso(Montaje m, PermisoSalidaEstado estado) => new()

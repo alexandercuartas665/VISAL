@@ -224,9 +224,22 @@ public sealed class PacientePruebaService(IApplicationDbContextFactory dbFactory
         await db.Database.ExecuteSqlInterpolatedAsync($@"
             UPDATE tareas_limpieza SET episodio_origen_id = NULL
             WHERE episodio_origen_id IN (SELECT id FROM episodios WHERE paciente_id = {p})", ct);
+        await db.Database.ExecuteSqlInterpolatedAsync($@"
+            UPDATE location_bloqueos SET episodio_origen_id = NULL
+            WHERE episodio_origen_id IN (SELECT id FROM episodios WHERE paciente_id = {p})", ct);
         // Los planes se encadenan entre si (plan_previo_id): se suelta la cadena antes de borrar.
         await db.Database.ExecuteSqlInterpolatedAsync($@"
             UPDATE planes_cuidado_enfermeria SET plan_previo_id = NULL
+            WHERE episodio_id IN (SELECT id FROM episodios WHERE paciente_id = {p})", ct);
+        // La bitacora se corrige con filas nuevas (corrige_id): se suelta la cadena antes de borrar.
+        await db.Database.ExecuteSqlInterpolatedAsync($@"
+            UPDATE episodio_bitacora SET corrige_id = NULL
+            WHERE episodio_id IN (SELECT id FROM episodios WHERE paciente_id = {p})", ct);
+        episodios += await db.Database.ExecuteSqlInterpolatedAsync($@"
+            DELETE FROM episodio_bitacora
+            WHERE episodio_id IN (SELECT id FROM episodios WHERE paciente_id = {p})", ct);
+        episodios += await db.Database.ExecuteSqlInterpolatedAsync($@"
+            DELETE FROM traslados_pendientes
             WHERE episodio_id IN (SELECT id FROM episodios WHERE paciente_id = {p})", ct);
         episodios += await db.Database.ExecuteSqlInterpolatedAsync($@"
             DELETE FROM egresos_hospitalarios

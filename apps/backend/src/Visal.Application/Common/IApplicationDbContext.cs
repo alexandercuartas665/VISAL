@@ -236,6 +236,9 @@ public interface IApplicationDbContext : System.IDisposable, System.IAsyncDispos
     DbSet<ConteoFisicoCamas> ConteosFisicosCamas { get; }
     DbSet<HospitalizacionPolicy> HospitalizacionPolicies { get; }
     DbSet<EgresoChecklistVersion> EgresoChecklistVersiones { get; }
+    DbSet<LocationBloqueo> LocationBloqueos { get; }
+    DbSet<TrasladoPendiente> TrasladosPendientes { get; }
+    DbSet<EpisodioBitacora> EpisodioBitacoras { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 

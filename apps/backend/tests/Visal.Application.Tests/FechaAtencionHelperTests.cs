@@ -108,4 +108,55 @@ public class FechaAtencionHelperTests
         Assert.Equal(10, bog.Month);
         Assert.Equal(25, bog.Day);
     }
+
+    // IMP-128: las fechas futuras se descartan salvo que el campo las permita.
+    private static string EnDias(int dias) => System.DateTimeOffset.UtcNow
+        .ToOffset(System.TimeSpan.FromHours(BogotaOffsetHoras)).AddDays(dias).ToString("yyyy-MM-dd") + "T10:00";
+
+    [Theory]
+    [InlineData(false, 3, false)]  // por defecto, cerrado
+    [InlineData(true, 3, true)]
+    [InlineData(true, 800, false)] // mas de un anio adelante: error de tecleo
+    [InlineData(false, -3, true)]
+    public void Cuerpo_FechaFutura_SoloSiElCampoLaPermite(bool permite, int dias, bool esperado)
+    {
+        var schema = SchemaConCampoCuerpo("datetime");
+        schema.Children[0].PermiteFechaFutura = permite;
+        var valores = new Dictionary<string, string?> { ["fecha_hora"] = EnDias(dias) };
+
+        Assert.Equal(esperado, FechaAtencionHelper.Calcular(schema, valores) is not null);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public void Encabezado_FechaFutura_SoloSiElCampoLaPermite(bool permite, bool esperado)
+    {
+        var schema = new FormSchema { Header = new FormHeader() };
+        schema.Header.Campos.Clear();
+        schema.Header.Campos.Add(new FormHeaderField { Id = "cf", Label = "Ciudad y Fecha", PermiteFechaFutura = permite });
+        var valores = new Dictionary<string, string?> { ["hdr:cf"] = EnDias(3) };
+
+        Assert.Equal(esperado, FechaAtencionHelper.Calcular(schema, valores) is not null);
+    }
+
+    [Fact]
+    public void PermiteFechaFutura_SobreviveAlGuardar_YFaltanteQuedaCerrado()
+    {
+        var schema = SchemaConCampoCuerpo("datetime");
+        schema.Children[0].PermiteFechaFutura = true;
+        Assert.True(FormSchema.FromJson(schema.ToJson()).Children[0].PermiteFechaFutura);
+
+        var viejo = FormSchema.FromJson("""{"children":[{"type":"field","name":"f","isFechaAtencion":true}]}""");
+        Assert.False(viejo.Children[0].PermiteFechaFutura);
+    }
+
+    [Theory]
+    [InlineData("Ciudad y Fecha", null, true)]
+    [InlineData("Ciudad y Fecha", "texto", false)]
+    [InlineData("Ingreso", "fecha", true)]
+    [InlineData("Fecha de nacimiento", "fecha", false)]
+    [InlineData("Hora", null, false)]
+    public void TieneTopeDeFecha_SoloCamposDeFechaSinNacimiento(string label, string? tipo, bool esperado)
+        => Assert.Equal(esperado, new FormHeaderField { Label = label, Tipo = tipo }.TieneTopeDeFecha);
 }

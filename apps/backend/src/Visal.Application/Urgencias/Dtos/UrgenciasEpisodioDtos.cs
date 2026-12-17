@@ -46,10 +46,15 @@ public sealed record UrgenciasEpisodioDto(
     string? DesviadaA = null,
     Guid? DesastreCodigoId = null,
     // H-C2-2 (cierre Ola 8, opcional al final): cuando se reconcilio el NN; EsNn se conserva como marca historica.
-    DateTimeOffset? NnReconciliadoEn = null);
+    DateTimeOffset? NnReconciliadoEn = null,
+    UrgenciasEsperaCamaDto? EsperaCama = null);
 
 public sealed record UrgenciasTableroContadoresDto(int Prealertas, int PendientesTriaje, int EnEspera, int EnBox, int BoxesTotal,
     int EnObservacion, int ObservacionCapacidad, int AlertasAbiertas, int CodigosActivos);
+
+/// <summary>IMP-133 (Capa 9, D28): el paciente tiene una solicitud de cama abierta en hospitalizacion.</summary>
+/// <param name="CamaCodigo">Cama reservada; null mientras no le asignan una.</param>
+public sealed record UrgenciasEsperaCamaDto(DateTimeOffset Desde, string? CamaCodigo);
 
 /// <summary>
 /// Tarjeta del tablero (doc 7). Agregados de la Ola 3: Estado, PrealertaEn/EtaMinutos/PrealertaResumen/AmbulanciaPlaca
@@ -70,7 +75,8 @@ public sealed record UrgenciasTableroCardDto(Guid EpisodioId, string Numero, Epi
     // H-C2-2 (cierre Ola 8, opcional al final): cuando se reconcilio el NN (chip "NN reconciliado").
     DateTimeOffset? NnReconciliadoEn = null,
     // R-fix H-R-4 (opcional al final): hora de activacion de cada codigo activo, en el orden de CodigosActivos (cronometro).
-    IReadOnlyList<DateTimeOffset>? CodigosActivosDesde = null);
+    IReadOnlyList<DateTimeOffset>? CodigosActivosDesde = null,
+    UrgenciasEsperaCamaDto? EsperaCama = null);
 
 public sealed record UrgenciasTableroNivelDto(int Nivel, string Nombre, string Color, int TiempoObjetivoMin, IReadOnlyList<UrgenciasTableroCardDto> Episodios);
 

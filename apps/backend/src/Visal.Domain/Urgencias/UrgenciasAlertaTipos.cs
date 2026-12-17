@@ -14,4 +14,6 @@ public static class UrgenciasAlertaTipos
     public const string NotificacionObligatoria = "urg.notificacion_obligatoria";
     /// <summary>8G (cierre de la Ola 8): al cerrar o cancelar el Desastre, abreviado vigente sin triaje completo.</summary>
     public const string TriajeCompletoPendiente = "urg.triaje_completo_pendiente";
+    /// <summary>IMP-133 (Capa 9, D28): hospitalizacion cancelo o rechazo la cama; el paciente sigue en atencion en urgencias.</summary>
+    public const string IngresoDevuelto = "urg.ingreso_devuelto";
 }

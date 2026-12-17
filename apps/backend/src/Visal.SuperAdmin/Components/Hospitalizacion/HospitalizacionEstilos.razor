@@ -1,0 +1,26 @@
+@* Capa 9 Ola 3: estilos propios del mapa de camas. El resto viene de UrgenciasEstilos (urg-*). *@
+
+<style>
+    .hos-hab { border: 1px solid #e2e8f0; border-radius: 10px; background: #f8fafc; padding: 8px; }
+    .hos-hab-h { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; font-weight: 600; color: #334155; margin: 0 2px 6px; }
+    .hos-mapa { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; align-items: start; }
+    .hos-camas { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 7px; }
+    .hos-cama { background: #fff; border: 1px solid #e2e8f0; border-left: 4px solid #cbd5e1; border-radius: 8px; padding: 7px 9px; font-size: 12px; min-height: 84px; width: 100%;
+        text-align: left; display: flex; flex-direction: column; gap: 3px; color: #0f172a; }
+    .hos-cama:hover, .hos-cama:focus-visible { border-color: #2563eb; }
+    .hos-cama-h { display: flex; justify-content: space-between; gap: 6px; font-weight: 600; }
+    .hos-n1 { border-left-color: #a855f7; }
+    .hos-n2 { border-left-color: #f59e0b; }
+    .hos-n4 { border-left-color: #dc2626; }
+    .hos-libre { border-left-color: #22c55e; }
+    .hos-pie { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+    .hos-kpi { background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 6px 12px; font-size: 12.5px; color: #334155; }
+    .hos-kpi b { font-size: 15px; color: #0f172a; margin-right: 4px; }
+    .hos-filtros { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+    .hos-ley { font-size: 11.5px; color: #475569; margin-left: auto; }
+    [data-testid^="hos-"] .urg-check { font-size: 13px; }
+    .hos-no { opacity: .6; }
+    .hos-espera { font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .hos-acc { display: flex; gap: 5px; flex-wrap: wrap; justify-content: flex-end; }
+    .hos-acc .btn { white-space: nowrap; }
+</style>

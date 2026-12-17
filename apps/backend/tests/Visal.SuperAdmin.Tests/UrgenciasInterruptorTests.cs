@@ -14,7 +14,7 @@ namespace Visal.SuperAdmin.Tests;
 /// </summary>
 public sealed class UrgenciasInterruptorTests(SuperAdminFactory fx) : IClassFixture<SuperAdminFactory>
 {
-    private static readonly string[] RutasMarcadas = ["/urgencias", "/config/urgencias", "/config/ubicaciones", "/config/aprobadores-clinicos", "/config/hospitalizacion"];
+    private static readonly string[] RutasMarcadas = ["/urgencias", "/config/urgencias", "/config/ubicaciones", "/config/aprobadores-clinicos", "/config/hospitalizacion", "/hospitalizacion"];
 
     private async Task<int> AuditoriasAsync(Guid tenantId)
     {
@@ -61,6 +61,7 @@ public sealed class UrgenciasInterruptorTests(SuperAdminFactory fx) : IClassFixt
     [InlineData("/config/ubicaciones")]
     [InlineData("/config/aprobadores-clinicos")]
     [InlineData("/config/hospitalizacion")]
+    [InlineData("/hospitalizacion")]
     public async Task Apagado_la_ruta_muestra_modulo_no_habilitado(string ruta)
     {
         var (tenantId, suc) = await fx.NuevoTenantAsync();
@@ -80,6 +81,7 @@ public sealed class UrgenciasInterruptorTests(SuperAdminFactory fx) : IClassFixt
     [InlineData("/config/ubicaciones", true)]
     [InlineData("/config/aprobadores-clinicos", true)]
     [InlineData("/config/hospitalizacion", true)]
+    [InlineData("/hospitalizacion", true)]
     public async Task Solo_hospitalizacion_abre_las_paginas_compartidas(string ruta, bool abre)
     {
         var (tenantId, suc) = await fx.NuevoTenantAsync();
@@ -92,10 +94,11 @@ public sealed class UrgenciasInterruptorTests(SuperAdminFactory fx) : IClassFixt
     }
 
     /// <summary>Capa 9: Urgencias encendida no abre la configuracion de Hospitalizacion (PROD de hoy).</summary>
-    [Fact]
-    public void Con_urgencias_encendida_hospitalizacion_sigue_cerrada()
+    [Theory]
+    [InlineData(typeof(Visal.SuperAdmin.Components.Pages.CfgHospitalizacion))]
+    [InlineData(typeof(Visal.SuperAdmin.Components.Pages.Hospitalizacion))]
+    public void Con_urgencias_encendida_hospitalizacion_sigue_cerrada(Type pagina)
     {
-        var pagina = typeof(Visal.SuperAdmin.Components.Pages.CfgHospitalizacion);
         Assert.True(ModuloUrgenciasAttribute.Apagada(pagina, urgencias: true, hospitalizacion: false));
         Assert.False(ModuloUrgenciasAttribute.Apagada(pagina, urgencias: false, hospitalizacion: true));
     }

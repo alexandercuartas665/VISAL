@@ -594,32 +594,10 @@ else if (_raiz is not null)
         _ => n.ToString(),
     };
 
-    private static bool MotivoObligatorio(LocationEstado hacia) => hacia is LocationEstado.Bloqueada or LocationEstado.Mantenimiento;
+    private static bool MotivoObligatorio(LocationEstado hacia) => UbicacionAcciones.MotivoObligatorio(hacia);
 
-    /// <summary>
-    /// Acciones de estado que se pintan para un nodo: solo las que el validador permite con los permisos del usuario.
-    /// Recursos con paciente o reserva: ninguna (las gestiona el episodio). Limpieza -> Disponible exige ubicaciones.operar.
-    /// </summary>
-    private List<(LocationEstado Hacia, string Etiqueta)> Acciones(LocationDto d)
-    {
-        var r = new List<(LocationEstado, string)>();
-        if (!d.Activo || LocationTransicionValidator.TienePaciente(d.Estado)) return r;
-        foreach (var hacia in new[] { LocationEstado.Disponible, LocationEstado.Bloqueada, LocationEstado.Mantenimiento })
-        {
-            if (hacia == d.Estado) continue;
-            if (LocationTransicionValidator.Validar(d.Nivel, d.Estado, hacia, _puedeBloquear, _puedeSaltarLimpieza) is not null) continue;
-            if (d.Estado == LocationEstado.Limpieza && !_puedeOperar) continue;
-            var etiqueta = (d.Estado, hacia) switch
-            {
-                (LocationEstado.Limpieza, LocationEstado.Disponible) => "Limpieza terminada",
-                (_, LocationEstado.Disponible) => "Liberar",
-                (_, LocationEstado.Bloqueada) => "Bloquear",
-                _ => "Mantenimiento",
-            };
-            r.Add((hacia, etiqueta));
-        }
-        return r;
-    }
+    private List<(LocationEstado Hacia, string Etiqueta)> Acciones(LocationDto d) =>
+        UbicacionAcciones.De(d, _puedeOperar, _puedeBloquear, _puedeSaltarLimpieza);
 
     private async Task GuardarDetalleAsync()
     {

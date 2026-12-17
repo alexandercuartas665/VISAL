@@ -1,0 +1,172 @@
+@using Visal.Application.Episodios
+@using Visal.Application.Hospitalizacion
+@using Visal.Application.Tenancy
+@using Visal.Domain.Entities
+@using Visal.Domain.Hospitalizacion
+@using Visal.SuperAdmin.Components.Forms
+@using Visal.SuperAdmin.Components.Urgencias
+@inject ISolicitudIngresoService Svc
+@inject IEpisodioService Episodios
+
+@*
+    Capa 9 Ola 3 (wireframe M1): nueva solicitud de ingreso. Con Precarga (urgencias o un episodio sin solicitud) el paciente y
+    el origen vienen puestos. Las reglas las valida el servicio.
+*@
+
+<div class="urg-backdrop"></div>
+<div class="urg-modal urg-modal-lg" role="dialog" aria-label="Nueva solicitud de ingreso" data-testid="hos-solicitud-modal">
+    <div class="urg-mh"><h3>@(Precarga?.EpisodioOrigenNumero is { } n ? "Pedir cama - " + n : "Nueva solicitud de ingreso")</h3><button class="urg-x" @onclick="() => OnCerrar.InvokeAsync()" aria-label="Cerrar">&times;</button></div>
+    <div class="urg-mb">
+        @if (Precarga is not null) { <div class="urg-txt"><b>@Precarga.PacienteTexto</b></div> }
+        else
+        {
+            <div class="urg-campo"><span class="urg-req">Paciente</span>
+                <PacienteBuscador Pantalla="hospitalizacion.solicitud" OnSeleccionado="PacienteAsync" OnLimpiado="() => { _paciente = null; _origenes = []; }" />
+            </div>
+        }
+        <div class="urg-grid">
+            <label><span class="urg-req">Origen</span>
+                <select class="form-select form-select-sm" value="@_origen" @onchange="CambiarOrigen" disabled="@(Precarga?.EpisodioOrigenId is not null)" data-testid="hos-sol-origen">
+                    @foreach (var o in Origenes) { <option value="@o">@HospitalizacionUi.Origen(o)</option> }
+                </select>
+            </label>
+            @if (Precarga?.EpisodioOrigenId is null && HospitalizacionUi.EpisodioQueExige(_origen) is { } tipo)
+            {
+                var opciones = _origenes.Where(e => e.Tipo == tipo).ToList();
+                <label><span class="urg-req">Episodio de origen</span>
+                    <select class="form-select form-select-sm" @bind="_episodioOrigen" data-testid="hos-sol-episodio">
+                        <option value="">@(Paciente is null ? "Elige primero el paciente" : opciones.Count == 0 ? "El paciente no tiene un episodio abierto" : "Elige...")</option>
+                        @foreach (var e in opciones) { <option value="@e.Id">@e.Numero</option> }
+                    </select>
+                </label>
+            }
+            @if (_origen == SolicitudOrigen.Referencia)
+            {
+                <label><span class="urg-req">Institucion o numero de remision</span><input class="form-control form-control-sm" @bind="_referencia" maxlength="300" data-testid="hos-sol-referencia" /></label>
+            }
+            @if (_origen == SolicitudOrigen.Programado)
+            {
+                <label>Programada para<input type="datetime-local" class="form-control form-control-sm" value="@_programada" @onchange="e => _programada = e.Value?.ToString()" data-testid="hos-sol-programada" /></label>
+            }
+            <label><span class="urg-req">Prioridad</span>
+                <select class="form-select form-select-sm" @bind="_prioridad" data-testid="hos-sol-prioridad">
+                    @foreach (var p in Prioridades) { <option value="@p">@p</option> }
+                </select>
+            </label>
+            <label><span class="urg-req">Servicio solicitado</span><input class="form-control form-control-sm" @bind="_servicio" maxlength="200" placeholder="Ej: Medicina interna" data-testid="hos-sol-servicio" /></label>
+            <label>Unidad preferida
+                <select class="form-select form-select-sm" @bind="_unidad" data-testid="hos-sol-unidad">
+                    <option value="">Cualquiera</option>
+                    @foreach (var u in _unidades) { <option value="@u.Id">@u.Nombre</option> }
+                </select>
+            </label>
+            <label>Aislamiento requerido
+                <select class="form-select form-select-sm" @bind="_aislamiento" data-testid="hos-sol-aislamiento">
+                    <option value="">Ninguno</option>
+                    @foreach (var a in Enum.GetValues<LocationAislamiento>()) { <option value="@a">@a</option> }
+                </select>
+            </label>
+            <label><span class="urg-req">Solicitante</span>
+                <select class="form-select form-select-sm" @bind="_solicitante" data-testid="hos-sol-solicitante">
+                    <option value="">Elige...</option>
+                    @foreach (var p in _profesionales) { <option value="@p.Id">@p.Nombre</option> }
+                </select>
+            </label>
+        </div>
+        <label class="urg-check"><input type="checkbox" @bind="_monitor" data-testid="hos-sol-monitor" /> Necesita cama con monitor</label>
+        <label class="urg-campo">Motivo de ingreso<textarea class="form-control form-control-sm" rows="2" @bind="_motivo" maxlength="2000" data-testid="hos-sol-motivo"></textarea></label>
+        <DiagnosticoCampo @bind-Codigo="_dxCodigo" @bind-Nombre="_dxNombre" />
+        <label class="urg-campo">Nota<input class="form-control form-control-sm" @bind="_nota" maxlength="2000" /></label>
+    </div>
+    <div class="urg-mf">
+        @if (_error is not null) { <span class="urg-err" data-testid="hos-sol-error">@_error</span> }
+        <button class="btn btn-light btn-sm" @onclick="() => OnCerrar.InvokeAsync()">Cerrar</button>
+        <button class="btn btn-primary btn-sm" disabled="@_candado.EnCurso" @onclick="GuardarAsync" data-testid="hos-sol-guardar">Crear solicitud</button>
+    </div>
+</div>
+
+@code {
+    /// <param name="EpisodioOrigenId">Episodio del que viene el paciente; null si no se conoce.</param>
+    public sealed record Datos(Guid PacienteId, string PacienteTexto, SolicitudOrigen Origen, Guid? EpisodioOrigenId, string? EpisodioOrigenNumero, string? Motivo = null);
+
+    [Parameter, EditorRequired] public Guid SucursalId { get; set; }
+    [Parameter] public Guid? UnidadId { get; set; }
+    [Parameter] public Guid? ProfesionalId { get; set; }
+    [Parameter, EditorRequired] public HospitalizacionPermisos Permisos { get; set; } = default!;
+    [Parameter] public Datos? Precarga { get; set; }
+    [Parameter] public EventCallback OnCerrar { get; set; }
+    [Parameter] public EventCallback<SolicitudIngresoDto> OnGuardado { get; set; }
+
+    private static readonly SolicitudOrigen[] Origenes =
+        [SolicitudOrigen.Programado, SolicitudOrigen.Urgencias, SolicitudOrigen.Referencia, SolicitudOrigen.Quirofano, SolicitudOrigen.Uci, SolicitudOrigen.ConsultaExterna, SolicitudOrigen.Otro];
+
+    private readonly ReentradaGuard _candado = new();
+    private PacienteBuscadorDto? _paciente;
+    private IReadOnlyList<EpisodioDto> _origenes = [];
+    private IReadOnlyList<LocationDto> _unidades = [];
+    private IReadOnlyList<ProfesionalOpcionDto> _profesionales = [];
+    private SolicitudOrigen _origen = SolicitudOrigen.Programado;
+    private SolicitudPrioridad _prioridad;
+    private string _episodioOrigen = "", _unidad = "", _aislamiento = "", _solicitante = "";
+    private string? _referencia, _programada, _servicio, _motivo, _dxCodigo, _dxNombre, _nota, _error;
+    private bool _monitor;
+
+    private Guid? Paciente => Precarga?.PacienteId ?? _paciente?.Id;
+    private IEnumerable<SolicitudPrioridad> Prioridades =>
+        Enum.GetValues<SolicitudPrioridad>().Where(p => SolicitudIngresoTransicionValidator.ValidarPrioridad(_origen, p) is null);
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Precarga is { } p)
+        {
+            (_origen, _motivo) = (p.Origen, p.Motivo);
+            if (p.Origen == SolicitudOrigen.Urgencias) { _prioridad = SolicitudPrioridad.Prioritaria; }
+        }
+        _unidad = UnidadId?.ToString() ?? "";
+        try
+        {
+            _unidades = await Svc.ListarUnidadesAsync(SucursalId);
+            _profesionales = await Svc.ListarProfesionalesAsync(SucursalId);
+            _solicitante = _profesionales.FirstOrDefault(x => x.Id == ProfesionalId)?.Id.ToString() ?? "";
+            if (Precarga is { EpisodioOrigenId: null } q) { await CargarOrigenesAsync(q.PacienteId); }
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+    }
+
+    private void CambiarOrigen(ChangeEventArgs e)
+    {
+        if (!Enum.TryParse<SolicitudOrigen>(e.Value?.ToString(), out _origen)) { return; }
+        if (!Prioridades.Contains(_prioridad)) { _prioridad = SolicitudPrioridad.Prioritaria; }   // inmediata no aplica a todos los origenes
+        _episodioOrigen = "";
+    }
+
+    private Task PacienteAsync(PacienteBuscadorDto p)
+    {
+        _paciente = p;
+        _episodioOrigen = "";
+        return CargarOrigenesAsync(p.Id);
+    }
+
+    private async Task CargarOrigenesAsync(Guid paciente) =>
+        _origenes = (await Episodios.ListarPorPacienteAsync(paciente, soloAbiertos: true)).Where(e => e.SucursalId == SucursalId).ToList();
+
+    private async Task GuardarAsync()
+    {
+        _error = null;
+        if (Paciente is not Guid paciente) { _error = "Busca y elige el paciente."; return; }
+        if (!Guid.TryParse(_solicitante, out var solicitante)) { _error = "Elige el profesional que solicita."; return; }
+        if (!_candado.Entrar()) { return; }
+        try
+        {
+            var origenId = Precarga?.EpisodioOrigenId;
+            if (origenId is null && HospitalizacionUi.EpisodioQueExige(_origen) is not null && Guid.TryParse(_episodioOrigen, out var elegido)) { origenId = elegido; }
+            var s = await Svc.CrearAsync(new CrearSolicitudCmd(paciente, SucursalId, _origen, origenId,
+                _origen == SolicitudOrigen.Referencia ? UrgenciasUi.Vacio(_referencia) : null, _prioridad, _servicio ?? "", Guid.TryParse(_unidad, out var u) ? u : null,
+                Enum.TryParse<LocationAislamiento>(_aislamiento, out var a) ? a : null, _monitor, UrgenciasUi.Vacio(_motivo), _dxCodigo, _dxNombre, solicitante,
+                null, _origen == SolicitudOrigen.Programado ? UrgenciasUi.DeInput(_programada) : null, UrgenciasUi.Vacio(_nota)), Permisos);
+            await OnGuardado.InvokeAsync(s);
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+        finally { _candado.Salir(); }
+    }
+}

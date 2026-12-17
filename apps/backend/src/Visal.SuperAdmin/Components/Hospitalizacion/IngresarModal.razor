@@ -1,0 +1,94 @@
+@using Visal.Application.Episodios
+@using Visal.Application.Hospitalizacion
+@using Visal.Domain.Entities
+@using Visal.SuperAdmin.Components.Urgencias
+@inject ISolicitudIngresoService Svc
+
+@*
+    Capa 9 Ola 3 (wireframe M3): llegada del paciente a la cama. Si viene de urgencias, ese episodio se cierra en el mismo paso
+    (D28); un codigo activo alli lo impide y se avisa antes de llenar el formulario.
+*@
+
+<div class="urg-backdrop"></div>
+<div class="urg-modal urg-modal-lg" role="dialog" aria-label="Ingresar" data-testid="hos-ingresar-modal">
+    <div class="urg-mh">
+        <div><h3>Ingresar - @Solicitud.EpisodioNumero</h3><small>@Solicitud.PacienteNombre @Solicitud.PacienteDocumento - @HospitalizacionUi.EdadSexo(Solicitud.Edad, Solicitud.Sexo)</small></div>
+        <button class="urg-x" @onclick="() => OnCerrar.InvokeAsync()" aria-label="Cerrar">&times;</button>
+    </div>
+    <div class="urg-mb">
+        @if (Solicitud.CodigosOrigenActivos.Count > 0)
+        {
+            <div class="ase-alert" data-testid="hos-ingresar-codigo">El paciente tiene un codigo activo en @Solicitud.EpisodioOrigenNumero (@string.Join(", ", Solicitud.CodigosOrigenActivos)). Cierralo en urgencias antes de ingresarlo.</div>
+        }
+        else if (Solicitud.OrigenAbierto)
+        {
+            <div class="urg-aviso" data-testid="hos-ingresar-origen">El paciente sigue en @Solicitud.EpisodioOrigenNumero@(Solicitud.OrigenUbicacion is null ? "" : " (" + Solicitud.OrigenUbicacion + ")"). Al registrar el ingreso se cierra ese episodio de urgencias.</div>
+        }
+        <div class="urg-txt">Cama: <b data-testid="hos-ingresar-cama">@(Cama is null ? Solicitud.CamaAsignadaCodigo : HospitalizacionUi.Cama(Cama))</b>@(Cama is null ? " (reservada)" : "")</div>
+        <div class="urg-grid">
+            <label>Hora de llegada (vacio = ahora)<input type="datetime-local" class="form-control form-control-sm" value="@_llegada" @onchange="e => _llegada = e.Value?.ToString()" data-testid="hos-ing-llegada" /></label>
+            @if (!string.IsNullOrWhiteSpace(_llegada))
+            {
+                <label><span class="urg-req">Motivo del registro tardio</span><input class="form-control form-control-sm" @bind="_llegadaMotivo" maxlength="1000" data-testid="hos-ing-llegada-motivo" /></label>
+            }
+            <label><span class="urg-req">Servicio tratante</span><input class="form-control form-control-sm" @bind="_servicio" maxlength="200" data-testid="hos-ing-servicio" /></label>
+            <label><span class="urg-req">Medico tratante</span>
+                <select class="form-select form-select-sm" @bind="_medico" data-testid="hos-ing-medico"><option value="">Elige...</option>@foreach (var p in _profesionales) { <option value="@p.Id">@p.Nombre</option> }</select>
+            </label>
+            <label>Enfermera jefe
+                <select class="form-select form-select-sm" @bind="_enfermera" data-testid="hos-ing-enfermera"><option value="">Sin asignar</option>@foreach (var p in _profesionales) { <option value="@p.Id">@p.Nombre</option> }</select>
+            </label>
+            <label>Aislamiento
+                <select class="form-select form-select-sm" @bind="_aislamiento" data-testid="hos-ing-aislamiento"><option value="">Ninguno</option>@foreach (var a in Enum.GetValues<LocationAislamiento>()) { <option value="@a">@a</option> }</select>
+            </label>
+            @if (_aislamiento.Length > 0) { <label>Motivo del aislamiento<input class="form-control form-control-sm" @bind="_aislamientoMotivo" maxlength="500" /></label> }
+        </div>
+        <DiagnosticoCampo Etiqueta="Diagnostico de ingreso" @bind-Codigo="_dxCodigo" @bind-Nombre="_dxNombre" />
+        <DatosIngresoCampos Datos="_datos" />
+    </div>
+    <div class="urg-mf">
+        @if (_error is not null) { <span class="urg-err" data-testid="hos-ing-error">@_error</span> }
+        <button class="btn btn-light btn-sm" @onclick="() => OnCerrar.InvokeAsync()">Cerrar</button>
+        <button class="btn btn-primary btn-sm" disabled="@(_candado.EnCurso || Solicitud.CodigosOrigenActivos.Count > 0)" @onclick="GuardarAsync" data-testid="hos-ing-guardar">Registrar ingreso</button>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public SolicitudIngresoDto Solicitud { get; set; } = default!;
+    /// <summary>Cama elegida para un ingreso sin reserva; null = la reservada.</summary>
+    [Parameter] public LocationDto? Cama { get; set; }
+    [Parameter, EditorRequired] public HospitalizacionPermisos Permisos { get; set; } = default!;
+    [Parameter] public EventCallback OnCerrar { get; set; }
+    [Parameter] public EventCallback<Guid> OnIngresado { get; set; }
+
+    private readonly ReentradaGuard _candado = new();
+    private readonly DatosIngresoCampos.Modelo _datos = new();
+    private IReadOnlyList<ProfesionalOpcionDto> _profesionales = [];
+    private string _medico = "", _enfermera = "", _aislamiento = "";
+    private string? _llegada, _llegadaMotivo, _servicio, _aislamientoMotivo, _dxCodigo, _dxNombre, _error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        (_servicio, _aislamiento) = (Solicitud.ServicioSolicitado, Solicitud.AislamientoRequerido?.ToString() ?? "");
+        (_dxCodigo, _dxNombre) = (Solicitud.DiagnosticoCodigo, Solicitud.DiagnosticoNombre);
+        try { _profesionales = await Svc.ListarProfesionalesAsync(Solicitud.SucursalId); }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+    }
+
+    private async Task GuardarAsync()
+    {
+        _error = null;
+        if (!Guid.TryParse(_medico, out var medico)) { _error = "Elige el medico tratante."; return; }
+        if (!_candado.Entrar()) { return; }
+        try
+        {
+            var id = await Svc.IngresarAsync(new IngresarCmd(Solicitud.Id, Cama?.Id, UrgenciasUi.DeInput(_llegada), _servicio ?? "", medico, Guid.TryParse(_enfermera, out var enf) ? enf : null,
+                _dxCodigo, _dxNombre, Enum.TryParse<LocationAislamiento>(_aislamiento, out var a) ? a : null, UrgenciasUi.Vacio(_aislamientoMotivo),
+                _datos.Acompanante, _datos.RiesgoFuga, _datos.Nombre, _datos.Parentesco, _datos.Telefono, _datos.Autorizacion, _datos.Dias, _datos.VenceEn, _datos.Observaciones,
+                UrgenciasUi.Vacio(_llegadaMotivo)), Permisos);
+            await OnIngresado.InvokeAsync(id);
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+        finally { _candado.Salir(); }
+    }
+}

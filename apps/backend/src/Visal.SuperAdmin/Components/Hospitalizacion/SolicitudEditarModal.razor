@@ -1,0 +1,86 @@
+@using Visal.Application.Episodios
+@using Visal.Application.Hospitalizacion
+@using Visal.Domain.Entities
+@using Visal.Domain.Hospitalizacion
+@using Visal.SuperAdmin.Components.Urgencias
+@inject ISolicitudIngresoService Svc
+
+@* Capa 9 Ola 3 (D24): prioridad y, mientras esta pendiente, requisitos de la solicitud. Siempre con nota. *@
+
+<div class="urg-backdrop"></div>
+<div class="urg-modal" role="dialog" aria-label="Editar solicitud" data-testid="hos-editar-modal">
+    <div class="urg-mh"><div><h3>Editar solicitud</h3><small>@HospitalizacionUi.TextoSolicitud(Solicitud)</small></div><button class="urg-x" @onclick="() => OnCerrar.InvokeAsync()" aria-label="Cerrar">&times;</button></div>
+    <div class="urg-mb">
+        <div class="urg-grid">
+            <label>Prioridad
+                <select class="form-select form-select-sm" @bind="_prioridad" data-testid="hos-editar-prioridad">
+                    @foreach (var p in Enum.GetValues<SolicitudPrioridad>().Where(p => SolicitudIngresoTransicionValidator.ValidarPrioridad(Solicitud.Origen, p) is null)) { <option value="@p">@p</option> }
+                </select>
+            </label>
+            @if (Pendiente)
+            {
+                <label><span class="urg-req">Servicio solicitado</span><input class="form-control form-control-sm" @bind="_servicio" maxlength="200" data-testid="hos-editar-servicio" /></label>
+                <label>Unidad preferida
+                    <select class="form-select form-select-sm" @bind="_unidad"><option value="">Cualquiera</option>@foreach (var u in _unidades) { <option value="@u.Id">@u.Nombre</option> }</select>
+                </label>
+                <label>Aislamiento requerido
+                    <select class="form-select form-select-sm" @bind="_aislamiento" data-testid="hos-editar-aislamiento"><option value="">Ninguno</option>@foreach (var a in Enum.GetValues<LocationAislamiento>()) { <option value="@a">@a</option> }</select>
+                </label>
+            }
+        </div>
+        @if (Pendiente) { <label class="urg-check"><input type="checkbox" @bind="_monitor" /> Necesita cama con monitor</label> }
+        else { <div class="text-muted">La cama ya esta reservada: para cambiar los requisitos, libera primero la reserva.</div> }
+        <label class="urg-campo"><span class="urg-req">Nota del cambio</span><textarea class="form-control form-control-sm" rows="2" @bind="_nota" maxlength="1000" data-testid="hos-editar-nota"></textarea></label>
+    </div>
+    <div class="urg-mf">
+        @if (_error is not null) { <span class="urg-err" data-testid="hos-editar-error">@_error</span> }
+        <button class="btn btn-light btn-sm" @onclick="() => OnCerrar.InvokeAsync()">Cerrar</button>
+        <button class="btn btn-primary btn-sm" disabled="@_candado.EnCurso" @onclick="GuardarAsync" data-testid="hos-editar-guardar">Guardar cambios</button>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public SolicitudIngresoDto Solicitud { get; set; } = default!;
+    [Parameter, EditorRequired] public HospitalizacionPermisos Permisos { get; set; } = default!;
+    [Parameter] public EventCallback OnCerrar { get; set; }
+    [Parameter] public EventCallback OnGuardado { get; set; }
+
+    private readonly ReentradaGuard _candado = new();
+    private IReadOnlyList<LocationDto> _unidades = [];
+    private SolicitudIngresoDto _s = default!;
+    private SolicitudPrioridad _prioridad;
+    private string? _servicio, _nota, _error;
+    private string _unidad = "", _aislamiento = "";
+    private bool _monitor;
+
+    private bool Pendiente => _s.Estado == SolicitudEstado.Pendiente;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _s = Solicitud;
+        (_prioridad, _servicio, _monitor) = (_s.Prioridad, _s.ServicioSolicitado, _s.RequiereMonitoreo);
+        (_unidad, _aislamiento) = (_s.UnidadSolicitadaId?.ToString() ?? "", _s.AislamientoRequerido?.ToString() ?? "");
+        try { _unidades = await Svc.ListarUnidadesAsync(_s.SucursalId); }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+    }
+
+    private async Task GuardarAsync()
+    {
+        _error = null;
+        Guid? unidad = Guid.TryParse(_unidad, out var u) ? u : null;
+        LocationAislamiento? aislamiento = Enum.TryParse<LocationAislamiento>(_aislamiento, out var a) ? a : null;
+        var requisitos = Pendiente && ((_servicio ?? "").Trim() != _s.ServicioSolicitado || unidad != _s.UnidadSolicitadaId
+            || aislamiento != _s.AislamientoRequerido || _monitor != _s.RequiereMonitoreo);
+        if (!requisitos && _prioridad == _s.Prioridad) { _error = "No hay cambios para guardar."; return; }
+        if (!_candado.Entrar()) { return; }
+        try
+        {
+            // Son dos acciones: si la segunda falla, _s ya refleja la primera y al reintentar no se repite.
+            if (requisitos) { _s = await Svc.ActualizarRequisitosAsync(new ActualizarRequisitosCmd(_s.Id, _servicio ?? "", unidad, aislamiento, _monitor, _nota ?? ""), Permisos); }
+            if (_prioridad != _s.Prioridad) { _s = await Svc.CambiarPrioridadAsync(_s.Id, _prioridad, _nota ?? "", Permisos); }
+            await OnGuardado.InvokeAsync();
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+        finally { _candado.Salir(); }
+    }
+}

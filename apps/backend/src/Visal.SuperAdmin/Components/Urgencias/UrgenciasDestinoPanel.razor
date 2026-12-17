@@ -2,6 +2,7 @@
 @using Visal.Application.Urgencias
 @using Visal.Domain.Entities
 @inject IUrgenciasEpisodioService Urg
+@inject Visal.Application.Hospitalizacion.IHospitalizacionFeature Hospitalizacion
 
 @*
     Capa 8 Ola 6B (doc 4 seccion 3 CerrarAsync, wireframe M3.8 Destino; alcance aprobado con G1-G18, veredicto 6A).
@@ -15,6 +16,8 @@
     - Cerrado: resumen del egreso en solo lectura (G18).
     - R-fix R07.5 y D50 (cerrado por fallecimiento): comunicacion a la familia y entrega del cuerpo (urgencias.atender);
       nombres y documentos de quien recibe solo con ese permiso (llegan null en el DTO sin el). O-R-7: quien registro.
+    - IMP-133 (Capa 9 Ola 3): con Hospitalizacion encendida, pedir cama y revertir la decision; si el paciente egresa de otra forma
+      mientras espera, se avisa antes de confirmar que la solicitud se cancela.
     Los mensajes de los servicios se muestran tal cual.
 *@
 
@@ -22,6 +25,11 @@
     var eg = Episodio.Egreso;
     var cerrado = Terminal;
     var sensibles = Permisos.VerCasosSensibles;
+}
+
+@if (Hospitalizacion.Habilitado && Episodio.Episodio.Estado != EpisodioEstado.Planned && (!cerrado || Episodio.Episodio.TipoEgreso == EpisodioTipoEgreso.Hospitalizacion))
+{
+    <Visal.SuperAdmin.Components.Hospitalizacion.PedirCamaSeccion Episodio="Episodio" ProfesionalId="ProfesionalId" OnCambio="OnCambio" />
 }
 
 @if (Episodio.Episodio.Estado == EpisodioEstado.Planned)
@@ -256,9 +264,12 @@ else if (cerrado)
                 </label>
             </div>
             @* R-fix O-R-3: solo se remite a observacion si la sede tiene unidad de observacion. *@
+            @if (Hospitalizacion.Habilitado) { <small class="text-muted" data-testid="urg-destino-hospitalizar">Para hospitalizar al paciente usa "Pedir cama": no se registra como egreso.</small> }
+            else {
             <small class="text-muted" data-testid="urg-destino-sin-hijo">@(_boxesObs.Count > 0
                 ? "El traspaso a hospitalizacion con episodio propio aun no esta disponible; para observar al paciente usa \"Pasar a observacion\" (mismo episodio)."
                 : "El traspaso a hospitalizacion con episodio propio aun no esta disponible.")</small>
+            }
             @if (!_confirmando)
             {
                 <div style="display:flex; justify-content:flex-end; margin-top:8px">
@@ -270,6 +281,7 @@ else if (cerrado)
                 <div class="urg-aviso" style="margin-top:8px" data-testid="urg-destino-confirmacion">
                     <b>@UrgenciasUi.TipoEgreso(Tipo)</b>@(string.IsNullOrWhiteSpace(_destino) || Tipo is not EpisodioTipoEgreso t2 || !UrgenciasUi.PideDestino(t2) ? "" : " a " + _destino.Trim())
                     - @(string.IsNullOrWhiteSpace(_fin) ? "hora: ahora" : "hora: " + _fin.Replace("T", " "))
+                    @if (Episodio.EsperaCama is not null) { <div data-testid="urg-destino-cancela-cama">El paciente espera una cama de hospitalizacion: con este egreso la solicitud se cancela y la cama reservada queda libre.</div> }
                     @if (Tipo == EpisodioTipoEgreso.AltaVoluntaria && !Guid.TryParse(_docResp, out _)) { <div>Sin documento de responsabilidad firmado.</div> }
                     @if (eg?.Pendientes.Contains("hcAbierta") == true && Tipo != EpisodioTipoEgreso.AltaMedica) { <div>Queda una historia clinica abierta del episodio.</div> }
                     @if (Codigos.Count > 0 && Tipo is EpisodioTipoEgreso.Fuga or EpisodioTipoEgreso.Abandono) { <div>Los codigos activos se cancelan con el egreso.</div> }

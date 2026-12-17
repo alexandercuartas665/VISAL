@@ -1,0 +1,248 @@
+@using Microsoft.AspNetCore.Components.Authorization
+@using Visal.Application.Episodios
+@using Visal.Application.Hospitalizacion
+@using Visal.Application.Plataforma.Acceso
+@using Visal.Application.Tenancy
+@using Visal.Application.Urgencias
+@using Visal.Domain.Entities
+@using Visal.SuperAdmin.Components.Urgencias
+@inject IHospitalizacionService Svc
+@inject ISolicitudIngresoService Solicitudes
+@inject IEpisodioUbicacionService Ubicaciones
+@inject IHospitalizacionAccesoClinicoService AccesoClinico
+
+@*
+    Capa 9 Ola 3 (wireframes M4 Resumen y M4.2 Ubicacion): ficha del episodio hospitalario. Recibir, verificar brazalete y editar
+    datos con hospitalizacion.ingresar. Al abrir se evalua el control de acceso de la Capa 20: sin el no se muestran los datos del
+    ingreso y se ofrece el acceso de emergencia. Plan de cuidados, traslado, interconsultas y egreso llegan en las olas siguientes.
+*@
+
+<div class="urg-backdrop"></div>
+<div class="urg-modal urg-modal-lg" role="dialog" aria-label="Episodio de hospitalizacion" data-testid="hos-episodio-modal">
+    <div class="urg-mh">
+        @if (_d is null) { <h3>Episodio de hospitalizacion</h3> }
+        else
+        {
+            <div>
+                <h3><span class="urg-num" data-testid="hos-ep-numero">@_d.Episodio.Numero</span> - @_d.PacienteNombre
+                    @if (_d.Episodio.EsNn) { <span class="urg-chip urg-chip-nn">NN</span> }
+                    @if (_d.Ingreso?.AislamientoRequerido is { } ais) { <text>&nbsp;</text><span class="urg-chip urg-chip-nn">aislamiento @ais.ToString().ToLowerInvariant()</span> }
+                    @if (_d.EstanciaProlongada) { <span class="urg-chip urg-sev-1">estancia prolongada</span> }</h3>
+                <small><span data-testid="hos-ep-estado">@HospitalizacionUi.Estado(_d.Episodio.Estado)</span>
+                    @if (_d.CamaCodigo is not null) { <text>&nbsp;- cama @_d.CamaCodigo@(_d.CamaEsReserva ? " (reservada)" : "") - @_d.UnidadNombre</text> }
+                    @if (_d.IngresadaEn is { } ing) { <text>&nbsp;- ingreso @UrgenciasUi.FechaHora(ing) - <span data-testid="hos-ep-dias">@_d.DiasEstancia</span> dia(s)</text> }</small>
+            </div>
+        }
+        <button class="urg-x" @onclick="() => OnCerrar.InvokeAsync()" aria-label="Cerrar">&times;</button>
+    </div>
+    <div class="urg-mtabs">
+        <button class="urg-tab @(_tab == "resumen" ? "sel" : "")" @onclick='() => _tab = "resumen"' data-testid="hos-ep-tab-resumen">Resumen</button>
+        <button class="urg-tab @(_tab == "ubicacion" ? "sel" : "")" @onclick="AbrirUbicacionAsync" data-testid="hos-ep-tab-ubicacion">Ubicacion</button>
+    </div>
+    <div class="urg-mb">
+        @if (_error is not null) { <div class="ase-alert" data-testid="hos-ep-error">@_error</div> }
+        @if (_ok is not null) { <div class="urg-ok" data-testid="hos-ep-ok">@_ok</div> }
+        @if (_d is null) { <div>@(_cargando ? "Cargando..." : "El episodio no existe o no es de hospitalizacion.")</div> }
+        else if (_tab == "ubicacion")
+        {
+            @if (_historial.Count == 0) { <div class="text-muted">El paciente todavia no tiene cama.</div> }
+            else
+            {
+                <table class="table table-sm urg-tbl" data-testid="hos-ep-historial">
+                    <thead><tr><th>Desde</th><th>Hasta</th><th>Cama</th><th>Unidad</th><th>Motivo</th><th>Nota</th></tr></thead>
+                    <tbody>
+                        @foreach (var u in _historial)
+                        {
+                            <tr @key="u.Id"><td>@UrgenciasUi.FechaHora(u.Desde)</td><td>@UrgenciasUi.FechaHora(u.Hasta)</td><td>@u.LocationCodigo</td><td>@u.UnidadNombre</td><td>@(u.EsReserva ? "Reserva" : UrgenciasUi.Motivo(u.Motivo))</td><td>@u.Nota</td></tr>
+                        }
+                    </tbody>
+                </table>
+            }
+            <EpisodioTimeline EpisodioId="_d.Episodio.Id" Etiquetas="HospitalizacionUi.EtiquetasTimeline" @key="_version" />
+        }
+        else
+        {
+            @if (_d.Episodio.Estado == EpisodioEstado.Arrived && Permisos.Ingresar)
+            {
+                <div class="urg-sec" data-testid="hos-ep-recibir">
+                    <div class="urg-sec-t">Recibir al paciente</div>
+                    <div class="urg-grid" style="align-items:end">
+                        <label><span class="urg-req">Enfermera que recibe</span>
+                            <select class="form-select form-select-sm" @bind="_enfermera" data-testid="hos-ep-enfermera"><option value="">Elige...</option>@foreach (var p in _profesionales) { <option value="@p.Id">@p.Nombre</option> }</select>
+                        </label>
+                        <label>Nota<input class="form-control form-control-sm" @bind="_nota" maxlength="1000" /></label>
+                        <div><button class="btn btn-primary btn-sm" disabled="@_candado.EnCurso" @onclick="RecibirAsync" data-testid="hos-ep-recibir-ok">Recibir paciente</button></div>
+                    </div>
+                </div>
+            }
+            <div class="urg-sec">
+                <dl class="urg-dl">
+                    <dt>Paciente</dt><dd>@_d.PacienteNombre @_d.TipoDocumento @_d.NumeroDocumento @HospitalizacionUi.EdadSexo(_d.Edad, _d.Sexo)@(_d.AseguradoraNombre is null ? "" : " - " + _d.AseguradoraNombre)</dd>
+                    <dt>Viene de</dt>
+                    <dd>@(_d.Origen is { } o ? HospitalizacionUi.Origen(o) : "-")
+                        @if (_d.EpisodioPadreNumero is not null)
+                        {
+                            @if (_d.EpisodioPadreTipo == EpisodioTipo.Urgencias && OnAbrirOrigen.HasDelegate)
+                            {
+                                <button class="btn btn-link btn-sm p-0 urg-num" @onclick="() => OnAbrirOrigen.InvokeAsync(_d.EpisodioPadreId!.Value)" data-testid="hos-ep-origen">@_d.EpisodioPadreNumero</button>
+                            }
+                            else { <span class="urg-num">@_d.EpisodioPadreNumero</span> }
+                        }
+                        @_d.ReferenciaExterna</dd>
+                    <dt>Solicitado</dt><dd>@UrgenciasUi.FechaHora(_d.SolicitadaEn)@(_d.SolicitudEstado is { } se ? " - " + HospitalizacionUi.Estado(se) : "")</dd>
+                    @if (_d.Ingreso is { } i0)
+                    {
+                        <dt>Servicio tratante</dt><dd>@i0.ServicioTratante</dd>
+                        <dt>Medico tratante</dt><dd>@_d.MedicoTratanteNombre</dd>
+                        <dt>Enfermera jefe</dt><dd>@(_d.EnfermeraJefeNombre ?? "-")</dd>
+                        <dt>Brazalete</dt>
+                        <dd data-testid="hos-ep-brazalete">@if (i0.BrazaleteVerificado) { <text>Verificado @UrgenciasUi.FechaHora(i0.BrazaleteVerificadoEn)@UrgenciasUi.Por(i0.BrazaleteVerificadoPorNombre)</text> }
+                            else { <text>Sin verificar </text>@if (Permisos.Ingresar && !Terminal) { <button class="btn btn-outline-primary btn-sm" disabled="@_candado.EnCurso" @onclick="BrazaleteAsync" data-testid="hos-ep-brazalete-ok">Verificar brazalete</button> } }</dd>
+                    }
+                </dl>
+            </div>
+            @if (_acceso is not { Permitido: true })
+            {
+                <div class="urg-sec" data-testid="hos-ep-acceso-bloqueado">
+                    <div class="ase-alert">@(_acceso?.Mensaje ?? (_acceso is null ? "No se pudo verificar el acceso clinico a este paciente." : ClinicalAccessGuard.MensajeRequiere))</div>
+                    @if (_acceso is { Resultado: AccesoClinicoResultado.RequiereAccesoEmergencia })
+                    {
+                        @if (_puedeEmergencia) { <button class="btn btn-outline-danger btn-sm" @onclick="() => _emergencia = true" data-testid="hos-ep-emergencia">Acceso de emergencia</button> }
+                        else { <small class="text-muted">No tienes el permiso "Solicitar acceso de emergencia". Pidelo al administrador de la entidad.</small> }
+                    }
+                </div>
+            }
+            else if (_d.Ingreso is { } i)
+            {
+                <div class="urg-sec" data-testid="hos-ep-ingreso">
+                    <div class="urg-sec-t"><span>Datos del ingreso</span>
+                        @if (Permisos.Ingresar && Permisos.VerNombre && !Terminal && _datos is null) { <button class="btn btn-outline-secondary btn-sm" @onclick="() => _datos = DatosIngresoCampos.Modelo.De(i)" data-testid="hos-ep-editar">Editar datos</button> }</div>
+                    @if (_datos is not null)
+                    {
+                        <DatosIngresoCampos Datos="_datos" />
+                        <div class="hos-acc" style="margin-top:8px">
+                            <button class="btn btn-light btn-sm" @onclick="() => _datos = null">Descartar</button>
+                            <button class="btn btn-primary btn-sm" disabled="@_candado.EnCurso" @onclick="GuardarDatosAsync" data-testid="hos-ep-editar-ok">Guardar datos</button>
+                        </div>
+                    }
+                    else
+                    {
+                        <dl class="urg-dl">
+                            <dt>Diagnostico de ingreso</dt><dd>@(i.DiagnosticoIngresoCodigo is null ? "-" : $"{i.DiagnosticoIngresoCodigo} - {i.DiagnosticoIngresoNombre}")</dd>
+                            <dt>Aislamiento</dt><dd>@HospitalizacionUi.Aislamiento(i.AislamientoRequerido)@(i.AislamientoMotivo is null ? "" : " - " + i.AislamientoMotivo)</dd>
+                            <dt>Riesgos</dt><dd>@Riesgos(i)</dd>
+                            <dt>Acompanante</dt><dd>@(i.AcompananteNombre is null ? "-" : string.Join(" - ", new[] { i.AcompananteNombre, i.AcompananteParentesco, i.AcompananteTelefono }.Where(x => x is not null)))@(i.RequiereAcompanantePermanente ? " (permanente)" : "")</dd>
+                            <dt>Autorizacion</dt><dd>@(i.AutorizacionNumero ?? "-")@(i.DiasAutorizados is int dias ? $" - {dias} dia(s)" : "")@(i.AutorizacionVenceEn is { } v ? " - vence " + UrgenciasUi.ABogota(v).ToString("yyyy-MM-dd") : "")</dd>
+                            <dt>Observaciones</dt><dd>@(i.Observaciones ?? "-")</dd>
+                        </dl>
+                    }
+                </div>
+            }
+        }
+    </div>
+</div>
+
+@if (_d is not null && _acceso is not null)
+{
+    <AccesoEmergenciaModal Visible="_emergencia" EpisodioId="_d.Episodio.Id" SinRelacion="@(!_acceso.TieneRelacionAsistencial)"
+                           Paciente="@(new PacienteBuscadorDto(_acceso.PacienteId, _d.TipoDocumento ?? "", _d.NumeroDocumento ?? "", _d.PacienteNombre, null, true))"
+                           OnSolicitado="_ => EvaluarAccesoAsync()" OnCerrar="() => _emergencia = false" />
+}
+
+@code {
+    [Parameter, EditorRequired] public Guid EpisodioId { get; set; }
+    [Parameter, EditorRequired] public HospitalizacionPermisos Permisos { get; set; } = default!;
+    [Parameter] public Guid? ProfesionalId { get; set; }
+    [Parameter] public EventCallback OnCerrar { get; set; }
+    [Parameter] public EventCallback OnCambio { get; set; }
+    /// <summary>Abre el episodio de urgencias del que viene (D26). Sin delegado se muestra solo el numero.</summary>
+    [Parameter] public EventCallback<Guid> OnAbrirOrigen { get; set; }
+    [CascadingParameter] private Task<AuthenticationState>? AuthState { get; set; }
+
+    private readonly ReentradaGuard _candado = new();
+    private HospitalizacionEpisodioDto? _d;
+    private UrgenciasAccesoClinicoDto? _acceso;
+    private IReadOnlyList<ProfesionalOpcionDto> _profesionales = [];
+    private IReadOnlyList<EpisodioUbicacionDto> _historial = [];
+    private DatosIngresoCampos.Modelo? _datos;
+    private string _tab = "resumen", _enfermera = "";
+    private string? _nota, _error, _ok;
+    private bool _cargando = true, _puedeEmergencia, _emergencia;
+    private int _version;
+    private Guid? _cargado;
+
+    private bool Terminal => _d?.Episodio.Estado is EpisodioEstado.Finished or EpisodioEstado.Cancelled or EpisodioEstado.EnteredInError;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_cargado == EpisodioId) { return; }
+        _cargado = EpisodioId;
+        (_tab, _datos, _error, _ok) = ("resumen", null, null, null);
+        try
+        {
+            _d = await Svc.GetAsync(EpisodioId, Permisos);
+            if (_d is null) { return; }
+            await EvaluarAccesoAsync();
+            if (Permisos.Ingresar && _d.Episodio.Estado == EpisodioEstado.Arrived)
+            {
+                _profesionales = await Solicitudes.ListarProfesionalesAsync(_d.Episodio.SucursalId);
+                _enfermera = (_profesionales.FirstOrDefault(p => p.Id == ProfesionalId) ?? _profesionales.FirstOrDefault(p => p.Id == _d.EnfermeraJefeProfesionalId))?.Id.ToString() ?? "";
+            }
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+        finally { _cargando = false; }
+    }
+
+    private async Task EvaluarAccesoAsync()
+    {
+        (_acceso, _emergencia) = (null, false);
+        if (AuthState is not null) { _puedeEmergencia = PlataformaPermisos.Desde((await AuthState).User).AccesoEmergenciaSolicitar; }
+        try { _acceso = await AccesoClinico.AbrirEpisodioAsync(EpisodioId); }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+    }
+
+    private async Task AbrirUbicacionAsync()
+    {
+        _tab = "ubicacion";
+        _version++;
+        try { _historial = await Ubicaciones.ListarHistorialAsync(EpisodioId); }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+    }
+
+    private static string Riesgos(HospitalizacionIngresoDto i)
+    {
+        var r = string.Join(", ", new[] { i.RiesgoCaidas ? "caidas" : null, i.RiesgoUlceras ? "ulceras por presion" : null, i.RiesgoFuga ? "fuga" : null }.Where(x => x is not null));
+        return r.Length == 0 ? "Ninguno registrado" : r;
+    }
+
+    private async Task Ejecutar(Func<Task<HospitalizacionEpisodioDto>> accion, string ok)
+    {
+        if (!_candado.Entrar()) { return; }
+        (_error, _ok) = (null, null);
+        try
+        {
+            _d = await accion();
+            _ok = ok;
+            await OnCambio.InvokeAsync();
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+        finally { _candado.Salir(); }
+    }
+
+    private Task BrazaleteAsync() => Ejecutar(() => Svc.VerificarBrazaleteAsync(EpisodioId, Permisos), "Brazalete verificado.");
+
+    private Task RecibirAsync()
+    {
+        if (!Guid.TryParse(_enfermera, out var enfermera)) { (_ok, _error) = (null, "Elige la enfermera que recibe."); return Task.CompletedTask; }
+        return Ejecutar(() => Svc.RecibirAsync(new RecibirCmd(EpisodioId, enfermera, UrgenciasUi.Vacio(_nota)), Permisos), "Paciente recibido.");
+    }
+
+    private Task GuardarDatosAsync() => Ejecutar(async () =>
+    {
+        var d = _datos!;
+        var r = await Svc.ActualizarDatosIngresoAsync(new ActualizarDatosIngresoCmd(EpisodioId, d.Nombre, d.Parentesco, d.Telefono, d.Acompanante, d.RiesgoFuga,
+            d.Autorizacion, d.Dias, d.VenceEn, d.Observaciones), Permisos);
+        _datos = null;
+        return r;
+    }, "Datos actualizados.");
+}

@@ -79,6 +79,8 @@ public static class NavMenuCatalog
         // Capa 8 Ola 3B (IMP-13, ampliacion B8): tablero y episodios de urgencias. Grupo nuevo; para los tenants con menu
         // personalizado NavMenuConfigService lo crea solo al encontrar el item fuera de su config guardada.
         new("urgencias", "Urgencias", "urgencias", "corazon", "urgencias", "Operacion Hospitalaria"),
+        // Capa 9 Ola 3 (IMP-133): mapa de camas, solicitudes y lista. Solo con el interruptor de Hospitalizacion encendido.
+        new("hospitalizacion", "Hospitalizacion", "hospitalizacion", "edificio", "hospitalizacion", "Operacion Hospitalaria", ExactMatch: true),
 
         // ===== Interoperabilidad =====
         new("interoperabilidad-rda", "Consola RDA", "interoperabilidad/rda", "rda", "interoperabilidad.rda", "Interoperabilidad"),

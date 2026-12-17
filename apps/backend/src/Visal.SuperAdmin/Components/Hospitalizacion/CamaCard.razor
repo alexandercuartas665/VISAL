@@ -1,0 +1,56 @@
+@using Visal.Application.Hospitalizacion
+@using Visal.Domain.Entities
+@using Visal.Domain.Episodios
+@using Visal.SuperAdmin.Components.Urgencias
+
+@* Capa 9 Ola 3 (wireframe C0): una cama. No llama servicios: todo llega del padre. *@
+
+<button type="button" class="hos-cama @Clase" @onclick="() => OnClick.InvokeAsync(Cama)" title="@Cama.Cama.EstadoMotivo" data-testid="hos-cama" data-cama="@Cama.Cama.Codigo"
+        data-estado="@Cama.Cama.Estado">
+    <span class="hos-cama-h">
+        <span>@HospitalizacionUi.Cama(Cama.Cama) @HospitalizacionUi.Simbolo(Cama.Cama.Estado)</span>
+        <span class="urg-chip">@LocationTransicionValidator.Nombre(Cama.Cama.Estado)</span>
+    </span>
+    @if (Cama.Reserva is { } r)
+    {
+        <span class="urg-card-num">@r.EpisodioNumero</span>
+        <span class="urg-card-nom">@r.PacienteNombre</span>
+        <span>@HospitalizacionUi.EdadSexo(r.Edad, r.Sexo)@(r.OrigenAbierto ? " - viene de " + r.EpisodioOrigenNumero : "")</span>
+        <span class="text-muted">reservada hace @UrgenciasUi.Transcurrido(r.CamaAsignadaEn, Ahora)@UrgenciasUi.Por(r.CamaAsignadaPorNombre)</span>
+    }
+    else if (Cama.Ocupante is { } o)
+    {
+        <span class="urg-card-num">@o.Episodio.Numero</span>
+        <span class="urg-card-nom">@(MostrarNombre ? o.PacienteNombre : o.PacienteIniciales)</span>
+        <span>@HospitalizacionUi.EdadSexo(o.Edad, o.Sexo) - @o.DiasEstancia d@(o.Ingreso is null ? "" : " - " + o.Ingreso.ServicioTratante)</span>
+        @if (o.MedicoTratanteNombre is not null) { <span class="text-muted">Dr(a). @o.MedicoTratanteNombre</span> }
+        <span class="hos-acc" style="justify-content:flex-start">
+            @if (o.Episodio.Estado == EpisodioEstado.Arrived) { <span class="urg-chip urg-chip-alerta">sin recibir</span> }
+            @if (o.Ingreso?.AislamientoRequerido is { } a) { <span class="urg-chip urg-chip-nn">aislamiento @a.ToString().ToLowerInvariant()</span> }
+            @if (o.Ingreso?.RiesgoCaidas == true) { <span class="urg-chip">riesgo de caidas</span> }
+            @if (o.Ingreso?.RiesgoFuga == true) { <span class="urg-chip urg-chip-alerta">riesgo de fuga</span> }
+            @if (o.EstanciaProlongada) { <span class="urg-chip urg-sev-1">estancia prolongada</span> }
+            @if (o.HijoCriticoNumero is not null) { <span class="urg-chip">en @o.HijoCriticoNumero</span> }
+        </span>
+    }
+    else if (Cama.Cama.Estado != LocationEstado.Disponible)
+    {
+        <span class="text-muted">hace @UrgenciasUi.Transcurrido(Cama.Cama.EstadoDesde, Ahora)@(string.IsNullOrWhiteSpace(Cama.Cama.EstadoMotivo) ? "" : " - " + Cama.Cama.EstadoMotivo)</span>
+    }
+    @if (Cama.TieneMonitor || Cama.Cama.EsContingencia)
+    {
+        <span>
+            @if (Cama.TieneMonitor) { <span class="urg-chip">monitor</span> }
+            @if (Cama.Cama.EsContingencia) { <span class="urg-chip urg-chip-alerta">contingencia</span> }
+        </span>
+    }
+</button>
+
+@code {
+    [Parameter, EditorRequired] public CamaMapaDto Cama { get; set; } = default!;
+    [Parameter] public bool MostrarNombre { get; set; }
+    [Parameter] public DateTimeOffset Ahora { get; set; }
+    [Parameter] public EventCallback<CamaMapaDto> OnClick { get; set; }
+
+    private string Clase => Cama.NivelRealce > 0 ? "hos-n" + Cama.NivelRealce : Cama.Cama.Estado == LocationEstado.Disponible ? "hos-libre" : "";
+}

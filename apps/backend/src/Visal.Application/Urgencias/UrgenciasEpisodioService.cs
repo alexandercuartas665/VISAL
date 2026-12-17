@@ -28,7 +28,8 @@ public sealed partial class UrgenciasEpisodioService(
     IAlertaClinicaService alertas,
     IUrgenciasPolicyService politicas,
     IEnumerable<IUrgenciasEgresoListener>? egresoListeners = null,
-    ILogger<UrgenciasEpisodioService>? log = null) : IUrgenciasEpisodioService
+    ILogger<UrgenciasEpisodioService>? log = null,
+    IEnumerable<IUrgenciasCierreHook>? cierreHooks = null) : IUrgenciasEpisodioService
 {
     public const string ClaveReconciliacion = "reconciliacionPendiente";
     private const int MotivoConsultaMin = 3;
@@ -759,6 +760,7 @@ public sealed partial class UrgenciasEpisodioService(
                 .Select(a => a.EpisodioId!.Value).ToListAsync(ct))
             .GroupBy(x => x).ToDictionary(g => g.Key, g => g.Count());
         var atencion = await AtencionDeEpisodiosAsync(db, ids, ct);
+        var esperaCama = await EsperaCamaAsync(db, ids, ct);
         // R-fix H-R-2: en episodios terminales se muestra el ultimo medico tratante (la 8.1 cierra el participante al egresar).
         var terminales = lista.Where(e => EpisodioTransicionValidator.EsTerminal(e.Estado)).Select(e => e.Id).ToList();
         var tratanteAlEgreso = await UltimoTratanteAsync(db, terminales, ct);
@@ -808,7 +810,7 @@ public sealed partial class UrgenciasEpisodioService(
                 e.UnidadActualId is Guid un && unidadesObs.Contains(un),
                 e.Estado == EpisodioEstado.Cancelled ? UrgenciasDatosExtra.DesviadaA(UrgenciasDatosExtra.Leer(e.DatosExtraJson)) : null,
                 UrgenciasDatosExtra.DesastreCodigoId(UrgenciasDatosExtra.Leer(e.DatosExtraJson)),
-                e.NnReconciliadoEn);
+                e.NnReconciliadoEn, esperaCama.GetValueOrDefault(e.Id));
         }).ToList();
     }
 
@@ -926,6 +928,17 @@ public sealed partial class UrgenciasEpisodioService(
             i.AcompananteTelefono, i.MenorSinAcompanante, i.PacientePrivadoLibertad, i.CustodiaEntidad, i.SospechaViolencia,
             verCasosSensibles ? i.ViolenciaTipo : null,
             i.ConductaSuicida, i.Circuito, i.Observaciones);
+
+    /// <summary>IMP-133: solicitudes de cama abiertas por episodio de urgencias.</summary>
+    internal static async Task<Dictionary<Guid, UrgenciasEsperaCamaDto>> EsperaCamaAsync(IApplicationDbContext db, IReadOnlyCollection<Guid> ids, CancellationToken ct)
+    {
+        if (ids.Count == 0) return [];
+        var filas = await db.SolicitudesIngreso.AsNoTracking()
+            .Where(s => s.EpisodioOrigenId != null && ids.Contains(s.EpisodioOrigenId.Value) && (s.Estado == SolicitudEstado.Pendiente || s.Estado == SolicitudEstado.CamaAsignada))
+            .Select(s => new { Id = s.EpisodioOrigenId!.Value, s.SolicitadaEn,
+                Cama = db.Locations.Where(l => l.Id == s.CamaAsignadaId).Select(l => l.Codigo ?? l.Nombre).FirstOrDefault() }).ToListAsync(ct);
+        return filas.GroupBy(f => f.Id).ToDictionary(g => g.Key, g => new UrgenciasEsperaCamaDto(g.First().SolicitadaEn, g.First().Cama));
+    }
 
     internal static int? Edad(DateOnly? nacimiento, DateTimeOffset ahora)
     {

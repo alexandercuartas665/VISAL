@@ -48,6 +48,7 @@
                     @foreach (var k in _d.CodigosActivos ?? []) { <span class="urg-chip urg-chip-codigo" data-testid="urg-ep-chip-codigo">@UrgenciasUi.NombreCodigo(k, NombresCodigo)</span> }
                     @if (_d.EnObservacion && !Terminal) { <span class="urg-chip" data-testid="urg-ep-chip-obs">Observacion</span> }
                     @if (_d.ReconsultaDe is not null) { <span class="urg-chip urg-chip-alerta" data-testid="urg-ep-chip-reconsulta">Reconsulta 72 h</span> }
+                    @if (_d.EsperaCama is { } cama && !Terminal) { <span class="urg-chip urg-sev-0" data-testid="urg-ep-chip-cama">@(cama.CamaCodigo is null ? "Espera cama" : "Cama " + cama.CamaCodigo + " reservada")</span> }
                 </h3>
                 <small>
                     <span data-testid="urg-ep-estado">@UrgenciasUi.EstadoDe(_d)</span>

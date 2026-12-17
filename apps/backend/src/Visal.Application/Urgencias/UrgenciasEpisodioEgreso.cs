@@ -205,6 +205,10 @@ public sealed partial class UrgenciasEpisodioService
         if (codigos.Count > 0)
             await alertas.CerrarPorReferenciaAsync(db, AlertaModulo.Urgencias, codigos.Select(c => c.Id).ToList(), MotivoFugaAbandono, ct);
 
+        // IMP-133 (Capa 9, D28): el paciente que esperaba cama ya no la necesita; su solicitud se cancela con el egreso.
+        if (hijoIngresoCamaId is null)
+            foreach (var h in cierreHooks ?? []) await h.AntesDeCerrarAsync(db, e.Id, tipo, ct);
+
         // 8.1: Finished, FechaFin, TipoEgreso, destino, box a Limpieza (o Disponible con permiso), participantes cerrados.
         // La nota del usuario no viaja a la auditoria de la 8.1 (G16): queda en DatosExtraJson.egreso.nota.
         // R-fix D50 (IMP-100): el fallecimiento conserva el box ocupado hasta la entrega del cuerpo (la 8.1 valida el egreso).

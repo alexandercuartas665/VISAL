@@ -5,21 +5,43 @@ namespace Visal.Application.Hospitalizacion;
 /// <summary>
 /// Permisos de Hospitalizacion leidos del ClaimsPrincipal del servidor, con el criterio de <c>UrgenciasPermisos</c>: sin
 /// claim "perms" y sin rol administrativo no hay acceso. <c>cfg-hospitalizacion</c> edita y NO aprueba: aprobar y habilitar
-/// la sede piden <c>hospitalizacion.policy_aprobar</c> explicito (ni el administrador lo tiene implicito).
+/// la sede piden <c>hospitalizacion.policy_aprobar</c> explicito (ni el administrador lo tiene implicito). Los servicios de
+/// la operacion reciben este objeto y vuelven a exigir el permiso: no basta con ocultar el boton.
 /// </summary>
-public sealed record HospitalizacionPermisos(bool EsAdmin, bool Configurar, bool PolicyAprobar)
+/// <param name="VerNombre">Ve nombre, documento y datos clinicos; sin el, solo iniciales y numero de episodio.</param>
+/// <param name="AtenderUrgencias">Con Solicitar, permite pedir cama desde un episodio de urgencias (decision 8).</param>
+public sealed record HospitalizacionPermisos(bool EsAdmin, bool Configurar, bool PolicyAprobar,
+    bool Ver = false, bool Solicitar = false, bool AsignarCama = false, bool Ingresar = false, bool VerNombre = false,
+    bool AtenderUrgencias = false, bool VerUrgencias = false,
+    bool OperarUbicaciones = false, bool BloquearUbicaciones = false, bool SaltarLimpieza = false)
 {
     public const string PermConfigurar = "cfg-hospitalizacion";
     public const string PermPolicyAprobar = "hospitalizacion.policy_aprobar";
+    public const string PermVer = "hospitalizacion";
+    public const string PermSolicitar = "hospitalizacion.solicitar";
+    public const string PermAsignarCama = "hospitalizacion.asignar_cama";
+    public const string PermIngresar = "hospitalizacion.ingresar";
 
     public static HospitalizacionPermisos Desde(ClaimsPrincipal user)
     {
         ArgumentNullException.ThrowIfNull(user);
         // Misma regla de administrador que Urgencias (una sola definicion).
-        var esAdmin = Urgencias.UrgenciasPermisos.Desde(user).EsAdmin;
+        var urgencias = Urgencias.UrgenciasPermisos.Desde(user);
         var perms = new HashSet<string>(
             (user.FindFirst("perms")?.Value ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
             StringComparer.OrdinalIgnoreCase);
-        return new HospitalizacionPermisos(esAdmin, esAdmin || perms.Contains(PermConfigurar), perms.Contains(PermPolicyAprobar));
+        bool Tiene(string clave) => urgencias.EsAdmin || perms.Contains(clave);
+        return new HospitalizacionPermisos(urgencias.EsAdmin, Tiene(PermConfigurar), perms.Contains(PermPolicyAprobar),
+            Ver: Tiene(PermVer), Solicitar: Tiene(PermSolicitar), AsignarCama: Tiene(PermAsignarCama), Ingresar: Tiene(PermIngresar),
+            // Quien recibe al paciente tiene que poder identificarlo aunque no abra historias.
+            VerNombre: Tiene("historias") || Tiene(PermIngresar),
+            AtenderUrgencias: urgencias.Atender, VerUrgencias: urgencias.Ver,
+            OperarUbicaciones: Tiene("ubicaciones.operar"), BloquearUbicaciones: Tiene("ubicaciones.bloquear"),
+            SaltarLimpieza: urgencias.SaltarLimpieza);
+    }
+
+    internal static void Exigir(bool permiso, string accion, string clave)
+    {
+        if (!permiso) throw new InvalidOperationException($"{accion} requiere el permiso {clave}.");
     }
 }

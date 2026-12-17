@@ -1,0 +1,90 @@
+@using Microsoft.AspNetCore.Components.Authorization
+@using Visal.Application.Hospitalizacion
+@using Visal.Application.Urgencias
+@using Visal.Domain.Entities
+@using Visal.SuperAdmin.Components.Urgencias
+@inject ISolicitudIngresoService Svc
+
+@*
+    Capa 9 Ola 3 (IMP-133, decisiones 8 y 9): decision de hospitalizar desde urgencias. El episodio de urgencias sigue abierto
+    mientras espera la cama y se cierra solo cuando el paciente llega a ella. Quien lo atiende puede revertir la decision.
+*@
+
+<div class="urg-sec" data-testid="urg-pedir-cama">
+    <div class="urg-sec-t"><span>Hospitalizacion</span></div>
+    @if (_s is { Estado: SolicitudEstado.Pendiente or SolicitudEstado.CamaAsignada } s)
+    {
+        <div class="urg-txt" data-testid="urg-cama-espera">
+            Solicitud <span class="urg-num">@s.EpisodioNumero</span> para @s.ServicioSolicitado:
+            <b>@(s.Estado == SolicitudEstado.CamaAsignada ? "cama " + s.CamaAsignadaCodigo + " reservada" : "en espera de cama")</b>, hace @UrgenciasUi.Transcurrido(s.SolicitadaEn, DateTimeOffset.UtcNow).
+            El episodio de urgencias se cierra cuando el paciente llegue a la cama.
+        </div>
+        @if (s.CodigosOrigenActivos.Count > 0) { <div class="urg-aviso" style="margin-top:6px">Hay un codigo activo (@string.Join(", ", s.CodigosOrigenActivos)): cierralo antes del traslado.</div> }
+        @if (_perm is { Solicitar: true }) { <button class="btn btn-outline-danger btn-sm" style="margin-top:8px" @onclick="() => _revertir = true" data-testid="urg-cama-revertir">Revertir la decision</button> }
+    }
+    else if (_s is { Estado: SolicitudEstado.Ingresada } i)
+    {
+        <div class="urg-txt" data-testid="urg-cama-ingresada">Ingreso a la cama @i.CamaAsignadaCodigo el @UrgenciasUi.FechaHora(i.IngresadaEn), episodio <span class="urg-num">@i.EpisodioNumero</span>.</div>
+    }
+    else
+    {
+        @if (_s is not null) { <div class="urg-aviso" data-testid="urg-cama-devuelta">La solicitud @_s.EpisodioNumero quedo @HospitalizacionUi.Estado(_s.Estado).ToLowerInvariant(): @_s.CierreMotivo</div> }
+        @if (Episodio.Episodio.Estado != EpisodioEstado.InProgress) { <div class="text-muted">Para pedir cama primero inicia la atencion medica.</div> }
+        else if (_perm is { Solicitar: true, AtenderUrgencias: true }) { <button class="btn btn-outline-primary btn-sm" style="margin-top:6px" @onclick="() => _pedir = true" data-testid="urg-cama-pedir">Pedir cama</button> }
+        else { <div class="text-muted">La pide el medico que atiende (urgencias.atender y hospitalizacion.solicitar).</div> }
+    }
+    @if (_error is not null) { <div class="urg-err">@_error</div> }
+</div>
+
+@if (_pedir && _perm is not null)
+{
+    <SolicitudIngresoModal SucursalId="Episodio.Episodio.SucursalId" ProfesionalId="ProfesionalId" Permisos="_perm" OnCerrar="() => _pedir = false" OnGuardado="CambioAsync"
+                           Precarga="@(new SolicitudIngresoModal.Datos(Episodio.Episodio.PacienteId, $"{Episodio.PacienteNombre} {Episodio.TipoDocumento} {Episodio.NumeroDocumento}", SolicitudOrigen.Urgencias, Episodio.Episodio.Id, Episodio.Episodio.Numero, Episodio.Ingreso.MotivoConsulta))" />
+}
+@if (_revertir && _s is not null)
+{
+    <UrgenciasMotivoModal Titulo="Revertir la decision de hospitalizar" Texto="Se cancela la solicitud y se suelta la cama si ya habia una reservada. El paciente sigue en urgencias." Boton="Revertir"
+                          Error="@_errorMotivo" Ocupado="_candado.EnCurso" OnCerrar="() => { _revertir = false; _errorMotivo = null; }" OnConfirmar="RevertirAsync" />
+}
+
+@code {
+    [Parameter, EditorRequired] public UrgenciasEpisodioDto Episodio { get; set; } = default!;
+    [Parameter] public Guid? ProfesionalId { get; set; }
+    [Parameter] public EventCallback OnCambio { get; set; }
+    [CascadingParameter] private Task<AuthenticationState>? AuthState { get; set; }
+
+    private readonly ReentradaGuard _candado = new();
+    private HospitalizacionPermisos? _perm;
+    private SolicitudIngresoDto? _s;
+    private bool _pedir, _revertir;
+    private string? _error, _errorMotivo;
+    private UrgenciasEpisodioDto? _cargado;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (ReferenceEquals(_cargado, Episodio) || AuthState is null) { return; }
+        _cargado = Episodio;   // la ficha entrega un objeto nuevo en cada recarga
+        _perm ??= HospitalizacionPermisos.Desde((await AuthState).User);
+        try { _s = await Svc.GetPorOrigenAsync(Episodio.Episodio.Id, _perm); }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+    }
+
+    private Task CambioAsync()
+    {
+        (_pedir, _revertir) = (false, false);
+        return OnCambio.InvokeAsync();
+    }
+
+    private async Task RevertirAsync(string motivo)
+    {
+        if (!_candado.Entrar()) { return; }
+        _errorMotivo = null;
+        try
+        {
+            await Svc.CancelarAsync(_s!.Id, motivo, _perm!, desdeUrgencias: true);
+            await CambioAsync();
+        }
+        catch (InvalidOperationException ex) { _errorMotivo = ex.Message; }
+        finally { _candado.Salir(); }
+    }
+}

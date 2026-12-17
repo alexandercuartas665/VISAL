@@ -74,6 +74,24 @@ public sealed class HospitalizacionFeatureTests
         Assert.DoesNotContain("cfg-urgencias", claves);
     }
 
+    /// <summary>Ola 3: la pantalla de operacion sale en el menu solo con su interruptor, este como este el de Urgencias.</summary>
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public async Task El_menu_muestra_hospitalizacion_solo_con_su_interruptor(bool urgencias, bool hospitalizacion)
+    {
+        var kit = new PlataformaTestKit(PlataformaTestKit.TenantA, Guid.NewGuid().ToString());
+        var svc = new NavMenuConfigService(kit.Factory, new UrgenciasFeature(urgencias), new HospitalizacionFeature(hospitalizacion));
+        foreach (var menu in new[] { await svc.GetEffectiveAsync(kit.TenantId), await svc.GetForEditAsync() })
+        {
+            var items = menu.Groups.SelectMany(g => g.Items).ToList();
+            Assert.Equal(hospitalizacion, items.Any(i => i.Key == "hospitalizacion"));
+            Assert.Equal(urgencias, items.Any(i => i.Key == "urgencias"));
+        }
+    }
+
     [Fact]
     public async Task Guardar_un_rol_con_hospitalizacion_apagada_conserva_sus_permisos()
     {

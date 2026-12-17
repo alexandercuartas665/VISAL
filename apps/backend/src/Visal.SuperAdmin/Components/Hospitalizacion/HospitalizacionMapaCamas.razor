@@ -1,0 +1,170 @@
+@using Visal.Application.Episodios
+@using Visal.Application.Hospitalizacion
+@using Visal.Domain.Entities
+@using Visal.SuperAdmin.Components.Urgencias
+@inject ILocationService Locations
+
+@*
+    Capa 9 Ola 3 (wireframe 1): camas de la unidad por habitacion. Cama con paciente: abre el episodio. Reservada: ingresar,
+    liberar o ver la solicitud. Las demas: asignar una solicitud pendiente o cambiar su estado con los permisos de Ubicaciones.
+*@
+
+@if (Mapa is null)
+{
+    <div class="ase-card"><div class="ase-empty">Cargando...</div></div>
+}
+else if (Mapa.Habitaciones.All(h => h.Camas.Count == 0))
+{
+    <div class="ase-card"><div class="ase-empty" data-testid="hos-sin-camas">Sin camas configuradas. Crealas en Ubicaciones fisicas.</div></div>
+}
+else
+{
+    <div class="hos-filtros">
+        @foreach (var (clave, nombre) in Filtros)
+        {
+            <button class="btn btn-sm @(_filtro == clave ? "btn-primary" : "btn-outline-secondary")" aria-pressed="@(_filtro == clave ? "true" : "false")"
+                    @onclick="() => _filtro = clave" data-testid="@("hos-filtro-" + clave)">@nombre</button>
+        }
+        <span class="hos-ley"># ocupada &nbsp; ~ reservada &nbsp; * limpieza &nbsp; = mantenimiento &nbsp; X bloqueada</span>
+    </div>
+    var visibles = Mapa.Habitaciones.Select(h => (h.Habitacion, Camas: h.Camas.Where(Pasa).ToList())).Where(h => h.Camas.Count > 0).ToList();
+    @if (visibles.Count == 0) { <div class="ase-card"><div class="ase-empty">Ninguna cama con este filtro.</div></div> }
+    <div class="hos-mapa" data-testid="hos-mapa">
+        @foreach (var h in visibles)
+        {
+            <div class="hos-hab" @key="@(h.Habitacion?.Id ?? Guid.Empty)">
+                <div class="hos-hab-h">
+                    <span>@(h.Habitacion?.Nombre ?? "Sin habitacion")</span>
+                    <span class="text-muted">@Cohorte(h.Habitacion)</span>
+                </div>
+                <div class="hos-camas">
+                    @foreach (var c in h.Camas)
+                    {
+                        <CamaCard @key="c.Cama.Id" Cama="c" MostrarNombre="Mapa.PuedeVerNombre" Ahora="Mapa.GeneradoEn" OnClick="ElegirAsync" />
+                    }
+                </div>
+            </div>
+        }
+    </div>
+    var k = Mapa.Contadores;
+    <div class="hos-pie" data-testid="hos-contadores">
+        <span class="hos-kpi"><b>@k.Disponibles</b>disponibles</span>
+        <span class="hos-kpi"><b>@k.Ocupadas</b>ocupadas@(k.Aislamiento > 0 ? $" ({k.Aislamiento} en aislamiento)" : "")</span>
+        <span class="hos-kpi"><b>@k.Reservadas</b>reservadas</span>
+        <span class="hos-kpi"><b>@k.Limpieza</b>en limpieza</span>
+        <span class="hos-kpi"><b>@(k.Bloqueadas + k.Mantenimiento)</b>bloqueadas o en mantenimiento</span>
+        <span class="hos-kpi"><b>@k.ContingenciaOcupadas / @k.ContingenciaMax</b>contingencia</span>
+        <span class="hos-kpi"><b>@k.OcupacionPct.ToString("0")%</b>de ocupacion</span>
+    </div>
+}
+
+@if (_sel is { } cama)
+{
+    <div class="urg-backdrop" @onclick="Cerrar"></div>
+    <div class="urg-modal" role="dialog" aria-label="Cama" data-testid="hos-cama-menu">
+        <div class="urg-mh">
+            <div><h3>Cama @HospitalizacionUi.Cama(cama.Cama)</h3><small>@Visal.Domain.Episodios.LocationTransicionValidator.Nombre(cama.Cama.Estado)@(string.IsNullOrWhiteSpace(cama.Cama.EstadoMotivo) ? "" : " - " + cama.Cama.EstadoMotivo)</small></div>
+            <button class="urg-x" @onclick="Cerrar" aria-label="Cerrar">&times;</button>
+        </div>
+        <div class="urg-mb">
+            @if (cama.Reserva is { } r)
+            {
+                <div class="urg-txt">Reservada para <b>@r.PacienteNombre</b> (@r.EpisodioNumero).</div>
+                <div class="hos-acc" style="justify-content:flex-start">
+                    @if (Permisos.Ingresar) { <button class="btn btn-primary btn-sm" @onclick="() => Salir(OnIngresar, r)" data-testid="hos-menu-ingresar">Ingresar</button> }
+                    @if (Permisos.AsignarCama) { <button class="btn btn-outline-secondary btn-sm" @onclick="() => Salir(OnLiberar, r)" data-testid="hos-menu-liberar">Liberar reserva</button> }
+                    <button class="btn btn-light btn-sm" @onclick="() => Salir(OnAbrir, r.EpisodioId)">Ver episodio</button>
+                </div>
+            }
+            else if (cama.Cama.Estado == LocationEstado.Disponible && Permisos.AsignarCama)
+            {
+                @if (Mapa!.SolicitudesPendientes.Any(s => s.Estado == SolicitudEstado.Pendiente))
+                {
+                    <div><button class="btn btn-primary btn-sm" @onclick="() => Salir(OnAsignar, cama)" data-testid="hos-menu-asignar">Asignar solicitud pendiente</button></div>
+                }
+                else { <div class="text-muted">No hay solicitudes pendientes en la unidad.</div> }
+            }
+            @if (_acciones.Count > 0)
+            {
+                <div class="urg-sec">
+                    <div class="urg-sec-t">Cambiar estado</div>
+                    <label class="urg-campo">Motivo (obligatorio para bloquear o enviar a mantenimiento)
+                        <input class="form-control form-control-sm" @bind="_motivo" @bind:event="oninput" maxlength="300" data-testid="hos-menu-motivo" />
+                    </label>
+                    <div class="hos-acc" style="margin-top:8px">
+                        @foreach (var (hacia, etiqueta) in _acciones)
+                        {
+                            <button class="btn btn-outline-secondary btn-sm" disabled="@(_ocupado || (UbicacionAcciones.MotivoObligatorio(hacia) && string.IsNullOrWhiteSpace(_motivo)))"
+                                    @onclick="() => CambiarAsync(hacia)" data-testid="@("hos-menu-estado-" + hacia)">@etiqueta</button>
+                        }
+                    </div>
+                </div>
+            }
+            else if (cama.Reserva is null && !(cama.Cama.Estado == LocationEstado.Disponible && Permisos.AsignarCama))
+            {
+                <div class="text-muted">No tienes permiso para cambiar esta cama.</div>
+            }
+            @if (_error is not null) { <div class="urg-err" data-testid="hos-menu-error">@_error</div> }
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public MapaCamasDto? Mapa { get; set; }
+    [Parameter, EditorRequired] public HospitalizacionPermisos Permisos { get; set; } = default!;
+    [Parameter] public EventCallback<Guid> OnAbrir { get; set; }
+    [Parameter] public EventCallback<SolicitudIngresoDto> OnIngresar { get; set; }
+    [Parameter] public EventCallback<SolicitudIngresoDto> OnLiberar { get; set; }
+    [Parameter] public EventCallback<CamaMapaDto> OnAsignar { get; set; }
+    [Parameter] public EventCallback OnCambio { get; set; }
+
+    private static readonly (string, string)[] Filtros =
+        [("todas", "Todas"), ("disponibles", "Disponibles"), ("aislamiento", "Aislamiento"), ("limpieza", "Pendientes de limpieza"), ("contingencia", "Contingencia")];
+
+    private string _filtro = "todas";
+    private CamaMapaDto? _sel;
+    private List<(LocationEstado Hacia, string Etiqueta)> _acciones = [];
+    private string? _motivo, _error;
+    private bool _ocupado;
+
+    private bool Pasa(CamaMapaDto c) => _filtro switch
+    {
+        "disponibles" => c.Cama.Estado == LocationEstado.Disponible,
+        "aislamiento" => c.Cama.Estado == LocationEstado.Aislamiento || c.Ocupante?.Ingreso?.AislamientoRequerido is not null,
+        "limpieza" => c.Cama.Estado == LocationEstado.Limpieza,
+        "contingencia" => c.Cama.EsContingencia,
+        _ => true,
+    };
+
+    private static string Cohorte(LocationDto? h) =>
+        h is null ? "" : string.Join(" - ", new[] { h.SexoCohorte?.ToString(), h.AislamientoTipo is { } a ? "aislamiento " + a.ToString().ToLowerInvariant() : null }.Where(x => x is not null));
+
+    private async Task ElegirAsync(CamaMapaDto c)
+    {
+        if (c.Reserva is null && c.Ocupante is { } o) { await OnAbrir.InvokeAsync(o.Episodio.Id); return; }
+        (_sel, _motivo, _error) = (c, null, null);
+        _acciones = UbicacionAcciones.De(c.Cama, Permisos.OperarUbicaciones, Permisos.BloquearUbicaciones, Permisos.SaltarLimpieza);
+    }
+
+    private void Cerrar() => _sel = null;
+
+    private Task Salir<T>(EventCallback<T> destino, T valor)
+    {
+        _sel = null;
+        return destino.InvokeAsync(valor);
+    }
+
+    private async Task CambiarAsync(LocationEstado hacia)
+    {
+        (_ocupado, _error) = (true, null);
+        try
+        {
+            await Locations.CambiarEstadoAsync(new CambiarEstadoLocationCmd(_sel!.Cama.Id, hacia, UrgenciasUi.Vacio(_motivo)),
+                new LocationOperacionContexto(Permisos.BloquearUbicaciones, Permisos.SaltarLimpieza));
+            _sel = null;
+            await OnCambio.InvokeAsync();
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+        finally { _ocupado = false; }
+    }
+}

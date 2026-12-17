@@ -74,6 +74,7 @@ public sealed class UrgenciasTableroService(
         var codigos = ocupables.Concat(ocupablesObs).ToDictionary(l => l.Id, l => l.Codigo ?? l.Nombre);
         // Ola 5A (item 11): medico tratante, HC abierta y codigos activos de cada episodio; codigos activos de la unidad.
         var atencion = await UrgenciasEpisodioService.AtencionDeEpisodiosAsync(db, epIds, ct);
+        var esperaCama = await UrgenciasEpisodioService.EsperaCamaAsync(db, epIds, ct);
         var codigosUnidad = await db.CodigosActivacion.AsNoTracking()
             .CountAsync(c => c.UnidadLocationId == unidadLocationId && c.CanceladoEn == null && c.CerradoEn == null, ct);
         var saturacionVigente = await db.EventosSaturacion.AsNoTracking().Where(x => x.UnidadLocationId == unidadLocationId && x.Fin == null)
@@ -102,7 +103,7 @@ public sealed class UrgenciasTableroService(
                 atencion.GetValueOrDefault(e.Id)?.CodigosActivos ?? Array.Empty<string>(),
                 i?.MenorSinAcompanante ?? false, i?.PacientePrivadoLibertad ?? false, (i?.SospechaViolencia ?? false) || (i?.ConductaSuicida ?? false),
                 UrgenciasDatosExtra.DesastreCodigoId(UrgenciasDatosExtra.Leer(e.DatosExtraJson)) is not null, n?.Abreviado,
-                e.NnReconciliadoEn, atencion.GetValueOrDefault(e.Id)?.CodigosActivosDesde);
+                e.NnReconciliadoEn, atencion.GetValueOrDefault(e.Id)?.CodigosActivosDesde, esperaCama.GetValueOrDefault(e.Id));
         }
 
         var prealertas = episodios.Where(e => e.Estado == EpisodioEstado.Planned)

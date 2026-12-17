@@ -229,6 +229,15 @@ public static class DependencyInjection
         services.AddSingleton(new GobiernoClinico.AmbitoAprobacion(GobiernoClinico.AmbitosAprobacion.FormularioClinico,
             (_, _, _) => Task.FromResult<Visal.Domain.GobiernoClinico.IVersionClinicaAprobable?>(null)));
         services.AddScoped<Hospitalizacion.IHospitalizacionPolicyService, Hospitalizacion.HospitalizacionPolicyService>();
+        // Capa 9 Ola 3: solicitudes de ingreso, estancia y mapa de camas. El cierre de solicitudes tambien lo usa el egreso de urgencias.
+        services.AddScoped<Hospitalizacion.SolicitudIngresoCierre>();
+        services.AddScoped<Hospitalizacion.ISolicitudIngresoCierre>(sp => sp.GetRequiredService<Hospitalizacion.SolicitudIngresoCierre>());
+        services.AddScoped<Urgencias.IUrgenciasCierreHook>(sp => sp.GetRequiredService<Hospitalizacion.SolicitudIngresoCierre>());
+        services.AddScoped<Episodios.IReconciliacionNnListener, Hospitalizacion.SolicitudIngresoReconciliacion>();
+        services.AddScoped<Hospitalizacion.ISolicitudIngresoService, Hospitalizacion.SolicitudIngresoService>();
+        services.AddScoped<Hospitalizacion.IHospitalizacionService, Hospitalizacion.HospitalizacionService>();
+        services.AddScoped<Hospitalizacion.IHospitalizacionTableroService, Hospitalizacion.HospitalizacionTableroService>();
+        services.AddScoped<Hospitalizacion.IHospitalizacionAccesoClinicoService, Hospitalizacion.HospitalizacionAccesoClinicoService>();
         services.AddScoped<GobiernoClinico.IUsuarioTenantActual, GobiernoClinico.UsuarioTenantActual>();
         services.AddScoped<GobiernoClinico.IAprobacionClinicaService, GobiernoClinico.AprobacionClinicaService>();
         services.AddScoped<GobiernoClinico.IAprobadorClinicoService, GobiernoClinico.AprobadorClinicoService>();

@@ -1,0 +1,37 @@
+@using Visal.SuperAdmin.Components.Forms
+
+@* Capa 9 Ola 3: diagnostico elegido con el buscador compartido; se usa en la solicitud y en el ingreso. *@
+
+<div class="urg-campo">@Etiqueta
+    <div class="hos-acc" style="justify-content:flex-start; align-items:center">
+        <span class="urg-txt" data-testid="hos-dx">@(Codigo is null ? "Sin diagnostico" : $"{Codigo} - {Nombre}")</span>
+        <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="() => _abierto = true" data-testid="hos-dx-buscar">Buscar</button>
+        @if (Codigo is not null) { <button type="button" class="btn btn-light btn-sm" @onclick="() => PonerAsync((null, null))">Quitar</button> }
+    </div>
+</div>
+@if (_abierto)
+{
+    <div class="hos-dx-capa"><Cie11Picker @bind-Visible="_abierto" OnSelected="d => PonerAsync((d.Code, d.Title))" /></div>
+}
+
+<style>
+    /* El buscador se pinta por debajo de las ventanas urg-*: aqui se abre desde una de ellas. */
+    .hos-dx-capa .cie-backdrop { z-index: 1080; }
+    .hos-dx-capa .cie-modal { z-index: 1081; }
+</style>
+
+@code {
+    [Parameter] public string Etiqueta { get; set; } = "Diagnostico";
+    [Parameter] public string? Codigo { get; set; }
+    [Parameter] public EventCallback<string?> CodigoChanged { get; set; }
+    [Parameter] public string? Nombre { get; set; }
+    [Parameter] public EventCallback<string?> NombreChanged { get; set; }
+
+    private bool _abierto;
+
+    private async Task PonerAsync((string? Codigo, string? Nombre) d)
+    {
+        await CodigoChanged.InvokeAsync(d.Codigo);
+        await NombreChanged.InvokeAsync(d.Nombre);
+    }
+}

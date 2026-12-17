@@ -1,0 +1,289 @@
+@page "/hospitalizacion"
+@attribute [Authorize]
+@attribute [ModuloUrgencias(SoloHospitalizacion = true)]
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@implements IDisposable
+@using Visal.Application.Episodios
+@using Visal.Application.Hospitalizacion
+@using Visal.Application.Tenancy
+@using Visal.Application.Urgencias
+@using Visal.Domain.Entities
+@using Visal.SuperAdmin.Components.Hospitalizacion
+@using Visal.SuperAdmin.Components.Urgencias
+@inject ISucursalService Sucursales
+@inject ISolicitudIngresoService Solicitudes
+@inject IHospitalizacionTableroService TableroSvc
+@inject IEpisodioService Episodios
+@inject ITenantContext Tenant
+@inject IUrgenciasFeature UrgenciasActiva
+
+@*
+    Capa 9 Ola 3 (doc 4 seccion 5, wireframe 0): mapa de camas, solicitudes de ingreso y lista. Entra con el permiso
+    hospitalizacion; cada accion exige el suyo y el servicio lo revalida. El mapa se relee cada TableroRefrescoSeg de la sede.
+*@
+
+<PageTitle>Hospitalizacion - Visal</PageTitle>
+<UrgenciasEstilos />
+<HospitalizacionEstilos />
+
+<div class="ase-head urg-head">
+    <div>
+        <div class="ase-eyebrow">Operacion Hospitalaria</div>
+        <h1 class="ase-title">Hospitalizacion</h1>
+    </div>
+    @if (_perm is { Ver: true } && !_cargando)
+    {
+        <div class="urg-head-acc">
+            @if (_sedes.Count > 1)
+            {
+                <label class="urg-lbl">Sede
+                    <select class="form-select form-select-sm" value="@_sedeId" @onchange="CambiarSedeAsync" data-testid="hos-pag-sede">@foreach (var s in _sedes) { <option value="@s.Id">@s.Nombre</option> }</select>
+                </label>
+            }
+            @if (_unidades.Count > 0)
+            {
+                <label class="urg-lbl">Unidad
+                    <select class="form-select form-select-sm" value="@_unidadId" @onchange="CambiarUnidadAsync" data-testid="hos-pag-unidad">@foreach (var u in _unidades) { <option value="@u.UnidadLocationId">@u.Nombre (@u.Ocupadas/@u.CapacidadActiva)</option> }</select>
+                </label>
+            }
+            @if (_perm.Solicitar && _sedeId is not null) { <button class="btn btn-primary btn-sm" @onclick="() => { _precarga = null; _ventana = Ventana.Solicitud; }" data-testid="hos-btn-solicitud">+ Solicitud</button> }
+        </div>
+    }
+</div>
+
+@if (_cargando) { <div class="ase-card"><div class="ase-empty">Cargando...</div></div> }
+else if (_perm is not { Ver: true })
+{
+    <div class="ase-card"><div class="ase-empty" data-testid="hos-sin-permiso">No tienes el permiso "Hospitalizacion" (hospitalizacion). Pidelo al administrador de la entidad.</div></div>
+}
+else if (_unidadId is not Guid unidad || _sedeId is not Guid sede)
+{
+    @if (_error is not null) { <div class="ase-alert">@_error</div> }
+    <div class="ase-card"><div class="ase-empty" data-testid="hos-sin-unidades">La sede no tiene unidades de hospitalizacion. Crealas en Ubicaciones fisicas (nivel Unidad, servicio Hospitalizacion) con sus camas.</div></div>
+}
+else
+{
+    @if (_error is not null) { <div class="ase-alert" data-testid="hos-pag-error">@_error</div> }
+    @if (_ok is not null) { <div class="urg-ok" style="margin-bottom:8px" data-testid="hos-pag-ok">@_ok</div> }
+    @if (_mapa is { HabilitadoProduccion: false })
+    {
+        <div class="urg-banner-rojo" data-testid="hos-no-habilitada">Hospitalizacion no esta habilitada en esta sede: se pueden pedir y reservar camas, pero todavia no ingresar pacientes.
+            @if (_perm.Configurar) { <a href="config/hospitalizacion">Ir a la configuracion</a> }</div>
+    }
+    <div class="urg-tabs" role="tablist">
+        <button class="urg-tab @(_tab == "mapa" ? "sel" : "")" role="tab" @onclick='() => _tab = "mapa"' data-testid="hos-tab-mapa">Mapa de camas</button>
+        <button class="urg-tab @(_tab == "solicitudes" ? "sel" : "")" role="tab" @onclick='() => _tab = "solicitudes"' data-testid="hos-tab-solicitudes">Solicitudes @if (_mapa is { SolicitudesPendientes.Count: > 0 }) { <span class="urg-badge">@_mapa.SolicitudesPendientes.Count</span> }</button>
+        <button class="urg-tab @(_tab == "lista" ? "sel" : "")" role="tab" @onclick='() => _tab = "lista"' data-testid="hos-tab-lista">Lista</button>
+        <span class="urg-tab-info">@(_mapa is null ? "" : "Actualizado " + UrgenciasUi.Hora(_mapa.GeneradoEn))</span>
+    </div>
+    @switch (_tab)
+    {
+        case "solicitudes":
+            <SolicitudesCola SucursalId="sede" UnidadId="unidad" Permisos="_perm" Ahora="@(_mapa?.GeneradoEn ?? DateTimeOffset.UtcNow)" Version="_version" OnAbrir="id => _episodioId = id"
+                             OnProponer="s => Abrir(Ventana.Camas, s)" OnIngresar="s => Abrir(Ventana.Ingresar, s)" OnLiberar="s => Abrir(Ventana.Liberar, s)" OnEditar="s => Abrir(Ventana.Editar, s)"
+                             OnCancelar="s => Abrir(Ventana.Cancelar, s)" OnRechazar="s => Abrir(Ventana.Rechazar, s)" OnCrear="CrearDesdeEpisodioAsync" />
+            break;
+        case "lista":
+            <HospitalizacionLista SucursalId="sede" UnidadId="unidad" Permisos="_perm" OnAbrir="id => _episodioId = id" />
+            break;
+        default:
+            <HospitalizacionMapaCamas Mapa="_mapa" Permisos="_perm" OnAbrir="id => _episodioId = id" OnIngresar="s => Abrir(Ventana.Ingresar, s)" OnLiberar="s => Abrir(Ventana.Liberar, s)"
+                                      OnAsignar="c => { _s = null; _camaId = c.Cama.Id; _ventana = Ventana.Camas; }" OnCambio="RecargarAsync" />
+            break;
+    }
+}
+
+@if (_perm is not null && _sedeId is Guid sd)
+{
+    @if (_episodioId is Guid ep)
+    {
+        <HospitalizacionEpisodioModal EpisodioId="ep" Permisos="_perm" ProfesionalId="_profesionalId" OnCerrar="() => _episodioId = null" OnCambio="RecargarAsync" OnAbrirOrigen="AbrirOrigen" />
+    }
+    @if (_origenId is Guid og && _permUrg is not null)
+    {
+        <UrgenciasEpisodioModal EpisodioId="og" Permisos="_permUrg" SedeId="sd" ProfesionalId="_profesionalId" OnCerrar="() => _origenId = null" OnCambio="RecargarAsync" />
+    }
+    @switch (_ventana)
+    {
+        case Ventana.Solicitud:
+            <SolicitudIngresoModal SucursalId="sd" UnidadId="_unidadId" ProfesionalId="_profesionalId" Permisos="_perm" Precarga="_precarga" OnCerrar="Cerrar" OnGuardado="CreadaAsync" />
+            break;
+        case Ventana.Camas when _unidadId is Guid ud:
+            <CamaProponerModal @key="_s?.Id" Solicitud="_s" Pendientes="@(_mapa?.SolicitudesPendientes ?? [])" CamaId="_camaId" UnidadId="ud" Permisos="_perm" OnCerrar="Cerrar"
+                               OnReservada="@(s => HechoAsync($"Cama {s.CamaAsignadaCodigo} reservada para {s.EpisodioNumero}."))" OnIngresar="IngresarEnCama" />
+            break;
+        case Ventana.Ingresar when _s is not null:
+            <IngresarModal Solicitud="_s" Cama="_cama" Permisos="_perm" OnCerrar="Cerrar" OnIngresado="IngresadoAsync" />
+            break;
+        case Ventana.Editar when _s is not null:
+            <SolicitudEditarModal Solicitud="_s" Permisos="_perm" OnCerrar="Cerrar" OnGuardado="@(() => HechoAsync("Solicitud actualizada."))" />
+            break;
+        case Ventana.Liberar or Ventana.Cancelar or Ventana.Rechazar when _s is not null:
+            <UrgenciasMotivoModal Titulo="@Titulo" Texto="@($"{_s.EpisodioNumero} - {_s.PacienteNombre}. {Consecuencia}")" Boton="@Titulo" Error="@_errorMotivo" Ocupado="_candado.EnCurso" OnCerrar="Cerrar" OnConfirmar="ConfirmarMotivoAsync" />
+            break;
+    }
+}
+
+@code {
+    private enum Ventana { Ninguna, Solicitud, Camas, Ingresar, Editar, Liberar, Cancelar, Rechazar }
+
+    [CascadingParameter] private Task<AuthenticationState>? AuthState { get; set; }
+
+    private readonly ReentradaGuard _candado = new();
+    private bool _cargando = true, _dispuesto;
+    private string? _error, _ok, _errorMotivo;
+    private string _tab = "mapa";
+    private HospitalizacionPermisos? _perm;
+    private UrgenciasPermisos? _permUrg;
+    private Guid? _profesionalId, _sedeId, _unidadId, _episodioId, _origenId, _camaId;
+    private List<SucursalDto> _sedes = [];
+    private IReadOnlyList<UnidadResumenDto> _unidades = [];
+    private MapaCamasDto? _mapa;
+    private SolicitudIngresoDto? _s;
+    private LocationDto? _cama;
+    private SolicitudIngresoModal.Datos? _precarga;
+    private Ventana _ventana;
+    private Timer? _timer;
+    private int _refrescoSeg, _version;
+
+    private string Titulo => _ventana switch { Ventana.Liberar => "Liberar reserva", Ventana.Cancelar => "Cancelar solicitud", _ => "Rechazar solicitud" };
+    private string Consecuencia => _ventana == Ventana.Liberar ? "La solicitud vuelve a quedar pendiente de cama."
+        : _s?.OrigenAbierto == true ? $"El paciente sigue en {_s.EpisodioOrigenNumero}; alli llega un aviso con el motivo." : "El episodio de hospitalizacion queda cancelado.";
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            if (AuthState is null) { return; }
+            var user = (await AuthState).User;
+            _perm = HospitalizacionPermisos.Desde(user);
+            if (!_perm.Ver) { return; }
+            if (UrgenciasActiva.Habilitado && UrgenciasPermisos.Desde(user) is { Ver: true } u) { _permUrg = u; }
+            _profesionalId = Guid.TryParse(user.FindFirst("profesional_id")?.Value, out var p) ? p : null;
+            _sedes = (await Sucursales.ListAsync(soloActivas: true)).OrderBy(s => s.Nombre, StringComparer.OrdinalIgnoreCase).ToList();
+            _sedeId = _sedes.FirstOrDefault(s => s.Id == Tenant.SucursalId)?.Id ?? _sedes.FirstOrDefault()?.Id;
+            _timer = new Timer(_ => _ = InvokeAsync(TickAsync), null, Timeout.Infinite, Timeout.Infinite);
+            await RecargarAsync();
+        }
+        catch (Exception ex) { _error = ex.Message; }
+        finally { _cargando = false; }
+    }
+
+    private async Task RecargarAsync()
+    {
+        if (_sedeId is not Guid sede || _perm is null) { return; }
+        try
+        {
+            _unidades = await TableroSvc.GetResumenSedeAsync(sede);
+            if (!_unidades.Any(u => u.UnidadLocationId == _unidadId)) { _unidadId = _unidades.FirstOrDefault()?.UnidadLocationId; }
+            _mapa = _unidadId is Guid unidad ? await TableroSvc.GetMapaAsync(unidad, _perm) : null;
+            _version++;
+            _error = null;
+            ProgramarTimer();
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+    }
+
+    private void ProgramarTimer()
+    {
+        var seg = Math.Max(5, _mapa?.TableroRefrescoSeg ?? 15);
+        if (_timer is null || _dispuesto || seg == _refrescoSeg) { return; }
+        _refrescoSeg = seg;
+        try { _timer.Change(TimeSpan.FromSeconds(seg), TimeSpan.FromSeconds(seg)); } catch (ObjectDisposedException) { }
+    }
+
+    private async Task TickAsync()
+    {
+        try
+        {
+            if (_dispuesto || _cargando) { return; }
+            await RecargarAsync();
+            StateHasChanged();
+        }
+        catch (ObjectDisposedException) { }
+        catch (Exception ex) { _error = ex.Message; }
+    }
+
+    private Task CambiarSedeAsync(ChangeEventArgs e)
+    {
+        (_sedeId, _unidadId, _mapa, _ok) = (Guid.TryParse(e.Value?.ToString(), out var g) ? g : null, null, null, null);
+        return RecargarAsync();
+    }
+
+    private Task CambiarUnidadAsync(ChangeEventArgs e)
+    {
+        (_unidadId, _mapa, _ok) = (Guid.TryParse(e.Value?.ToString(), out var g) ? g : null, null, null);
+        return RecargarAsync();
+    }
+
+    private void Abrir(Ventana v, SolicitudIngresoDto? s)
+    {
+        (_ventana, _s, _cama, _camaId, _errorMotivo, _ok) = (v, s, null, null, null, null);
+    }
+
+    private void Cerrar() => Abrir(Ventana.Ninguna, null);
+
+    private void AbrirOrigen(Guid id)
+    {
+        if (_permUrg is not null) { _origenId = id; }
+    }
+
+    private async Task HechoAsync(string mensaje)
+    {
+        Cerrar();
+        await RecargarAsync();
+        _ok = mensaje;
+    }
+
+    private async Task CreadaAsync(SolicitudIngresoDto s)
+    {
+        await HechoAsync($"Solicitud {s.EpisodioNumero} creada.");
+        if (_perm!.AsignarCama && s.Estado == SolicitudEstado.Pendiente) { (_s, _ventana) = (s, Ventana.Camas); }   // wireframe M1: sigue con la cama
+        else { _tab = "solicitudes"; }
+    }
+
+    private void IngresarEnCama((SolicitudIngresoDto Solicitud, LocationDto Cama) e)
+    {
+        Abrir(Ventana.Ingresar, e.Solicitud);
+        _cama = e.Cama;
+    }
+
+    private async Task IngresadoAsync(Guid episodioId)
+    {
+        await HechoAsync("Ingreso registrado.");
+        _episodioId = episodioId;
+    }
+
+    private async Task CrearDesdeEpisodioAsync(EpisodioDto e)
+    {
+        var padre = e.EpisodioPadreId is Guid id ? await Episodios.GetAsync(id) : null;
+        _precarga = new SolicitudIngresoModal.Datos(e.PacienteId, $"{e.PacienteNombre} {e.PacienteDocumento} - {e.Numero}", HospitalizacionUi.OrigenDe(padre?.Tipo), padre?.Id, padre?.Numero, e.MotivoConsulta);
+        _ventana = Ventana.Solicitud;
+    }
+
+    private async Task ConfirmarMotivoAsync(string motivo)
+    {
+        if (_s is null || _perm is null || !_candado.Entrar()) { return; }
+        _errorMotivo = null;
+        try
+        {
+            var (tarea, mensaje) = _ventana switch
+            {
+                Ventana.Liberar => (Solicitudes.LiberarReservaAsync(_s.Id, motivo, _perm), "Reserva liberada."),
+                Ventana.Cancelar => (Solicitudes.CancelarAsync(_s.Id, motivo, _perm), "Solicitud cancelada."),
+                _ => (Solicitudes.RechazarAsync(_s.Id, motivo, _perm), "Solicitud rechazada."),
+            };
+            await tarea;
+            await HechoAsync(mensaje);
+        }
+        catch (InvalidOperationException ex) { _errorMotivo = ex.Message; }
+        finally { _candado.Salir(); }
+    }
+
+    public void Dispose()
+    {
+        _dispuesto = true;
+        try { _timer?.Change(Timeout.Infinite, Timeout.Infinite); } catch (ObjectDisposedException) { }   // detener antes de liberar
+        _timer?.Dispose();
+    }
+}

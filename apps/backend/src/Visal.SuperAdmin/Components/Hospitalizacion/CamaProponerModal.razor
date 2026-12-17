@@ -1,0 +1,138 @@
+@using Visal.Application.Episodios
+@using Visal.Application.Hospitalizacion
+@using Visal.Domain.Entities
+@using Visal.SuperAdmin.Components.Urgencias
+@inject ISolicitudIngresoService Svc
+
+@*
+    Capa 9 Ola 3 (wireframe M2): camas para una solicitud, las compatibles primero; las demas en gris con el motivo. Desde una cama
+    libre del mapa primero se elige la solicitud.
+*@
+
+<div class="urg-backdrop"></div>
+<div class="urg-modal urg-modal-lg" role="dialog" aria-label="Proponer camas" data-testid="hos-proponer-modal">
+    <div class="urg-mh">
+        <div><h3>@(_s is null ? "Asignar cama" : "Camas para " + _s.EpisodioNumero)</h3>
+            @if (_s is not null) { <small>@_s.PacienteNombre @HospitalizacionUi.EdadSexo(_s.Edad, _s.Sexo) - @_s.ServicioSolicitado - requisitos: @HospitalizacionUi.Requisitos(_s)</small> }</div>
+        <button class="urg-x" @onclick="() => OnCerrar.InvokeAsync()" aria-label="Cerrar">&times;</button>
+    </div>
+    <div class="urg-mb">
+        @if (Solicitud is null)
+        {
+            <label class="urg-campo"><span class="urg-req">Solicitud pendiente</span>
+                <select class="form-select form-select-sm" @onchange="ElegirSolicitudAsync" data-testid="hos-proponer-solicitud">
+                    <option value="">Elige...</option>
+                    @foreach (var p in Pendientes.Where(p => p.Estado == SolicitudEstado.Pendiente)) { <option value="@p.Id">@HospitalizacionUi.TextoSolicitud(p)</option> }
+                </select>
+            </label>
+        }
+        @if (_s is not null)
+        {
+            <label class="urg-campo" style="max-width:320px">Unidad
+                <select class="form-select form-select-sm" value="@_unidad" @onchange="UnidadAsync" data-testid="hos-proponer-unidad">
+                    <option value="">Todas las de la sede</option>
+                    @foreach (var u in _unidades) { <option value="@u.Id">@u.Nombre</option> }
+                </select>
+            </label>
+            @if (_camas is null) { <div>@(_error is null ? "Cargando..." : "")</div> }
+            else if (_camas.Count == 0) { <div class="text-muted">No hay camas en esta unidad.</div> }
+            else
+            {
+                @if (!_camas.Any(c => c.Compatible)) { <div class="urg-aviso" data-testid="hos-proponer-ninguna">Ninguna cama sirve ahora para esta solicitud. El motivo de cada una esta en la lista.</div> }
+                <table class="table table-sm urg-tbl">
+                    <thead><tr><th></th><th>Cama</th><th>Habitacion</th><th>Unidad</th><th>Sirve</th><th>Motivos</th></tr></thead>
+                    <tbody>
+                        @foreach (var c in _camas)
+                        {
+                            <tr @key="c.Cama.Id" class="@(c.Compatible ? "" : "hos-no")" data-testid="hos-propuesta" data-cama="@c.Cama.Codigo" data-sirve="@(c.Compatible ? "1" : "0")">
+                                <td>@if (c.Compatible) { <input type="radio" name="hos-cama" checked="@(_cama == c.Cama.Id)" @onchange="() => _cama = c.Cama.Id" aria-label="@HospitalizacionUi.Cama(c.Cama)" /> }</td>
+                                <td>@HospitalizacionUi.Cama(c.Cama) @if (c.Cama.EsContingencia) { <span class="urg-chip urg-chip-alerta">contingencia</span> }</td>
+                                <td>@c.HabitacionNombre</td><td>@c.UnidadNombre</td><td>@(c.Compatible ? "si" : "no")</td><td>@string.Join(" ", c.Motivos)</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+            @if (Elegida is { Cama.EsContingencia: true })
+            {
+                <label class="urg-check"><input type="checkbox" @bind="_contingencia" data-testid="hos-proponer-contingencia" /> Confirmo que el paciente va a un espacio de contingencia (queda registrado)</label>
+            }
+            <label class="urg-campo">Nota<input class="form-control form-control-sm" @bind="_nota" maxlength="1000" /></label>
+        }
+    </div>
+    <div class="urg-mf">
+        @if (_error is not null) { <span class="urg-err" data-testid="hos-proponer-error">@_error</span> }
+        <button class="btn btn-light btn-sm" @onclick="() => OnCerrar.InvokeAsync()">Cerrar</button>
+        @if (Permisos.Ingresar && Elegida is { Cama.EsContingencia: false } e) { <button class="btn btn-outline-primary btn-sm" disabled="@_candado.EnCurso" @onclick="() => OnIngresar.InvokeAsync((_s!, e.Cama))" data-testid="hos-proponer-ingresar">Ingresar ahora</button> }
+        <button class="btn btn-primary btn-sm" disabled="@(_candado.EnCurso || Elegida is null)" @onclick="ReservarAsync" data-testid="hos-proponer-reservar">Reservar cama</button>
+    </div>
+</div>
+
+@code {
+    [Parameter] public SolicitudIngresoDto? Solicitud { get; set; }
+    [Parameter] public IReadOnlyList<SolicitudIngresoDto> Pendientes { get; set; } = [];
+    /// <summary>Cama del mapa desde la que se abrio.</summary>
+    [Parameter] public Guid? CamaId { get; set; }
+    [Parameter, EditorRequired] public Guid UnidadId { get; set; }
+    [Parameter, EditorRequired] public HospitalizacionPermisos Permisos { get; set; } = default!;
+    [Parameter] public EventCallback OnCerrar { get; set; }
+    [Parameter] public EventCallback<SolicitudIngresoDto> OnReservada { get; set; }
+    [Parameter] public EventCallback<(SolicitudIngresoDto Solicitud, LocationDto Cama)> OnIngresar { get; set; }
+
+    private readonly ReentradaGuard _candado = new();
+    private SolicitudIngresoDto? _s;
+    private IReadOnlyList<LocationDto> _unidades = [];
+    private IReadOnlyList<CamaPropuestaDto>? _camas;
+    private string _unidad = "";
+    private Guid? _cama;
+    private bool _contingencia;
+    private string? _nota, _error;
+
+    private CamaPropuestaDto? Elegida => _camas?.FirstOrDefault(c => c.Compatible && c.Cama.Id == _cama);
+
+    protected override async Task OnInitializedAsync()
+    {
+        _s = Solicitud;
+        _unidad = (CamaId is null ? _s?.UnidadSolicitadaId ?? UnidadId : UnidadId).ToString();
+        if (_s is not null) { await CargarAsync(); }
+    }
+
+    private Task ElegirSolicitudAsync(ChangeEventArgs e)
+    {
+        _s = Pendientes.FirstOrDefault(p => p.Id.ToString() == e.Value?.ToString());
+        (_camas, _cama) = (null, null);
+        return _s is null ? Task.CompletedTask : CargarAsync();
+    }
+
+    private Task UnidadAsync(ChangeEventArgs e)
+    {
+        _unidad = e.Value?.ToString() ?? "";
+        return CargarAsync();
+    }
+
+    private async Task CargarAsync(bool conservarError = false)
+    {
+        if (!conservarError) { _error = null; }
+        try
+        {
+            if (_unidades.Count == 0) { _unidades = await Svc.ListarUnidadesAsync(_s!.SucursalId); }
+            _camas = await Svc.ProponerCamasAsync(_s!.Id, Guid.TryParse(_unidad, out var u) ? u : null, Permisos);
+            _cama = _camas.FirstOrDefault(c => c.Compatible && c.Cama.Id == (_cama ?? CamaId))?.Cama.Id
+                ?? (CamaId is null ? _camas.FirstOrDefault(c => c.Compatible && !c.Cama.EsContingencia)?.Cama.Id : null);
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+    }
+
+    private async Task ReservarAsync()
+    {
+        if (Elegida is not { } c || !_candado.Entrar()) { return; }
+        _error = null;
+        try { await OnReservada.InvokeAsync(await Svc.AsignarCamaAsync(new AsignarCamaCmd(_s!.Id, c.Cama.Id, UrgenciasUi.Vacio(_nota), _contingencia), Permisos)); }
+        catch (InvalidOperationException ex)
+        {
+            _error = ex.Message;
+            await CargarAsync(conservarError: true);   // otra persona pudo tomar la cama
+        }
+        finally { _candado.Salir(); }
+    }
+}

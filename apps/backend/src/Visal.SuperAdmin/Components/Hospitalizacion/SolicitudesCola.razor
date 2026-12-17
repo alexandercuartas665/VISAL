@@ -1,0 +1,143 @@
+@using Visal.Application.Episodios
+@using Visal.Application.Hospitalizacion
+@using Visal.Domain.Entities
+@using Visal.SuperAdmin.Components.Urgencias
+@inject ISolicitudIngresoService Svc
+
+@* Capa 9 Ola 3 (wireframe 2): cola por prioridad y antiguedad. Abajo, los episodios que llegaron sin solicitud. *@
+
+<div class="ase-card" data-testid="hos-cola">
+    <div class="urg-filtros">
+        <label>Unidad
+            <select class="form-select form-select-sm" value="@_alcance" @onchange="AlcanceAsync" data-testid="hos-cola-alcance">
+                <option value="unidad">Esta unidad y sin preferencia</option>
+                <option value="sede">Toda la sede</option>
+            </select>
+        </label>
+        <label class="urg-check"><input type="checkbox" checked="@_cerradas" @onchange="CerradasAsync" data-testid="hos-cola-cerradas" /> Incluir cerradas hoy</label>
+    </div>
+    @if (_error is not null) { <div class="ase-alert">@_error</div> }
+    @if (_filas is null) { <div class="ase-empty">Cargando...</div> }
+    else if (_filas.Count == 0) { <div class="ase-empty">@(_alcance == "unidad" ? "Sin solicitudes pendientes en la unidad." : "Sin solicitudes pendientes en la sede.")</div> }
+    else
+    {
+        <div style="overflow-x:auto">
+        <table class="table table-sm table-hover urg-tbl">
+            <thead><tr><th>Espera</th><th>Prioridad</th><th>Numero</th><th>Paciente</th><th>Origen</th><th>Servicio / unidad</th><th>Requisitos</th><th>Solicitante</th><th>Estado</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var s in _filas)
+                {
+                    var abierta = s.Estado is SolicitudEstado.Pendiente or SolicitudEstado.CamaAsignada;
+                    <tr @key="s.Id" data-testid="hos-cola-fila" data-numero="@s.EpisodioNumero">
+                        <td class="hos-espera @(s.EsperaExcedida ? "urg-tarde" : "")" title="@(s.EsperaExcedida ? "Supera el plazo de la sede" : null)">
+                            @if (!abierta) { <text>@UrgenciasUi.Hora(s.CerradaEn)</text> }
+                            else if (s.ProgramadaPara is { } prog) { <text>prog. @UrgenciasUi.FechaHora(prog)</text> }
+                            else { <text>@(s.EsperaExcedida ? "! " : "")@UrgenciasUi.Transcurrido(s.SolicitadaEn, Ahora)</text> }
+                        </td>
+                        <td>@s.Prioridad</td>
+                        <td><button class="btn btn-link btn-sm p-0 urg-num" @onclick="() => OnAbrir.InvokeAsync(s.EpisodioId)">@s.EpisodioNumero</button></td>
+                        <td>@s.PacienteNombre @if (s.EsNn) { <span class="urg-chip urg-chip-nn">NN</span> }<div class="text-muted">@s.PacienteDocumento @HospitalizacionUi.EdadSexo(s.Edad, s.Sexo)</div></td>
+                        <td>@HospitalizacionUi.Origen(s.Origen)
+                            <div class="text-muted">@(s.EpisodioOrigenNumero ?? s.ReferenciaExterna)@(s.OrigenAbierto && s.OrigenUbicacion is not null ? " en " + s.OrigenUbicacion : "")</div>
+                            @foreach (var k in s.CodigosOrigenActivos) { <span class="urg-chip urg-chip-codigo" title="No se puede ingresar hasta cerrar el codigo">codigo @k</span> }</td>
+                        <td>@s.ServicioSolicitado<div class="text-muted">@(s.UnidadSolicitadaNombre ?? "cualquier unidad")</div></td>
+                        <td>@HospitalizacionUi.Requisitos(s)</td>
+                        <td>@s.SolicitadaPorNombre<div class="text-muted">@UrgenciasUi.Hora(s.SolicitadaEn)</div></td>
+                        <td data-testid="hos-cola-estado">@HospitalizacionUi.Estado(s.Estado)<div class="text-muted">@(abierta ? s.CamaAsignadaCodigo : s.CierreMotivo)</div></td>
+                        <td>
+                            @if (abierta)
+                            {
+                                var pendiente = s.Estado == SolicitudEstado.Pendiente;
+                                <div class="hos-acc">
+                                    @if (pendiente && Permisos.AsignarCama) { <button class="btn btn-primary btn-sm" @onclick="() => OnProponer.InvokeAsync(s)" data-testid="hos-cola-proponer">Proponer camas</button> }
+                                    @if (!pendiente && Permisos.Ingresar) { <button class="btn btn-primary btn-sm" @onclick="() => OnIngresar.InvokeAsync(s)" data-testid="hos-cola-ingresar">Ingresar</button> }
+                                    @if (!pendiente && Permisos.AsignarCama) { <button class="btn btn-outline-secondary btn-sm" @onclick="() => OnLiberar.InvokeAsync(s)" data-testid="hos-cola-liberar">Liberar reserva</button> }
+                                    @if (Permisos.Solicitar)
+                                    {
+                                        <button class="btn btn-outline-secondary btn-sm" @onclick="() => OnEditar.InvokeAsync(s)" data-testid="hos-cola-editar">@(pendiente ? "Prioridad y requisitos" : "Prioridad")</button>
+                                        <button class="btn btn-outline-danger btn-sm" @onclick="() => OnCancelar.InvokeAsync(s)" data-testid="hos-cola-cancelar">Cancelar</button>
+                                    }
+                                    @if (pendiente && Permisos.AsignarCama) { <button class="btn btn-outline-danger btn-sm" @onclick="() => OnRechazar.InvokeAsync(s)" data-testid="hos-cola-rechazar">Rechazar</button> }
+                                </div>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+        </div>
+    }
+</div>
+
+@if (_huerfanos.Count > 0)
+{
+    <div class="ase-card" data-testid="hos-huerfanos">
+        <div class="urg-sec-t" style="padding:10px 14px 0">Episodios de hospitalizacion sin solicitud</div>
+        <table class="table table-sm urg-tbl">
+            <thead><tr><th>Numero</th><th>Paciente</th><th>Creado</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var e in _huerfanos)
+                {
+                    <tr @key="e.Id">
+                        <td class="urg-num">@e.Numero</td><td>@e.PacienteNombre <span class="text-muted">@e.PacienteDocumento</span></td><td>@UrgenciasUi.FechaHora(e.FechaInicio)</td>
+                        <td>@if (Permisos.Solicitar) { <button class="btn btn-outline-primary btn-sm" @onclick="() => OnCrear.InvokeAsync(e)" data-testid="hos-huerfano-crear">Crear solicitud</button> }</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public Guid SucursalId { get; set; }
+    [Parameter, EditorRequired] public Guid UnidadId { get; set; }
+    [Parameter, EditorRequired] public HospitalizacionPermisos Permisos { get; set; } = default!;
+    [Parameter] public DateTimeOffset Ahora { get; set; }
+    /// <summary>Cambia en cada refresco de la pagina: vuelve a leer la cola.</summary>
+    [Parameter] public int Version { get; set; }
+    [Parameter] public EventCallback<Guid> OnAbrir { get; set; }
+    [Parameter] public EventCallback<SolicitudIngresoDto> OnProponer { get; set; }
+    [Parameter] public EventCallback<SolicitudIngresoDto> OnIngresar { get; set; }
+    [Parameter] public EventCallback<SolicitudIngresoDto> OnLiberar { get; set; }
+    [Parameter] public EventCallback<SolicitudIngresoDto> OnEditar { get; set; }
+    [Parameter] public EventCallback<SolicitudIngresoDto> OnCancelar { get; set; }
+    [Parameter] public EventCallback<SolicitudIngresoDto> OnRechazar { get; set; }
+    [Parameter] public EventCallback<EpisodioDto> OnCrear { get; set; }
+
+    private string _alcance = "unidad";
+    private bool _cerradas;
+    private string? _error;
+    private IReadOnlyList<SolicitudIngresoDto>? _filas;
+    private IReadOnlyList<EpisodioDto> _huerfanos = [];
+    private (Guid, Guid, int)? _cargado;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_cargado == (SucursalId, UnidadId, Version)) { return; }
+        _cargado = (SucursalId, UnidadId, Version);
+        await CargarAsync();
+    }
+
+    private async Task CargarAsync()
+    {
+        try
+        {
+            _filas = await Svc.ListarColaAsync(SucursalId, _alcance == "unidad" ? UnidadId : null, _cerradas, Permisos);
+            _huerfanos = await Svc.ListarHuerfanosAsync(new HuerfanosFiltro(SucursalId), Permisos);
+            _error = null;
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+    }
+
+    private Task AlcanceAsync(ChangeEventArgs e)
+    {
+        _alcance = e.Value?.ToString() ?? "unidad";
+        return CargarAsync();
+    }
+
+    private Task CerradasAsync(ChangeEventArgs e)
+    {
+        _cerradas = e.Value is true;
+        return CargarAsync();
+    }
+}

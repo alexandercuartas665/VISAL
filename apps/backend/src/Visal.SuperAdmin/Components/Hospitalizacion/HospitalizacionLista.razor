@@ -1,0 +1,109 @@
+@using Visal.Application.Hospitalizacion
+@using Visal.Application.Plataforma.Acceso
+@using Visal.Domain.Entities
+@using Visal.SuperAdmin.Components.Urgencias
+@inject IHospitalizacionService Svc
+
+@* Capa 9 Ola 3 (wireframe 3): episodios abiertos y cerrados, ultimos 90 dias por defecto, de 50 en 50. *@
+
+<div class="ase-card" data-testid="hos-lista">
+    <div class="urg-filtros">
+        <label>Buscar<input class="form-control form-control-sm" style="min-width:230px" placeholder="@(Permisos.VerNombre ? "Numero, documento o nombre" : "Numero")"
+                            @bind="_texto" @bind:event="oninput" @onkeydown="TeclaAsync" data-testid="hos-lista-texto" /></label>
+        <label>Estado
+            <select class="form-select form-select-sm" @bind="_estado" data-testid="hos-lista-filtro-estado">
+                <option value="">Todos</option>
+                @foreach (var e in Estados) { <option value="@e">@HospitalizacionUi.Estado(e)</option> }
+            </select>
+        </label>
+        <label>Servicio<input class="form-control form-control-sm" @bind="_servicio" /></label>
+        <label>Unidad
+            <select class="form-select form-select-sm" @bind="_alcance"><option value="unidad">Esta unidad</option><option value="sede">Toda la sede</option></select>
+        </label>
+        <label>Desde<input type="date" class="form-control form-control-sm" @bind="_desde" /></label>
+        <label>Hasta<input type="date" class="form-control form-control-sm" @bind="_hasta" /></label>
+        <label class="urg-check"><input type="checkbox" @bind="_soloAbiertos" /> Solo abiertos</label>
+        <button class="btn btn-primary btn-sm" @onclick="() => BuscarAsync(1)" data-testid="hos-lista-buscar">Buscar</button>
+    </div>
+    @if (_error is not null) { <div class="ase-alert">@_error</div> }
+    @if (_pagina is null) { <div class="ase-empty">Cargando...</div> }
+    else if (_pagina.Items.Count == 0) { <div class="ase-empty">No hay episodios con estos filtros.</div> }
+    else
+    {
+        <div style="overflow-x:auto">
+        <table class="table table-sm table-hover urg-tbl">
+            <thead><tr><th>Numero</th><th>Paciente</th><th>Servicio</th><th>Unidad / cama</th><th>Tratante</th><th>Ingreso</th><th>Dias</th><th>Estado</th><th>Alertas</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var x in _pagina.Items)
+                {
+                    <tr @key="x.Episodio.Id" data-testid="hos-lista-fila">
+                        <td class="urg-num">@x.Episodio.Numero</td>
+                        <td>@x.PacienteNombre<div class="text-muted">@x.TipoDocumento @x.NumeroDocumento</div></td>
+                        <td>@x.Ingreso?.ServicioTratante</td>
+                        <td>@(x.CamaCodigo is null ? "-" : $"{x.UnidadNombre} / {x.CamaCodigo}{(x.CamaEsReserva ? " (reservada)" : "")}")</td>
+                        <td>@x.MedicoTratanteNombre</td>
+                        <td>@UrgenciasUi.FechaHora(x.IngresadaEn)</td>
+                        <td>@(x.IngresadaEn is null ? "-" : x.DiasEstancia)</td>
+                        <td data-testid="hos-lista-estado">@HospitalizacionUi.Estado(x.Episodio.Estado)</td>
+                        <td>@(x.AlertasAbiertas == 0 ? "" : x.AlertasAbiertas)</td>
+                        <td><button class="btn btn-light btn-sm" @onclick="() => OnAbrir.InvokeAsync(x.Episodio.Id)" data-testid="hos-lista-abrir">Abrir</button></td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+        </div>
+        <div class="urg-pag">
+            <span>@_pagina.Total episodio(s)</span>
+            <span>
+                <button class="btn btn-light btn-sm" disabled="@(_num <= 1)" @onclick="() => BuscarAsync(_num - 1)">Anterior</button>
+                Pagina @_num de @Paginas
+                <button class="btn btn-light btn-sm" disabled="@(_num >= Paginas)" @onclick="() => BuscarAsync(_num + 1)">Siguiente</button>
+            </span>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Guid SucursalId { get; set; }
+    [Parameter, EditorRequired] public Guid UnidadId { get; set; }
+    [Parameter, EditorRequired] public HospitalizacionPermisos Permisos { get; set; } = default!;
+    [Parameter] public EventCallback<Guid> OnAbrir { get; set; }
+
+    private const int Tamano = 50;
+    private static readonly EpisodioEstado[] Estados = [EpisodioEstado.Planned, EpisodioEstado.Arrived, EpisodioEstado.InProgress, EpisodioEstado.OnLeave, EpisodioEstado.Finished, EpisodioEstado.Cancelled];
+
+    private string? _texto, _servicio, _error;
+    private string _estado = "", _alcance = "sede";
+    private bool _soloAbiertos;
+    private DateOnly _desde = DateOnly.FromDateTime(UrgenciasUi.ABogota(DateTimeOffset.UtcNow).Date).AddDays(-90);
+    private DateOnly _hasta = DateOnly.FromDateTime(UrgenciasUi.ABogota(DateTimeOffset.UtcNow).Date);
+    private int _num = 1;
+    private PaginaDto<HospitalizacionEpisodioDto>? _pagina;
+    private (Guid, Guid)? _cargado;
+
+    private int Paginas => _pagina is null ? 1 : Math.Max(1, (int)Math.Ceiling(_pagina.Total / (double)Tamano));
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_cargado == (SucursalId, UnidadId)) { return; }
+        _cargado = (SucursalId, UnidadId);
+        await BuscarAsync(1);
+    }
+
+    private Task TeclaAsync(KeyboardEventArgs e) => e.Key == "Enter" ? BuscarAsync(1) : Task.CompletedTask;
+
+    private async Task BuscarAsync(int pagina)
+    {
+        _error = null;
+        try
+        {
+            var bogota = TimeSpan.FromHours(-5);
+            _pagina = await Svc.ListarAsync(new HospitalizacionFiltro(SucursalId, _alcance == "unidad" ? UnidadId : null,
+                Enum.TryParse<EpisodioEstado>(_estado, out var e) ? [e] : null, UrgenciasUi.Vacio(_servicio), null,
+                new DateTimeOffset(_desde.ToDateTime(TimeOnly.MinValue), bogota), new DateTimeOffset(_hasta.ToDateTime(TimeOnly.MaxValue), bogota),
+                UrgenciasUi.Vacio(_texto), _soloAbiertos, pagina, Tamano), Permisos);
+            _num = pagina;
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+    }
+}

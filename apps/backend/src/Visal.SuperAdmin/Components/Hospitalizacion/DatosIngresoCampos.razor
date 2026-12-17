@@ -1,0 +1,43 @@
+@using Visal.Application.Hospitalizacion
+@using Visal.SuperAdmin.Components.Urgencias
+
+@* Capa 9 Ola 3: datos administrativos del ingreso. Los usan el ingreso y "Editar datos" de la ficha. *@
+
+<label class="urg-check"><input type="checkbox" @bind="Datos.Acompanante" data-testid="hos-dat-acompanante" /> Requiere acompanante permanente</label>
+<label class="urg-check"><input type="checkbox" @bind="Datos.RiesgoFuga" data-testid="hos-dat-fuga" /> Riesgo de fuga</label>
+<div class="urg-grid">
+    <label><span class="@(Datos.Acompanante || Datos.RiesgoFuga ? "urg-req" : "")">Acompanante</span><input class="form-control form-control-sm" @bind="Datos.Nombre" maxlength="200" data-testid="hos-dat-nombre" /></label>
+    <label>Parentesco<input class="form-control form-control-sm" @bind="Datos.Parentesco" maxlength="60" /></label>
+    <label><span class="@(Datos.Acompanante || Datos.RiesgoFuga ? "urg-req" : "")">Telefono</span><input class="form-control form-control-sm" @bind="Datos.Telefono" maxlength="40" data-testid="hos-dat-telefono" /></label>
+    <label>Autorizacion<input class="form-control form-control-sm" @bind="Datos.Autorizacion" maxlength="100" data-testid="hos-dat-autorizacion" /></label>
+    <label>Dias autorizados<input type="number" min="1" class="form-control form-control-sm" @bind="Datos.Dias" /></label>
+    <label>La autorizacion vence<input type="date" class="form-control form-control-sm" @bind="Datos.Vence" /></label>
+</div>
+<label class="urg-campo">Observaciones<textarea class="form-control form-control-sm" rows="2" @bind="Datos.Observaciones" maxlength="2000"></textarea></label>
+
+@code {
+    [Parameter, EditorRequired] public Modelo Datos { get; set; } = default!;
+
+    public sealed class Modelo
+    {
+        public bool Acompanante { get; set; }
+        public bool RiesgoFuga { get; set; }
+        public string? Nombre { get; set; }
+        public string? Parentesco { get; set; }
+        public string? Telefono { get; set; }
+        public string? Autorizacion { get; set; }
+        public int? Dias { get; set; }
+        public DateOnly? Vence { get; set; }
+        public string? Observaciones { get; set; }
+
+        /// <summary>La autorizacion vale hasta el final de ese dia en Colombia.</summary>
+        public DateTimeOffset? VenceEn => Vence is { } d ? new DateTimeOffset(d.ToDateTime(new TimeOnly(23, 59)), TimeSpan.FromHours(-5)) : null;
+
+        public static Modelo De(HospitalizacionIngresoDto i) => new()
+        {
+            Acompanante = i.RequiereAcompanantePermanente, RiesgoFuga = i.RiesgoFuga, Nombre = i.AcompananteNombre, Parentesco = i.AcompananteParentesco, Telefono = i.AcompananteTelefono,
+            Autorizacion = i.AutorizacionNumero, Dias = i.DiasAutorizados, Vence = i.AutorizacionVenceEn is { } v ? DateOnly.FromDateTime(UrgenciasUi.ABogota(v).DateTime) : null,
+            Observaciones = i.Observaciones,
+        };
+    }
+}

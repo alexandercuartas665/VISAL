@@ -8,7 +8,7 @@
     R-fix H-R-4: el chip del codigo lleva el tiempo desde la activacion; se recalcula en cada refresco del tablero.
 *@
 @if (Card.EsNn || Card.MenorSinAcompanante || Card.PacientePrivadoLibertad || Card.NotificacionObligatoria || Card.ReevaluacionVencida
-    || (MostrarNivel && Card.NivelFinal is not null) || Card.CodigosActivos.Count > 0 || Card.HcAbierta || Card.EventoDesastre || Card.Abreviado is not null)
+    || (MostrarNivel && Card.NivelFinal is not null) || Card.CodigosActivos.Count > 0 || Card.HcAbierta || Card.EventoDesastre || Card.Abreviado is not null || Card.EsperaCama is not null)
 {
     <div style="display:flex; gap:4px; flex-wrap:wrap; margin-top:3px">
         @if (Card.EventoDesastre) { <span class="urg-chip urg-chip-alerta" data-testid="urg-chip-desastre">Desastre</span> }
@@ -32,6 +32,11 @@
         @if (UrgenciasUi.ChipNn(Card.EsNn, Card.NnReconciliadoEn) is { } nn) { <span class="urg-chip urg-chip-nn" data-testid="urg-chip-nn">@nn</span> }
         @if (Card.MenorSinAcompanante) { <span class="urg-chip urg-chip-alerta">menor sin acompanante</span> }
         @if (Card.PacientePrivadoLibertad) { <span class="urg-chip urg-chip-alerta">privado de libertad</span> }
+        @if (Card.EsperaCama is { } cama)
+        {
+            @* IMP-133: el medico ya decidio hospitalizar; el paciente sigue aqui hasta llegar a la cama. *@
+            <span class="urg-chip urg-sev-0" data-testid="urg-chip-cama">@(cama.CamaCodigo is null ? "espera cama" : "cama " + cama.CamaCodigo) @UrgenciasUi.Transcurrido(cama.Desde, DateTimeOffset.UtcNow)</span>
+        }
         @if (Card.HcAbierta) { <span class="urg-chip" data-testid="urg-chip-hc">HC abierta</span> }
     </div>
 }

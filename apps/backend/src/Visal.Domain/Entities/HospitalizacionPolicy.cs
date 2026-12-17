@@ -55,7 +55,7 @@ public class HospitalizacionPolicy : TenantEntity, IVersionClinicaAprobable
 
     // Cola de ingreso.
     public int SolicitudSinCamaAlertaMin { get; set; } = 120;
-    /// <summary>true solo para migrar historicos.</summary>
+    /// <summary>Reservada para migrar historicos. Hoy no la usa ningun servicio: nunca permite ingresar en una sede sin habilitar.</summary>
     public bool PermitirIngresoDirectoSinSolicitud { get; set; }
     public bool PermitirContingencia { get; set; } = true;
     public int MaxContingenciaPorUnidad { get; set; } = 2;

@@ -69,6 +69,6 @@ public sealed record HabitacionMapaDto(LocationDto? Habitacion, IReadOnlyList<Ca
 public sealed record CamaMapaDto(LocationDto Cama, HospitalizacionEpisodioDto? Ocupante, SolicitudIngresoDto? Reserva, bool TieneMonitor, int NivelRealce);
 
 public sealed record MapaCamasContadoresDto(int Disponibles, int Ocupadas, int Reservadas, int Limpieza, int Aislamiento, int Bloqueadas, int Mantenimiento,
-    int ContingenciaOcupadas, int ContingenciaMax, int SolicitudesPendientes, int CapacidadActiva, decimal OcupacionPct);
+    int ContingenciaEnUso, int ContingenciaMax, int SolicitudesPendientes, int CapacidadActiva, decimal OcupacionPct);
 
 public sealed record UnidadResumenDto(Guid UnidadLocationId, string Nombre, string? Codigo, int Ocupadas, int CapacidadActiva, int Disponibles, int SolicitudesPendientes);

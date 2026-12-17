@@ -132,7 +132,7 @@ public sealed partial class SolicitudIngresoService
             var s = await SolicitudesDb.BloquearAsync(db, cmd.SolicitudId, tenantId, ct);
             if (SolicitudIngresoTransicionValidator.Validar(s.Estado, SolicitudEstado.Ingresada) is { } err) throw new InvalidOperationException(err);
             var politica = await politicas.GetAsync(s.SucursalId, ct);
-            if (!politica.HabilitadoProduccion && !politica.PermitirIngresoDirectoSinSolicitud) throw new InvalidOperationException(MsgSedeNoHabilitada);
+            if (!politica.HabilitadoProduccion) throw new InvalidOperationException(MsgSedeNoHabilitada);
             await ValidarProfesionalAsync(db, cmd.MedicoTratanteProfesionalId, "El medico tratante", ct);
             if (cmd.EnfermeraJefeProfesionalId is Guid jefe) await ValidarProfesionalAsync(db, jefe, "La enfermera jefe", ct);
 

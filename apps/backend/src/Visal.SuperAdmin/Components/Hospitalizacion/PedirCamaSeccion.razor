@@ -20,7 +20,7 @@
             El episodio de urgencias se cierra cuando el paciente llegue a la cama.
         </div>
         @if (s.CodigosOrigenActivos.Count > 0) { <div class="urg-aviso" style="margin-top:6px">Hay un codigo activo (@string.Join(", ", s.CodigosOrigenActivos)): cierralo antes del traslado.</div> }
-        @if (_perm is { Solicitar: true }) { <button class="btn btn-outline-danger btn-sm" style="margin-top:8px" @onclick="() => _revertir = true" data-testid="urg-cama-revertir">Revertir la decision</button> }
+        @if (_perm is { Solicitar: true, AtenderUrgencias: true }) { <button class="btn btn-outline-danger btn-sm" style="margin-top:8px" @onclick="() => _revertir = true" data-testid="urg-cama-revertir">Revertir la decision</button> }
     }
     else if (_s is { Estado: SolicitudEstado.Ingresada } i)
     {

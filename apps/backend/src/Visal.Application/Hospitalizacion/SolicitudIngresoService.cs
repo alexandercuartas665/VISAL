@@ -57,6 +57,8 @@ public sealed partial class SolicitudIngresoService(
             if (solicitadaEn > ahora.AddMinutes(1)) throw new InvalidOperationException("La hora de la solicitud no puede ser futura.");
             if (cmd.ProgramadaPara is not null && cmd.Origen != SolicitudOrigen.Programado)
                 throw new InvalidOperationException("La fecha programada solo aplica a un ingreso programado.");
+            if (cmd.ProgramadaPara is DateTimeOffset prog && HospitalizacionHora.Local(prog).Date < HospitalizacionHora.Local(ahora).Date)
+                throw new InvalidOperationException("La fecha programada no puede ser anterior a hoy.");
             if (SolicitudIngresoTransicionValidator.ValidarPrioridad(cmd.Origen, cmd.Prioridad) is { } errPrioridad) throw new InvalidOperationException(errPrioridad);
             var referencia = Opcional(cmd.ReferenciaExterna, 300, "La institucion o numero de remision");
             if (cmd.Origen == SolicitudOrigen.Referencia && referencia is null)

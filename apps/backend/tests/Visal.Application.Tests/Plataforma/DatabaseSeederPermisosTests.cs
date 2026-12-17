@@ -75,7 +75,7 @@ public sealed class DatabaseSeederPermisosTests
         var (db, seeder, _) = await MontarConSedeAsync();
         await seeder.EnsureCuentaE2EAsync(baseDatos);
         Assert.False(await db.PlatformUsers.IgnoreQueryFilters().AnyAsync(p => p.Email == DatabaseSeeder.E2EEmail));
-        Assert.False(await db.Roles.IgnoreQueryFilters().AnyAsync(r => r.Nombre.StartsWith("E2E")));
+        Assert.False(await db.Roles.IgnoreQueryFilters().AnyAsync(r => r.Nombre.StartsWith("E2E") || r.Nombre == DatabaseSeeder.RolMedicoHospitalario || r.Nombre == DatabaseSeeder.RolEnfermeriaHospitalaria));
         Assert.False(await db.PlatformUsers.IgnoreQueryFilters().AnyAsync(p => p.Email.StartsWith("e2e")));
     }
 
@@ -99,6 +99,27 @@ public sealed class DatabaseSeederPermisosTests
             Assert.DoesNotContain("hospitalizacion.policy_aprobar", c.Permisos);
         }
         Assert.Equal(["hospitalizacion.limpieza"], await PermisosDeAsync(db, "E2E Servicios Generales"));
+    }
+
+    /// <summary>Roles aparte (USUARIO 2026-12-17): conservan lo del rol Atencion y no traen permisos de configurar, aprobar ni autorizar.</summary>
+    [Theory]
+    [InlineData(DatabaseSeeder.RolMedicoHospitalario, "hospitalizacion.alta_medica", "hospitalizacion.plan_cuidado")]
+    [InlineData(DatabaseSeeder.RolEnfermeriaHospitalaria, "hospitalizacion.plan_cuidado", "hospitalizacion.alta_medica")]
+    public async Task Roles_aparte_de_urgencias_y_hospitalizacion_solo_con_la_operacion_diaria(string nombre, string propio, string ajeno)
+    {
+        var (db, seeder, _) = await MontarConSedeAsync();
+        await seeder.EnsureCuentaE2EAsync(DatabaseSeeder.E2EBaseDatos);
+        await seeder.EnsureCuentaE2EAsync(DatabaseSeeder.E2EBaseDatos);
+
+        var rol = await db.Roles.IgnoreQueryFilters().SingleAsync(r => r.Nombre == nombre);
+        Assert.False(await db.TenantUsers.IgnoreQueryFilters().AnyAsync(u => u.RolId == rol.Id));
+        var permisos = await PermisosDeAsync(db, nombre);
+        var catalogo = ModuloCatalogo.Todos.Select(m => m.Key).ToHashSet();
+        Assert.All(permisos, p => Assert.Contains(p, catalogo));
+        Assert.Superset(new HashSet<string> { "profesionales", "urgencias", "hospitalizacion", propio }, permisos.ToHashSet());
+        Assert.DoesNotContain(ajeno, permisos);
+        Assert.DoesNotContain(permisos, p => p.StartsWith("cfg-") || p.Contains("aprobar") || p.Contains("autorizar") || p.Contains("sensibles")
+            || p.Contains("habilitar") || p.Contains("kpis") || p.Contains("override"));
     }
 
     [Fact]

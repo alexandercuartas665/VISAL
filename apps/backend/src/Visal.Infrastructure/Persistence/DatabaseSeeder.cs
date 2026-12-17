@@ -278,6 +278,32 @@ public sealed class DatabaseSeeder
              "cfg-hospitalizacion", "episodios.reabrir"]),
     ];
 
+    /// <summary>
+    /// Roles aparte para quien trabaja en Urgencias y Hospitalizacion (USUARIO, 2026-12-17: uno de medicos y otro de
+    /// enfermeria). Son el modelo de los que el administrador creara en produccion. Un usuario tiene un solo rol, asi que
+    /// conservan lo del rol "Atencion" (profesionales). Traen la operacion diaria; no configuran, no aprueban, no autorizan
+    /// como segunda persona ni ven casos sensibles o indicadores.
+    /// </summary>
+    public const string RolMedicoHospitalario = "Medico Urgencias y Hospitalizacion";
+    public const string RolEnfermeriaHospitalaria = "Enfermeria Urgencias y Hospitalizacion";
+
+    public static readonly string[] PermisosRolMedicoHospitalario =
+    [
+        "profesionales",
+        "urgencias", "urgencias.triaje", "urgencias.atender", "urgencias.codigos", "urgencias.cerrar", "urgencias.alertas",
+        "hospitalizacion", "hospitalizacion.solicitar", "hospitalizacion.trasladar", "hospitalizacion.cambiar_tratante",
+        "hospitalizacion.interconsulta", "hospitalizacion.interconsulta.responder", "hospitalizacion.permiso_salida", "hospitalizacion.alta_medica",
+        "hospitalizacion.codigos", "hospitalizacion.alertas", "historias", "notas", "ordenes",
+    ];
+
+    public static readonly string[] PermisosRolEnfermeriaHospitalaria =
+    [
+        "profesionales",
+        "urgencias", "urgencias.admitir", "urgencias.triaje", "urgencias.ubicar", "urgencias.codigos", "urgencias.alertas",
+        "hospitalizacion", "hospitalizacion.ingresar", "hospitalizacion.plan_cuidado", "hospitalizacion.permiso_salida", "hospitalizacion.egresar",
+        "hospitalizacion.conteo_fisico", "hospitalizacion.codigos", "hospitalizacion.alertas", "ubicaciones.operar", "historias", "notas",
+    ];
+
     private const string DescripcionRolHospitalizacion = "Cuenta de prueba e2e de Hospitalizacion (solo desarrollo).";
 
     /// <summary>Crea las cuentas e2e si <paramref name="baseDatos"/> es <see cref="E2EBaseDatos"/>; en cualquier otra base no hace nada.</summary>
@@ -295,20 +321,26 @@ public sealed class DatabaseSeeder
             "Cuenta de prueba e2e (solo desarrollo). Sin permisos de Urgencias.", [E2EPermiso]), cancellationToken);
         foreach (var cuenta in CuentasHospitalizacion)
             await CrearCuentaE2EAsync(tenant.Id, sede.Id, cuenta, cancellationToken);
+        const string descripcion = "Modelo del rol aparte para Urgencias y Hospitalizacion (solo desarrollo).";
+        await RolE2EAsync(tenant.Id, RolMedicoHospitalario, descripcion, PermisosRolMedicoHospitalario, cancellationToken);
+        await RolE2EAsync(tenant.Id, RolEnfermeriaHospitalaria, descripcion, PermisosRolEnfermeriaHospitalaria, cancellationToken);
+    }
+
+    /// <summary>Crea el rol si no existe; si ya existe no lo toca.</summary>
+    private async Task<Rol> RolE2EAsync(Guid tenantId, string nombre, string descripcion, string[] permisos, CancellationToken cancellationToken)
+    {
+        if (await _db.Roles.IgnoreQueryFilters().FirstOrDefaultAsync(r => r.TenantId == tenantId && r.Nombre == nombre, cancellationToken) is { } ya) { return ya; }
+        var rol = new Rol { TenantId = tenantId, Nombre = nombre, Descripcion = descripcion, Activo = true };
+        _db.Roles.Add(rol);
+        foreach (var permiso in permisos)
+            _db.RolPermisos.Add(new RolPermiso { TenantId = tenantId, RolId = rol.Id, Modulo = permiso, Ver = true });
+        await _db.SaveChangesAsync(cancellationToken);
+        return rol;
     }
 
     private async Task CrearCuentaE2EAsync(Guid tenantId, Guid sedeId, CuentaE2E cuenta, CancellationToken cancellationToken)
     {
-        var rol = await _db.Roles.IgnoreQueryFilters()
-            .FirstOrDefaultAsync(r => r.TenantId == tenantId && r.Nombre == cuenta.Rol, cancellationToken);
-        if (rol is null)
-        {
-            rol = new Rol { TenantId = tenantId, Nombre = cuenta.Rol, Descripcion = cuenta.Descripcion, Activo = true };
-            _db.Roles.Add(rol);
-            foreach (var permiso in cuenta.Permisos)
-                _db.RolPermisos.Add(new RolPermiso { TenantId = tenantId, RolId = rol.Id, Modulo = permiso, Ver = true });
-            await _db.SaveChangesAsync(cancellationToken);
-        }
+        var rol = await RolE2EAsync(tenantId, cuenta.Rol, cuenta.Descripcion, cuenta.Permisos, cancellationToken);
 
         if (await _db.PlatformUsers.IgnoreQueryFilters().AnyAsync(p => p.Email == cuenta.Email, cancellationToken)) { return; }
         var pu = new PlatformUser

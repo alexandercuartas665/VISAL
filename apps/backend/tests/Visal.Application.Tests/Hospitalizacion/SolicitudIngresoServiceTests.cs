@@ -44,6 +44,7 @@ public sealed class SolicitudIngresoServiceTests
         Assert.Contains("futura", await ErrorAsync(() => h.Solicitudes.CrearAsync(h.Cmd(p) with { SolicitadaEn = h.K.Clock.GetUtcNow().AddHours(1) }, H.Todo)));
         Assert.Contains("ingreso programado", await ErrorAsync(() => h.Solicitudes.CrearAsync(
             h.Cmd(p, SolicitudOrigen.Referencia, referencia: "R-1") with { ProgramadaPara = h.K.Clock.GetUtcNow() }, H.Todo)));
+        Assert.Contains("anterior a hoy", await ErrorAsync(() => h.Solicitudes.CrearAsync(h.Cmd(p) with { ProgramadaPara = h.K.Clock.GetUtcNow().AddDays(-1) }, H.Todo)));
         Assert.Empty(h.Leer(db => db.SolicitudesIngreso.ToList()));
     }
 
@@ -164,6 +165,8 @@ public sealed class SolicitudIngresoServiceTests
         Assert.Equal(SolicitudIngresoService.MsgContingenciaSinConfirmar, await ErrorAsync(() => h.ReservarAsync(a.Id, "CT1")));
         await h.ReservarAsync(a.Id, "CT1", contingencia: true);
         Assert.Equal(1, h.K.Auditorias("hospitalizacion.contingencia_forzada", a.Id));
+        var k = (await h.Tablero.GetMapaAsync(h.Unidad, H.Todo)).Contadores;
+        Assert.Equal((1, 1), (k.ContingenciaEnUso, k.ContingenciaMax));
         Assert.Contains("maximo de espacios de contingencia", await ErrorAsync(() => h.ReservarAsync(b.Id, "CT2", contingencia: true)));
         Assert.Equal(SolicitudIngresoService.MsgContingenciaSinReserva, await ErrorAsync(async () =>
         {
@@ -241,7 +244,8 @@ public sealed class SolicitudIngresoServiceTests
     [Fact]
     public async Task Ingresar_exige_sede_habilitada_acompanante_si_hay_riesgo_y_motivo_si_se_registra_tarde()
     {
-        var h = await H.CrearAsync(p => p.HabilitadoProduccion = false);
+        // La marca de migracion no reemplaza la habilitacion de la sede.
+        var h = await H.CrearAsync(p => (p.HabilitadoProduccion, p.PermitirIngresoDirectoSinSolicitud) = (false, true));
         var s = await h.PedirAsync("2023");
 
         Assert.Equal(SolicitudIngresoService.MsgSedeNoHabilitada, await ErrorAsync(() => h.Solicitudes.IngresarAsync(h.CmdIngreso(s.Id, "101A"), H.Todo)));

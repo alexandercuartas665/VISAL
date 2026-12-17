@@ -62,7 +62,7 @@ public sealed class HospitalizacionTableroService(
 
     /// <summary>
     /// La capacidad son las camas habilitadas: sin bloqueadas, en mantenimiento ni espacios de contingencia. Con pacientes en
-    /// contingencia la ocupacion pasa de 100.
+    /// contingencia la ocupacion pasa de 100. La contingencia en uso cuenta tambien las reservas, igual que el tope al reservar.
     /// </summary>
     private static MapaCamasContadoresDto Contar(List<CamaMapaDto> camas, int maxContingencia, int solicitudes)
     {
@@ -70,7 +70,7 @@ public sealed class HospitalizacionTableroService(
         var ocupadas = camas.Count(ConPaciente);
         var capacidad = camas.Count(c => EsCapacidad(c.Cama.Estado, c.Cama.EsContingencia));
         return new MapaCamasContadoresDto(camas.Count(c => EsLibre(c.Cama.Estado, c.Cama.EsContingencia)), ocupadas, N(LocationEstado.Reservada), N(LocationEstado.Limpieza), N(LocationEstado.Aislamiento),
-            N(LocationEstado.Bloqueada), N(LocationEstado.Mantenimiento), camas.Count(c => c.Cama.EsContingencia && ConPaciente(c)), maxContingencia, solicitudes, capacidad,
+            N(LocationEstado.Bloqueada), N(LocationEstado.Mantenimiento), camas.Count(c => c.Cama.EsContingencia && c.Ocupante is not null), maxContingencia, solicitudes, capacidad,
             capacidad == 0 ? 0 : Math.Round(ocupadas * 100m / capacidad, 1));
     }
 

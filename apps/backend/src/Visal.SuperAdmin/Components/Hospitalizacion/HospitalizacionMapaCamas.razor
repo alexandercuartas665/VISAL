@@ -53,7 +53,7 @@ else
         <span class="hos-kpi"><b>@k.Reservadas</b>reservadas</span>
         <span class="hos-kpi"><b>@k.Limpieza</b>en limpieza</span>
         <span class="hos-kpi"><b>@(k.Bloqueadas + k.Mantenimiento)</b>bloqueadas o en mantenimiento</span>
-        <span class="hos-kpi"><b>@k.ContingenciaOcupadas / @k.ContingenciaMax</b>contingencia</span>
+        <span class="hos-kpi"><b>@k.ContingenciaEnUso / @k.ContingenciaMax</b>contingencia en uso o reservada</span>
         <span class="hos-kpi"><b>@k.OcupacionPct.ToString("0")%</b>de ocupacion</span>
     </div>
 }

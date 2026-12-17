@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using Visal.Domain.Entities;
 
@@ -15,6 +13,9 @@ public static class HospitalizacionFormatos
 {
     public const string PlanCuidado = "PLAN_CUIDADO";
     public const string Epicrisis = "EPICRISIS";
+
+    /// <summary>Formatos que solo se abren desde Hospitalizacion: no se ofrecen como historia general.</summary>
+    public static bool EsDeHospitalizacion(string? tipo) => Tipos.Contains(tipo?.Trim() ?? "", StringComparer.OrdinalIgnoreCase);
     /// <summary>Los dos se exigen para habilitar la sede.</summary>
     public static readonly IReadOnlyList<string> Tipos = [PlanCuidado, Epicrisis];
 
@@ -29,11 +30,10 @@ public static class HospitalizacionFormatos
 
     public static string Escribir(IReadOnlyDictionary<string, FormatoAprobado> aprobados) => JsonSerializer.Serialize(aprobados, Opciones);
 
-    public static string Huella(string schemaJson) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(schemaJson)));
-
-    /// <summary>El formato sigue siendo exactamente el que se aprobo.</summary>
-    public static bool Vigente(FormatoAprobado? aprobado, string tipo, FormDefinition? form) =>
+    /// <summary>El formato sigue siendo el que se aprobo.</summary>
+    /// <param name="huella">Del contenido actual del formato.</param>
+    public static bool Vigente(FormatoAprobado? aprobado, string tipo, FormDefinition? form, string huella) =>
         aprobado is not null && form is not null && aprobado.FormDefinitionId == form.Id
         && string.Equals(form.Tipo?.Trim(), tipo, StringComparison.OrdinalIgnoreCase)
-        && aprobado.Version == form.Version && aprobado.Huella == Huella(form.SchemaJson);
+        && aprobado.Version == form.Version && aprobado.Huella == huella;
 }

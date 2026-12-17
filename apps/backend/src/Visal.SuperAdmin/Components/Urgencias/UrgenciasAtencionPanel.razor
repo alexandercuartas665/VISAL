@@ -127,7 +127,7 @@
     {
         if (Permisos.Atender)
         {
-            _formatos = (await FormsSvc.ListAsync()).Where(f => f.Activo).OrderBy(f => f.Nombre, StringComparer.OrdinalIgnoreCase).ToList();
+            _formatos = (await FormsSvc.ListAsync()).Where(f => f.Activo && !Visal.Domain.Hospitalizacion.HospitalizacionFormatos.EsDeHospitalizacion(f.Tipo)).OrderBy(f => f.Nombre, StringComparer.OrdinalIgnoreCase).ToList();
         }
     }
 

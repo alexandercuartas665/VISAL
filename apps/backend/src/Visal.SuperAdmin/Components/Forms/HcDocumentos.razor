@@ -259,6 +259,7 @@ else
     private bool EsEvolucion => TipoNorm == "EVOLUCION";
     private bool EsAtencion => TipoNorm == "ATENCION";
     // Femenino: "una evolucion", "una atencion"; "un consentimiento".
+    // IMP-132: EPICRISIS (Capa 9) usa esta misma lista desde la ola 6.
     private bool EsFemenino => EsEvolucion || EsAtencion || TipoNorm == "EPICRISIS";
     private string TextoSing => TipoNorm switch
     {

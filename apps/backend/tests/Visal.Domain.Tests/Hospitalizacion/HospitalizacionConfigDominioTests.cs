@@ -79,17 +79,24 @@ public class HospitalizacionConfigDominioTests
     public void La_aprobacion_de_un_formato_vale_solo_para_el_contenido_aprobado()
     {
         var form = new FormDefinition { Codigo = "EPI", Nombre = "Epicrisis", Tipo = "epicrisis", Version = "1", SchemaJson = "{\"children\":[]}" };
-        var a = new FormatoAprobado(form.Id, form.Codigo, form.Version, HospitalizacionFormatos.Huella(form.SchemaJson), Guid.NewGuid(), DateTimeOffset.UnixEpoch, null);
+        var a = new FormatoAprobado(form.Id, form.Codigo, form.Version, "H1", Guid.NewGuid(), DateTimeOffset.UnixEpoch, null);
         var leida = HospitalizacionFormatos.Leer(HospitalizacionFormatos.Escribir(new Dictionary<string, FormatoAprobado> { ["EPICRISIS"] = a }))["EPICRISIS"];
         Assert.Equal(a, leida);
-        Assert.True(HospitalizacionFormatos.Vigente(leida, "EPICRISIS", form));
-        Assert.False(HospitalizacionFormatos.Vigente(leida, "PLAN_CUIDADO", form));
-        Assert.False(HospitalizacionFormatos.Vigente(null, "EPICRISIS", form));
+        Assert.True(HospitalizacionFormatos.Vigente(leida, "EPICRISIS", form, "H1"));
+        Assert.False(HospitalizacionFormatos.Vigente(leida, "PLAN_CUIDADO", form, "H1"));
+        Assert.False(HospitalizacionFormatos.Vigente(null, "EPICRISIS", form, "H1"));
 
-        form.SchemaJson = "{\"children\":[{}]}";   // editado sin cambiar la version
-        Assert.False(HospitalizacionFormatos.Vigente(leida, "EPICRISIS", form));
+        Assert.False(HospitalizacionFormatos.Vigente(leida, "EPICRISIS", form, "H2"));   // editado sin cambiar la version
         Assert.Empty(HospitalizacionFormatos.Leer("ilegible"));
     }
+
+    [Theory]
+    [InlineData(" epicrisis ", true)]
+    [InlineData("PLAN_CUIDADO", true)]
+    [InlineData("HISTORIA", false)]
+    [InlineData(null, false)]
+    public void Los_formatos_de_hospitalizacion_no_se_ofrecen_como_historia(string? tipo, bool esperado) =>
+        Assert.Equal(esperado, HospitalizacionFormatos.EsDeHospitalizacion(tipo));
 
     [Theory]
     [InlineData("2026-12-17T12:00:00Z", "2026-12-17", "Manana")]   // 07:00 en Bogota

@@ -74,6 +74,27 @@ public sealed class HospitalizacionSeedPgTests(EpisodiosPgFixture fx) : IClassFi
             "recomendaciones", "resumen_evolucion"], Campos(forms.Single(f => f.Codigo == SeedHospitalizacion.FormEpicrisis)));
     }
 
+    [Fact]
+    public async Task La_siembra_no_toca_lo_que_la_empresa_ya_tenia()
+    {
+        var t = await fx.NuevoTenantAsync();
+        await using (var c = fx.NewContext(t))
+        {
+            c.FormDefinitions.Add(new FormDefinition { TenantId = t, Codigo = SeedHospitalizacion.FormEpicrisis, Nombre = "Epicrisis propia", Tipo = "EPICRISIS", SchemaJson = "{\"propio\":1}", Activo = true });
+            c.HospitalizacionPolicies.Add(new HospitalizacionPolicy { TenantId = t, HorasEpicrisisVencida = 7 });
+            c.EgresoChecklistVersiones.Add(new EgresoChecklistVersion { TenantId = t, Version = 4, Nombre = "Lista propia", ItemsJson = "[]" });
+            await c.SaveChangesAsync();
+        }
+        await SembrarAsync(t);
+
+        await using var v = fx.NewContext(t);
+        var f = await v.FormDefinitions.AsNoTracking().SingleAsync(x => x.Tipo == "EPICRISIS");
+        Assert.Equal(("Epicrisis propia", true), (f.Nombre, f.Activo));
+        Assert.Contains("propio", f.SchemaJson);
+        Assert.Equal(7, (await v.HospitalizacionPolicies.AsNoTracking().SingleAsync()).HorasEpicrisisVencida);
+        Assert.Equal(("Lista propia", 4), await v.EgresoChecklistVersiones.AsNoTracking().Select(x => new ValueTuple<string, int>(x.Nombre, x.Version)).SingleAsync());
+    }
+
     private static string[] Campos(FormDefinition f) =>
         FormSchema.FromJson(f.SchemaJson).Children.SelectMany(s => s.Children!).Select(n => n.Name!).Order(StringComparer.Ordinal).ToArray();
 

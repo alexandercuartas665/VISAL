@@ -11,6 +11,7 @@ namespace Visal.Application.Episodios;
 /// </summary>
 public sealed partial class LocationService
 {
+    /// <summary>Respaldo: lo normal es que la espera sobre la cama haga que el segundo reciba el bloqueo que ya existe.</summary>
     public const string MsgBloqueoRepetido = "Otro usuario acaba de registrar ese mismo bloqueo. Actualiza la pantalla.";
 
     public async Task<IReadOnlyList<LocationBloqueoDto>> ListarBloqueosAsync(Guid locationId, bool soloVigentes = true, CancellationToken ct = default)

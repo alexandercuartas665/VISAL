@@ -23,7 +23,7 @@ public sealed class EpisodiosDomiciliariosCierreService(
     IEpisodioService episodios,
     TimeProvider clock) : IEpisodiosDomiciliariosCierreService
 {
-    private static readonly TimeZoneInfo Bogota = ResolverBogota();
+    private static readonly TimeZoneInfo Bogota = Visal.Domain.Hospitalizacion.HospitalizacionHora.Bogota;
 
     public async Task<CierreDomiciliarioResultado> CorrerAsync(CancellationToken ct = default)
     {
@@ -74,11 +74,5 @@ public sealed class EpisodiosDomiciliariosCierreService(
             catch (InvalidOperationException) { errores++; }
         }
         return new CierreDomiciliarioResultado(hoy, cerrados, iniciados, errores);
-    }
-
-    private static TimeZoneInfo ResolverBogota()
-    {
-        try { return TimeZoneInfo.FindSystemTimeZoneById("America/Bogota"); }
-        catch (TimeZoneNotFoundException) { return TimeZoneInfo.FindSystemTimeZoneById("SA Pacific Standard Time"); }
     }
 }

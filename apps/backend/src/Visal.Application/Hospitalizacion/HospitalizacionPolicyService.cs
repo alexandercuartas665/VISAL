@@ -128,7 +128,7 @@ public sealed partial class HospitalizacionPolicyService(
                 formatosClinicosAprobados: await FormatosListosAsync(db, fila, ct)));
             // Una lista activada en pruebas sin aprobar ganaria a la aprobada en su servicio o sede.
             if (listas.Any(l => l.AprobadoEn is null)) throw new InvalidOperationException(MsgListaSinAprobar);
-            if (!await db.Locations.AnyAsync(l => l.Activo && l.Nivel == LocationNivel.Cama && (fila.SucursalId == null || l.SucursalId == fila.SucursalId), ct))
+            if (!await TieneCamasAsync(db, fila.SucursalId, ct))
                 throw new InvalidOperationException(MsgSinCamas);
         }
         audit.Write(db, actor, habilitar ? "hospitalizacion.policy.habilitar_sede" : "hospitalizacion.policy.deshabilitar_sede", nameof(HospitalizacionPolicy),
@@ -148,6 +148,20 @@ public sealed partial class HospitalizacionPolicyService(
         return (sucursalId is Guid s
             ? activas.Where(v => v.SucursalId == null || v.SucursalId == s)
             : activas.Where(v => v.SucursalId == null || !db.HospitalizacionPolicies.Any(p => p.SucursalId == v.SucursalId))).ToListAsync(ct);
+    }
+
+    /// <summary>La sede solo esta en la raiz del arbol: se baja desde ella por ubicaciones activas hasta encontrar una cama.</summary>
+    private static async Task<bool> TieneCamasAsync(IApplicationDbContext db, Guid? sucursalId, CancellationToken ct)
+    {
+        var activas = await db.Locations.AsNoTracking().Where(l => l.Activo).Select(l => new { l.Id, l.ParentId, l.Nivel, l.SucursalId }).ToListAsync(ct);
+        var hijos = activas.ToLookup(l => l.ParentId);
+        var nivel = activas.Where(l => l.Nivel == LocationNivel.Sede && (sucursalId is null || l.SucursalId == sucursalId)).ToList();
+        while (nivel.Count > 0)
+        {
+            if (nivel.Any(l => l.Nivel == LocationNivel.Cama)) return true;
+            nivel = nivel.SelectMany(l => hijos[l.Id]).ToList();
+        }
+        return false;
     }
 
     private async Task<HospitalizacionPolicyDto> LeerPorIdAsync(Guid id, CancellationToken ct)

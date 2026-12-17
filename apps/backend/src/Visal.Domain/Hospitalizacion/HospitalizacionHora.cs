@@ -9,7 +9,8 @@ namespace Visal.Domain.Hospitalizacion;
 /// </summary>
 public static class HospitalizacionHora
 {
-    private static readonly TimeZoneInfo Bogota = Zona();
+    /// <summary>Tambien la usan los episodios y el cierre domiciliario: un solo sitio resuelve la zona.</summary>
+    public static TimeZoneInfo Bogota { get; } = Zona();
 
     public static DateTimeOffset Local(DateTimeOffset instante) => TimeZoneInfo.ConvertTime(instante, Bogota);
 

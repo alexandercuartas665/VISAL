@@ -1481,7 +1481,7 @@
         finally { _prefillBusy = false; }
     }
 
-    /// <summary>/formularios?tipo=EPICRISIS abre la lista ya filtrada por ese tipo.</summary>
+    /// <summary>IMP-132: /formularios?tipo=EPICRISIS abre la lista ya filtrada por ese tipo.</summary>
     [SupplyParameterFromQuery(Name = "tipo")] private string? TipoInicial { get; set; }
 
     protected override async Task OnInitializedAsync()

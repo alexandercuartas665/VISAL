@@ -204,7 +204,7 @@ else
         finally { _cargando = false; }
     }
 
-    /// <summary>Capa 9: los ambitos de un modulo apagado no se ofrecen.</summary>
+    /// <summary>IMP-132: los ambitos de un modulo apagado no se ofrecen.</summary>
     private async Task<List<string>> AmbitosAsync() =>
         (await Svc.ListarAmbitosAsync()).Where(a => ModulosHospitalarios.Muestra(Urgencias, Hospitalizacion, a)).ToList();
 

@@ -279,4 +279,31 @@ public sealed class HospitalizacionDominioPgTests(EpisodiosPgFixture fx) : IClas
         Assert.Equal("23505", pg.SqlState);
         Assert.Equal(constraint, pg.ConstraintName);
     }
+
+    /// <summary>O7 de la ola 1: dos bloqueos iguales a la vez. El segundo espera a que se suelte la cama y recibe el que ya existe.</summary>
+    [Fact]
+    public async Task Dos_bloqueos_iguales_a_la_vez_dejan_uno_solo()
+    {
+        var s = fx.Para(await fx.NuevoTenantAsync());
+        var (_, _, camas, _) = await fx.SembrarAsync(s, 2);
+        await using var primero = fx.NewContext(s.TenantId);
+        await using var tx = await primero.Database.BeginTransactionAsync();
+        var cmd = new AgregarBloqueoCmd(camas[0], LocationBloqueoTipo.AislamientoVecino, "Vecino aislado", camas[1]);
+        var a = await s.Locations.AgregarBloqueoAsync(primero, cmd, "prueba");
+
+        var segundo = Task.Run(async () =>
+        {
+            await using var db = fx.NewContext(s.TenantId);
+            await using var t = await db.Database.BeginTransactionAsync();
+            var b = await s.Locations.AgregarBloqueoAsync(db, cmd, "prueba");
+            await t.CommitAsync();
+            return b;
+        });
+        await Task.Delay(1500);
+        Assert.False(segundo.IsCompleted);
+        await tx.CommitAsync();
+        Assert.Equal(a.Id, (await segundo).Id);
+        await using var v = fx.NewContext(s.TenantId);
+        Assert.Equal(1, await v.LocationBloqueos.CountAsync(x => x.LocationId == camas[0] && x.Hasta == null));
+    }
 }

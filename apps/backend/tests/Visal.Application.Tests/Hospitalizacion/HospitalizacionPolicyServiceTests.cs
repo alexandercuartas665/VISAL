@@ -31,7 +31,12 @@ public class HospitalizacionPolicyServiceTests
     private static void Cama(UrgenciasConfigTestKit k, Guid sede)
     {
         using var db = k.Nuevo();
-        db.Locations.Add(new Location { TenantId = k.Tenant.TenantId!.Value, SucursalId = sede, Nivel = LocationNivel.Cama, Codigo = "C1", Nombre = "Cama 1" });
+        // Como en la base real: la sede solo esta en la raiz y la cama cuelga de habitacion y unidad.
+        var t = k.Tenant.TenantId!.Value;
+        var raiz = new Location { TenantId = t, SucursalId = sede, Nivel = LocationNivel.Sede, Nombre = "Sede" };
+        var unidad = new Location { TenantId = t, ParentId = raiz.Id, Nivel = LocationNivel.Unidad, Servicio = LocationServicio.Hospitalizacion, Nombre = "Piso 1" };
+        var hab = new Location { TenantId = t, ParentId = unidad.Id, Nivel = LocationNivel.Habitacion, Nombre = "101" };
+        db.Locations.AddRange(raiz, unidad, hab, new Location { TenantId = t, ParentId = hab.Id, Nivel = LocationNivel.Cama, Codigo = "C1", Nombre = "Cama 1" });
         db.SaveChanges();
     }
 
@@ -84,6 +89,25 @@ public class HospitalizacionPolicyServiceTests
         Assert.Equal((HospitalizacionPolicyOrigen.Sede, 12), ((await Svc(k).GetAsync(a)).Origen, (await Svc(k).GetAsync(a)).HorasEpicrisisVencida));
         Assert.Equal(30, (await Svc(k).GetAsync(b)).HorasEpicrisisVencida);
         Assert.Equal(2, (await Svc(k).ListarAsync()).Count);
+    }
+
+    [Fact]
+    public async Task Aprobar_y_habilitar_se_ven_en_la_siguiente_lectura()
+    {
+        var k = Kit();
+        var sede = k.Sucursal();
+        var (p, _, _) = await TodoAprobadoAsync(k, sede);
+        Assert.Equal(ProtocoloEstado.Aprobado, (await Svc(k).GetAsync(sede)).Estado);   // queda en cache
+
+        await Svc(k).HabilitarProduccionAsync(p, true, true);
+        Assert.True((await Svc(k).GetAsync(sede)).HabilitadoProduccion);
+        await Svc(k).HabilitarProduccionAsync(p, false, true);
+        Assert.False((await Svc(k).GetAsync(sede)).HabilitadoProduccion);
+
+        await Svc(k).SaveAsync(await Svc(k).GetAsync(sede) with { HorasEpicrisisVencida = 9 });
+        Assert.Equal(ProtocoloEstado.Borrador, (await Svc(k).GetAsync(sede)).Estado);
+        await Svc(k).AprobarAsync(p, Acta);
+        Assert.Equal(ProtocoloEstado.Aprobado, (await Svc(k).GetAsync(sede)).Estado);
     }
 
     [Fact]
@@ -185,7 +209,8 @@ public class HospitalizacionPolicyServiceTests
         Assert.Equal(HospitalizacionPolicyService.MsgListaSinAprobar,
             (await Assert.ThrowsAsync<InvalidOperationException>(() => Svc(k).HabilitarProduccionAsync(p, true, true))).Message);
         await Svc(k).RetirarChecklistAsync(cirugia.Id, "Sin aprobar");
-        using (var db = k.Nuevo()) { db.Locations.Single().Activo = false; db.SaveChanges(); }
+        using (var db = k.Nuevo()) { db.Locations.Single(l => l.Nivel == LocationNivel.Cama).Activo = false; db.SaveChanges(); }
+        Cama(k, k.Sucursal("Otra sede"));   // las camas de otra sede no cuentan
         Assert.Equal(HospitalizacionPolicyService.MsgSinCamas,
             (await Assert.ThrowsAsync<InvalidOperationException>(() => Svc(k).HabilitarProduccionAsync(p, true, true))).Message);
     }
@@ -268,6 +293,11 @@ public class HospitalizacionPolicyServiceTests
 
         Assert.Equal(HospitalizacionPolicyOrigen.Defaults, (await Svc(b).GetDelTenantAsync()).Origen);
         Assert.Empty(await Svc(b).ListarChecklistVersionesAsync(null));
+        await Svc(a).ActivarChecklistAsync(v.Id);
+        var sedeA = a.Sucursal();
+        Assert.NotNull(await Svc(a).ResolverChecklistActivoAsync(sedeA, null));
+        Assert.Null(await Svc(b).ResolverChecklistActivoAsync(sedeA, null));
+        Assert.Equal(HospitalizacionPolicyOrigen.Defaults, (await Svc(b).GetAsync(sedeA)).Origen);
         await Assert.ThrowsAsync<InvalidOperationException>(() => Svc(b).HabilitarProduccionAsync(p.Id, true, true));
         await Assert.ThrowsAsync<InvalidOperationException>(() => Svc(b).ActivarChecklistAsync(v.Id));
         await Assert.ThrowsAsync<InvalidOperationException>(() => Svc(b).SaveAsync(HospitalizacionPolicyDto.Defaults(a.Sucursal())));

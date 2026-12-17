@@ -148,13 +148,7 @@ public sealed class EpisodioService(
         return await EpisodiosDb.EpisodioDtoAsync(db, episodio, ct);
     }
 
-    private static readonly TimeZoneInfo Bogota = ResolverBogota();
-
-    private static TimeZoneInfo ResolverBogota()
-    {
-        try { return TimeZoneInfo.FindSystemTimeZoneById("America/Bogota"); }
-        catch (TimeZoneNotFoundException) { return TimeZoneInfo.FindSystemTimeZoneById("SA Pacific Standard Time"); }
-    }
+    private static readonly TimeZoneInfo Bogota = Visal.Domain.Hospitalizacion.HospitalizacionHora.Bogota;
 
     /// <summary>Doc 3 seccion 2 + D14: un abierto por paciente/tipo/sede solo en tipos intrahospitalarios.</summary>
     private static async Task ValidarUnicoAbiertoAsync(IApplicationDbContext db, Guid pacienteId, EpisodioTipo tipo, Guid sucursalId, Guid? excluirId, CancellationToken ct)

@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Visal.Application.Common;
 using Visal.Application.GobiernoClinico;
+using Visal.Application.Tenancy.Forms;
 using Visal.Domain.Entities;
 using Visal.Domain.Hospitalizacion;
 
@@ -22,7 +23,7 @@ public sealed partial class HospitalizacionPolicyService
             var tipo = TipoDe(f);
             var a = aprobados.GetValueOrDefault(tipo) is { } x && x.FormDefinitionId == f.Id ? x : null;
             return new FormatoClinicoDto(f.Id, tipo, f.Codigo, f.Nombre, f.Version, f.Activo, a,
-                a is null ? null : nombres.GetValueOrDefault(a.AprobadoPorUsuarioId), HospitalizacionFormatos.Vigente(a, tipo, f));
+                a is null ? null : nombres.GetValueOrDefault(a.AprobadoPorUsuarioId), Vigente(a, tipo, f));
         }).OrderByDescending(f => f.Tipo, StringComparer.Ordinal).ThenBy(f => f.Nombre, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
@@ -40,8 +41,8 @@ public sealed partial class HospitalizacionPolicyService
         var tipo = TipoDe(form);
         var aprobados = HospitalizacionFormatos.Leer(fila.FormatosAprobadosJson);
         var anterior = aprobados.GetValueOrDefault(tipo);
-        if (HospitalizacionFormatos.Vigente(anterior, tipo, form)) throw new InvalidOperationException("Ese formato ya esta aprobado para esta politica.");
-        var nueva = new FormatoAprobado(form.Id, form.Codigo, form.Version, HospitalizacionFormatos.Huella(form.SchemaJson), aprobador, clock.GetUtcNow(),
+        if (Vigente(anterior, tipo, form)) throw new InvalidOperationException("Ese formato ya esta aprobado para esta politica.");
+        var nueva = new FormatoAprobado(form.Id, form.Codigo, form.Version, FormSchemaHuella.De(form.SchemaJson), aprobador, clock.GetUtcNow(),
             string.IsNullOrWhiteSpace(evidenciaUrl) ? null : evidenciaUrl.Trim());
         aprobados[tipo] = nueva;
         fila.FormatosAprobadosJson = HospitalizacionFormatos.Escribir(aprobados);
@@ -58,8 +59,11 @@ public sealed partial class HospitalizacionPolicyService
         var aprobados = HospitalizacionFormatos.Leer(fila.FormatosAprobadosJson);
         var formatos = await FormatosAsync(db, ct);
         return HospitalizacionFormatos.Tipos.All(t => aprobados.GetValueOrDefault(t) is { } a
-            && formatos.FirstOrDefault(f => f.Id == a.FormDefinitionId) is { Activo: true } f && HospitalizacionFormatos.Vigente(a, t, f));
+            && formatos.FirstOrDefault(f => f.Id == a.FormDefinitionId) is { Activo: true } f && Vigente(a, t, f));
     }
+
+    private static bool Vigente(FormatoAprobado? a, string tipo, FormDefinition f) =>
+        HospitalizacionFormatos.Vigente(a, tipo, f, FormSchemaHuella.De(f.SchemaJson));
 
     private static string TipoDe(FormDefinition f) => f.Tipo!.Trim().ToUpperInvariant();
 

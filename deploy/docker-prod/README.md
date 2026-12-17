@@ -258,6 +258,9 @@ services:
 ```
 
 - En PROD (10.0.0.4) no se agrega nada: sin la variable, Urgencias queda apagado.
+- `VISAL_HOSPITALIZACION_HABILITADO=true` enciende Hospitalizacion (Capa 9) con la misma regla y por separado: ausente =
+  APAGADO. Ubicaciones fisicas y Aprobadores clinicos se muestran si cualquiera de los dos modulos esta encendido. Ademas
+  cada sede se habilita en su politica de hospitalizacion.
 
 ### Envios externos automaticos (IMP-123)
 

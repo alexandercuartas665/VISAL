@@ -85,6 +85,28 @@ public static class ModuloCatalogo
         new("urgencias.kappa", "Urgencias - Muestreo y evaluacion ciega de concordancia de triaje (Calidad)", "Operacion Hospitalaria"),
         new("cfg-urgencias", "Configuracion de urgencias (protocolos, politica por sede, catalogo de codigos; no aprueba)", "Operacion Hospitalaria"),
         new("cfg-aprobadores-clinicos", "Configuracion de aprobadores clinicos por ambito y sede", "Operacion Hospitalaria"),
+        // Capa 9 Hospitalizacion (doc 3 seccion 14). Quien edita (cfg-hospitalizacion) no aprueba (policy_aprobar).
+        new("hospitalizacion", "Hospitalizacion - Ver mapa de camas, lista y episodios", "Operacion Hospitalaria"),
+        new("hospitalizacion.solicitar", "Hospitalizacion - Crear y cancelar solicitudes de ingreso", "Operacion Hospitalaria"),
+        new("hospitalizacion.asignar_cama", "Hospitalizacion - Reservar, asignar y cambiar cama", "Operacion Hospitalaria"),
+        new("hospitalizacion.ingresar", "Hospitalizacion - Registrar llegada a cama y recepcion del paciente", "Operacion Hospitalaria"),
+        new("hospitalizacion.trasladar", "Hospitalizacion - Trasladar entre camas / unidades y solicitar UCI o quirofano", "Operacion Hospitalaria"),
+        new("hospitalizacion.cambiar_tratante", "Hospitalizacion - Cambiar medico tratante y servicio tratante", "Operacion Hospitalaria"),
+        new("hospitalizacion.plan_cuidado", "Hospitalizacion - Elaborar plan de cuidados de enfermeria", "Operacion Hospitalaria"),
+        new("hospitalizacion.interconsulta", "Hospitalizacion - Solicitar y cerrar interconsultas", "Operacion Hospitalaria"),
+        new("hospitalizacion.interconsulta.responder", "Hospitalizacion - Aceptar y responder interconsultas (interconsultor)", "Operacion Hospitalaria"),
+        new("hospitalizacion.permiso_salida", "Hospitalizacion - Registrar permisos de salida y retornos", "Operacion Hospitalaria"),
+        new("hospitalizacion.limpieza", "Hospitalizacion - Cola de limpieza (sin datos clinicos)", "Operacion Hospitalaria"),
+        new("hospitalizacion.conteo_fisico", "Hospitalizacion - Conteo fisico de camas por turno y resolver discrepancias", "Operacion Hospitalaria"),
+        new("hospitalizacion.alta_medica", "Hospitalizacion - Registrar alta medica y epicrisis", "Operacion Hospitalaria"),
+        new("hospitalizacion.egresar", "Hospitalizacion - Registrar salida fisica y checklist de egreso", "Operacion Hospitalaria"),
+        new("hospitalizacion.egreso_no_retorno", "Hospitalizacion - Cerrar episodio como fuga o abandono sin alta medica previa", "Operacion Hospitalaria"),
+        new("hospitalizacion.cierre_administrativo", "Hospitalizacion - Cierre administrativo del egreso", "Operacion Hospitalaria"),
+        new("hospitalizacion.policy_aprobar", "Hospitalizacion - Aprobar politica y lista de egreso (ademas debe ser aprobador clinico del ambito y sede)", "Operacion Hospitalaria"),
+        new("hospitalizacion.codigos", "Hospitalizacion - Activar y cerrar codigo azul en piso", "Operacion Hospitalaria"),
+        new("hospitalizacion.alertas", "Hospitalizacion - Acusar y gestionar alertas", "Operacion Hospitalaria"),
+        new("hospitalizacion.kpis", "Hospitalizacion - Ver indicadores", "Operacion Hospitalaria"),
+        new("cfg-hospitalizacion", "Configuracion de hospitalizacion (politica por sede, lista de egreso, turnos; no aprueba)", "Configuracion de la Entidad"),
         // Autorizaciones: genera tokens de 6 chars (30 min, un solo uso) para saltar el
         // control de fecha de atencion. Solo los "usuarios de autorizacion" (y Owner/Admin
         // por bypass) ven el modulo /autorizaciones y pueden generar tokens.

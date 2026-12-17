@@ -72,6 +72,23 @@ public sealed class UrgenciasInterruptorTests(SuperAdminFactory fx) : IClassFixt
         Assert.Contains(UrgenciasFeature.MensajeNoHabilitado, html, StringComparison.Ordinal);
     }
 
+    /// <summary>Capa 9: con solo Hospitalizacion encendida abren las paginas compartidas y siguen cerradas las de Urgencias.</summary>
+    [Theory]
+    [InlineData("/urgencias", false)]
+    [InlineData("/config/urgencias", false)]
+    [InlineData("/config/ubicaciones", true)]
+    [InlineData("/config/aprobadores-clinicos", true)]
+    public async Task Solo_hospitalizacion_abre_las_paginas_compartidas(string ruta, bool abre)
+    {
+        var (tenantId, suc) = await fx.NuevoTenantAsync();
+
+        var r = await fx.ClienteSoloHospitalizacion(tenantId, suc, "urgencias,cfg-urgencias,cfg-ubicaciones,cfg-aprobadores-clinicos").GetAsync(ruta);
+        var html = await r.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.OK, r.StatusCode);
+        Assert.Equal(!abre, html.Contains("data-testid=\"modulo-no-habilitado\"", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void Las_paginas_marcadas_son_exactamente_las_cuatro_del_modulo()
     {

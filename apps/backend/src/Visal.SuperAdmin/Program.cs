@@ -98,6 +98,9 @@ builder.Services.AddAuthorizationBuilder()
 // Production sin la variable queda APAGADO (menu, rutas, CSV, worker y filtros de Roles/Autorizaciones).
 builder.Services.AddSingleton<Visal.Application.Urgencias.IUrgenciasFeature>(
     Visal.Application.Urgencias.UrgenciasFeature.DesdeEntorno(builder.Environment.IsDevelopment()));
+// Capa 9: interruptor propio de Hospitalizacion (VISAL_HOSPITALIZACION_HABILITADO=true o Development); apagado por defecto.
+builder.Services.AddSingleton<Visal.Application.Hospitalizacion.IHospitalizacionFeature>(
+    Visal.Application.Hospitalizacion.HospitalizacionFeature.DesdeEntorno(builder.Environment.IsDevelopment()));
 builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddApplication();
 builder.Services.AddScoped<ITenantContext, CookieUserContext>();

@@ -62,6 +62,19 @@ public class LocationTransicionValidatorTests
         Assert.NotNull(LocationTransicionValidator.Validar(LocationNivel.Quirofano, desde, hacia, true, true));
     }
 
+    // Capa 9 (decision 3): levantar el aislamiento y limpiar una cama bloqueada solo por operacion de sistema.
+    [Theory]
+    [InlineData(LocationEstado.Aislamiento, LocationEstado.Ocupada, true)]
+    [InlineData(LocationEstado.Bloqueada, LocationEstado.Limpieza, true)]
+    [InlineData(LocationEstado.Mantenimiento, LocationEstado.Limpieza, false)]
+    [InlineData(LocationEstado.Aislamiento, LocationEstado.Disponible, false)]
+    [InlineData(LocationEstado.Bloqueada, LocationEstado.Ocupada, false)]
+    public void Transiciones_de_sistema(LocationEstado desde, LocationEstado hacia, bool validaPorSistema)
+    {
+        Assert.NotNull(LocationTransicionValidator.Validar(LocationNivel.Cama, desde, hacia, true, true));
+        Assert.Equal(validaPorSistema, LocationTransicionValidator.Validar(LocationNivel.Cama, desde, hacia, true, true, operacionSistema: true) is null);
+    }
+
     [Theory]
     [InlineData(LocationNivel.Unidad, LocationEstado.Disponible, LocationEstado.Bloqueada, true)]
     [InlineData(LocationNivel.Habitacion, LocationEstado.Bloqueada, LocationEstado.Disponible, true)]

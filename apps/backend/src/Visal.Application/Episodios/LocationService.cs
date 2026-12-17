@@ -258,7 +258,7 @@ public sealed class LocationService(
 
         var esSistema = !string.IsNullOrWhiteSpace(ctx.OrigenSistema);
         var puedeBloquear = esSistema || ctx.PuedeBloquear;
-        var err = LocationTransicionValidator.Validar(l.Nivel, l.Estado, cmd.NuevoEstado, puedeBloquear, ctx.PuedeSaltarLimpieza);
+        var err = LocationTransicionValidator.Validar(l.Nivel, l.Estado, cmd.NuevoEstado, puedeBloquear, ctx.PuedeSaltarLimpieza, esSistema);
         if (err is not null) throw new InvalidOperationException(err);
         if (cmd.NuevoEstado is LocationEstado.Bloqueada or LocationEstado.Mantenimiento && string.IsNullOrWhiteSpace(cmd.Motivo))
             throw new InvalidOperationException("Indica el motivo del bloqueo o del mantenimiento.");
@@ -271,8 +271,17 @@ public sealed class LocationService(
             && await db.EpisodioUbicaciones.AnyAsync(u => u.LocationId == l.Id && u.Hasta == null, ct))
             throw new InvalidOperationException("El recurso tiene un paciente o una reserva; libera o mueve el episodio primero.");
 
+        // Levantar el aislamiento (Capa 9 D25) conserva al paciente en la cama; sin paciente quedaria "Ocupada" vacia.
+        if (l.Estado == LocationEstado.Aislamiento && cmd.NuevoEstado == LocationEstado.Ocupada
+            && !await db.EpisodioUbicaciones.AnyAsync(u => u.LocationId == l.Id && u.Hasta == null && !u.EsReserva, ct))
+            throw new InvalidOperationException("El recurso no tiene un paciente; para liberarlo pasa primero por limpieza.");
+        if (cmd.HoraReal is not null && !LocationTransicionValidator.EsOcupable(l.Nivel))
+            throw new InvalidOperationException("La hora real solo aplica a camas, boxes y demas recursos ocupables.");
+        var errHora = HoraRealRegla.Validar(cmd.HoraReal, clock.GetUtcNow(), l.EstadoDesde, cmd.Motivo);
+        if (errHora is not null) throw new InvalidOperationException(errHora);
+
         var anterior = l.Estado;
-        Aplicar(l, cmd.NuevoEstado, cmd.Motivo);
+        Aplicar(l, cmd.NuevoEstado, cmd.Motivo, cmd.HoraReal?.ToUniversalTime());
 
         if (!LocationTransicionValidator.EsOcupable(l.Nivel))
             await CascadaAsync(db, l, anterior, cmd.NuevoEstado, ct);
@@ -283,12 +292,17 @@ public sealed class LocationService(
             LocationEstado.Mantenimiento => "location.mantenimiento",
             LocationEstado.Disponible when anterior is LocationEstado.Bloqueada or LocationEstado.Mantenimiento => "location.liberar",
             LocationEstado.Disponible when anterior == LocationEstado.Ocupada => "ubicacion.saltar_limpieza",
+            LocationEstado.Limpieza when anterior == LocationEstado.Bloqueada => "location.liberar",
+            LocationEstado.Ocupada when anterior == LocationEstado.Aislamiento => "location.levantar_aislamiento",
+            _ when cmd.HoraReal is not null => "location.hora_real",
             _ => null,
         };
         if (accion is not null)
             audit.Write(db, tenant.UserId ?? Guid.Empty, accion, nameof(Location), l.Id,
                 new { Estado = anterior.ToString() },
-                new { Estado = cmd.NuevoEstado.ToString(), Origen = ctx.OrigenSistema },
+                cmd.HoraReal is { } real
+                    ? new { Estado = cmd.NuevoEstado.ToString(), Origen = ctx.OrigenSistema, HoraReal = real.ToUniversalTime(), RegistradoEn = clock.GetUtcNow() }
+                    : (object)new { Estado = cmd.NuevoEstado.ToString(), Origen = ctx.OrigenSistema },
                 tenantId, cmd.Motivo,
                 esSistema || tenant.UserId is null || tenant.UserId == Guid.Empty
                     ? Visal.Domain.Enums.AuditActorType.System : Visal.Domain.Enums.AuditActorType.Human);
@@ -297,10 +311,10 @@ public sealed class LocationService(
         return EpisodiosDb.ToDto(l);
     }
 
-    private void Aplicar(Location l, LocationEstado nuevo, string? motivo)
+    private void Aplicar(Location l, LocationEstado nuevo, string? motivo, DateTimeOffset? cuando = null)
     {
         l.Estado = nuevo;
-        l.EstadoDesde = clock.GetUtcNow();
+        l.EstadoDesde = cuando ?? clock.GetUtcNow();
         l.EstadoMotivo = string.IsNullOrWhiteSpace(motivo) ? null : motivo.Trim();
         l.EstadoPorUsuarioId = tenant.UserId;
     }

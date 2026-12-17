@@ -59,9 +59,12 @@ public sealed record CambiarEstadoEpisodioCmd(Guid EpisodioId, EpisodioEstado Nu
 /// IMP-100 (R-fix de Urgencias, D50; tercera excepcion declarada de la 8.1): ConservarUbicacion = true cierra el episodio
 /// sin liberar el box ocupado (queda Ocupada con la ubicacion abierta hasta la entrega del cuerpo). Solo con egreso
 /// Fallecimiento; la guarda vive aqui (CerrarAsync rechaza otro egreso). Default false: el cierre comun no cambia.
+/// Capa 9 (D39): UbicacionHastaCierre = true libera la ubicacion con la hora de FechaFin (salida registrada tarde) y
+/// exige FechaFin y Nota. Default false: la ubicacion se cierra con el reloj, como siempre.
 /// </summary>
 public sealed record CerrarEpisodioCmd(Guid EpisodioId, EpisodioTipoEgreso TipoEgreso, string? DestinoEgreso,
-    DateTimeOffset? FechaFin, string? Nota, bool SaltarLimpieza, bool ConservarUbicacion = false);
+    DateTimeOffset? FechaFin, string? Nota, bool SaltarLimpieza, bool ConservarUbicacion = false,
+    bool UbicacionHastaCierre = false);
 public sealed record CancelarEpisodioCmd(Guid EpisodioId, string Motivo);
 public sealed record AnularEpisodioCmd(Guid EpisodioId, string Motivo);
 public sealed record ReabrirEpisodioCmd(Guid EpisodioId, string Motivo);
@@ -77,9 +80,11 @@ public sealed record CerrarParticipacionCmd(Guid EpisodioId, Guid ParticipanteId
 public sealed record ActualizarDatosExtraCmd(Guid EpisodioId, string DatosExtraJsonMerge);
 
 public sealed record ReservarUbicacionCmd(Guid EpisodioId, Guid LocationId, string? Nota);
-public sealed record OcuparUbicacionCmd(Guid EpisodioId, Guid LocationId, UbicacionMotivo Motivo, string? Nota);
-public sealed record MoverUbicacionCmd(Guid EpisodioId, Guid LocationDestinoId, UbicacionMotivo Motivo, string? Nota, bool SaltarLimpiezaOrigen);
-public sealed record LiberarUbicacionCmd(Guid EpisodioId, UbicacionMotivo Motivo, string? Nota, bool SaltarLimpieza);
+// HoraReal (Capa 9 D39): movimiento registrado tarde. null = reloj, como siempre. Con valor exige Nota, no puede ser
+// futura ni cruzarse con otra estancia del recurso o del episodio, y queda auditada.
+public sealed record OcuparUbicacionCmd(Guid EpisodioId, Guid LocationId, UbicacionMotivo Motivo, string? Nota, DateTimeOffset? HoraReal = null);
+public sealed record MoverUbicacionCmd(Guid EpisodioId, Guid LocationDestinoId, UbicacionMotivo Motivo, string? Nota, bool SaltarLimpiezaOrigen, DateTimeOffset? HoraReal = null);
+public sealed record LiberarUbicacionCmd(Guid EpisodioId, UbicacionMotivo Motivo, string? Nota, bool SaltarLimpieza, DateTimeOffset? HoraReal = null);
 public sealed record CancelarReservaCmd(Guid EpisodioId, string? Nota);
 
 /// <param name="Cantidad">Mayor que 1 solo al crear (Id == null) niveles ocupables: crea N nodos numerados en una transaccion.</param>
@@ -88,7 +93,8 @@ public sealed record GuardarLocationCmd(Guid? Id, Guid? ParentId, LocationNivel 
     int? Capacidad, bool EsContingencia, int Orden, string? AtributosJson = null,
     int Cantidad = 1);
 
-public sealed record CambiarEstadoLocationCmd(Guid LocationId, LocationEstado NuevoEstado, string? Motivo);
+/// <param name="HoraReal">Capa 9 (D39): hora real del cambio si se registra tarde (exige Motivo; solo recursos ocupables).</param>
+public sealed record CambiarEstadoLocationCmd(Guid LocationId, LocationEstado NuevoEstado, string? Motivo, DateTimeOffset? HoraReal = null);
 
 /// <summary>
 /// Contexto de la operacion sobre Location. Si <paramref name="OrigenSistema"/> != null (ej.

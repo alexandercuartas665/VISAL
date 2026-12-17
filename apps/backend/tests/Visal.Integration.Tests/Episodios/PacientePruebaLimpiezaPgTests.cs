@@ -82,6 +82,48 @@ public sealed class PacientePruebaLimpiezaPgTests(EpisodiosPgFixture fx) : IClas
         Assert.Equal(1, await db.HistoriasClinicas.CountAsync(h => h.PacienteId == real));
     }
 
+    /// <summary>Capa 9: las tablas de hospitalizacion del paciente se van; la tarea de limpieza (de la cama) se conserva.</summary>
+    [Fact]
+    public async Task Limpia_tambien_los_registros_de_hospitalizacion()
+    {
+        var s = fx.Para(await fx.NuevoTenantAsync());
+        var (suc, unidad, boxes, pacs) = await fx.SembrarAsync(s, 2);
+        foreach (var pac in pacs)
+        {
+            var ep = (await s.AbrirAsync(pac, suc)).Id;
+            await using var c = fx.NewContext(s.TenantId);
+            var prof = new Profesional { TenantId = s.TenantId, NumeroDocumento = Guid.NewGuid().ToString("N")[..8], NombreCompleto = "PROFESIONAL" };
+            var form = new FormDefinition { TenantId = s.TenantId, Codigo = "PC-" + Guid.NewGuid().ToString("N")[..6], Nombre = "Plan", Tipo = "PLAN_CUIDADO" };
+            c.AddRange(prof, form);
+            await c.SaveChangesAsync();
+            var ahora = DateTimeOffset.UtcNow;
+            var sol = new SolicitudIngreso { TenantId = s.TenantId, EpisodioId = ep, PacienteId = pac, SucursalId = suc, ServicioSolicitado = "MI", SolicitadaPorProfesionalId = prof.Id, SolicitadaEn = ahora };
+            var plan1 = new PlanCuidadoEnfermeria { TenantId = s.TenantId, EpisodioId = ep, FormDefinitionId = form.Id, Secuencia = 1, Vigente = false, ProfesionalId = prof.Id, OcurridoEn = ahora };
+            c.AddRange(sol, plan1,
+                new PlanCuidadoEnfermeria { TenantId = s.TenantId, EpisodioId = ep, FormDefinitionId = form.Id, Secuencia = 2, PlanPrevioId = plan1.Id, ProfesionalId = prof.Id, OcurridoEn = ahora },
+                new HospitalizacionIngreso { TenantId = s.TenantId, EpisodioId = ep, SolicitudIngresoId = sol.Id, ServicioTratante = "MI" },
+                new Interconsulta { TenantId = s.TenantId, EpisodioId = ep, EspecialidadNombre = "Cardiologia", Motivo = "Concepto", SolicitadaPorProfesionalId = prof.Id, SolicitadaEn = ahora, VenceEn = ahora },
+                new PermisoSalida { TenantId = s.TenantId, EpisodioId = ep, SalidaEn = ahora, RetornoEsperadoEn = ahora, Motivo = "Tramite", AutorizadoPorProfesionalId = prof.Id, RegistradoPorUsuarioId = EpisodiosPgFixture.Actor },
+                new EgresoHospitalario { TenantId = s.TenantId, EpisodioId = ep },
+                new TareaLimpieza { TenantId = s.TenantId, LocationId = boxes[0], UnidadLocationId = unidad, EpisodioOrigenId = ep, SolicitadaEn = ahora, Estado = TareaLimpiezaEstado.Terminada });
+            await c.SaveChangesAsync();
+        }
+        var svc = new PacientePruebaService(s.Factory, new Tenant(s.TenantId));
+        await svc.MarcarAsync(pacs[0], true, EpisodiosPgFixture.Actor);
+        await svc.LimpiarAsync(pacs[0], EpisodiosPgFixture.Actor);
+
+        await using var db = fx.NewContext(s.TenantId);
+        Assert.Equal(pacs[1], (await db.Episodios.SingleAsync()).PacienteId);
+        Assert.Equal(pacs[1], (await db.SolicitudesIngreso.SingleAsync()).PacienteId);
+        Assert.Equal(2, await db.PlanesCuidadoEnfermeria.CountAsync());
+        Assert.Equal(1, await db.HospitalizacionIngresos.CountAsync());
+        Assert.Equal(1, await db.Interconsultas.CountAsync());
+        Assert.Equal(1, await db.PermisosSalida.CountAsync());
+        Assert.Equal(1, await db.EgresosHospitalarios.CountAsync());
+        Assert.Equal(2, await db.TareasLimpieza.CountAsync());
+        Assert.Equal(1, await db.TareasLimpieza.CountAsync(t => t.EpisodioOrigenId == null));
+    }
+
     /// <summary>Borrar una asignacion real con episodio: antes 23503. El episodio queda, desligado y anulado.</summary>
     [Theory]
     [InlineData("asignacion", EpisodioEstado.InProgress)]
@@ -143,6 +185,9 @@ public sealed class PacientePruebaLimpiezaPgTests(EpisodiosPgFixture fx) : IClas
             "alertas_clinicas", "asignaciones", "codigos_activacion", "episodio_participantes", "episodio_ubicaciones", "episodios",
             "historias_clinicas", "notas_medicas", "reevaluaciones_programadas", "signos_vitales", "triaje_muestras_concordancia",
             "triajes", "urgencias_ingresos",
+            // Capa 9 Hospitalizacion.
+            "egresos_hospitalarios", "hospitalizacion_ingresos", "interconsultas", "permisos_salida", "planes_cuidado_enfermeria",
+            "solicitudes_ingreso", "tareas_limpieza",
         ];
         await using var db = fx.NewContext(null);
         var reales = await db.Database.SqlQueryRaw<string>(

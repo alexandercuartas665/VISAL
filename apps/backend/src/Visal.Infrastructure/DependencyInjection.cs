@@ -135,6 +135,9 @@ public static class DependencyInjection
         // registra en Program.cs; TryAdd cubre a Api y Workers, que tambien corren AddInfrastructure.
         services.TryAddSingleton<Visal.Application.Urgencias.IUrgenciasFeature>(sp =>
             Visal.Application.Urgencias.UrgenciasFeature.DesdeEntorno(sp.GetRequiredService<IHostEnvironment>().IsDevelopment()));
+        // Capa 9: interruptor propio de Hospitalizacion (VISAL_HOSPITALIZACION_HABILITADO o Development).
+        services.TryAddSingleton<Visal.Application.Hospitalizacion.IHospitalizacionFeature>(sp =>
+            Visal.Application.Hospitalizacion.HospitalizacionFeature.DesdeEntorno(sp.GetRequiredService<IHostEnvironment>().IsDevelopment()));
 
         return services;
     }

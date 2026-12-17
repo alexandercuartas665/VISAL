@@ -220,6 +220,32 @@ public sealed class PacientePruebaService(IApplicationDbContextFactory dbFactory
         // 4b) Episodios del paciente y lo que cuelga de ellos (todas FK RESTRICT). Si una ola
         //     nueva agrega otra tabla hija, el test PacientePruebaLimpiezaPgTests lo avisa.
         var episodios = 0;
+        // Capa 9 Hospitalizacion. La tarea de limpieza es de la cama, no del paciente: se conserva sin el episodio.
+        await db.Database.ExecuteSqlInterpolatedAsync($@"
+            UPDATE tareas_limpieza SET episodio_origen_id = NULL
+            WHERE episodio_origen_id IN (SELECT id FROM episodios WHERE paciente_id = {p})", ct);
+        // Los planes se encadenan entre si (plan_previo_id): se suelta la cadena antes de borrar.
+        await db.Database.ExecuteSqlInterpolatedAsync($@"
+            UPDATE planes_cuidado_enfermeria SET plan_previo_id = NULL
+            WHERE episodio_id IN (SELECT id FROM episodios WHERE paciente_id = {p})", ct);
+        episodios += await db.Database.ExecuteSqlInterpolatedAsync($@"
+            DELETE FROM egresos_hospitalarios
+            WHERE episodio_id IN (SELECT id FROM episodios WHERE paciente_id = {p})", ct);
+        episodios += await db.Database.ExecuteSqlInterpolatedAsync($@"
+            DELETE FROM permisos_salida
+            WHERE episodio_id IN (SELECT id FROM episodios WHERE paciente_id = {p})", ct);
+        episodios += await db.Database.ExecuteSqlInterpolatedAsync($@"
+            DELETE FROM interconsultas
+            WHERE episodio_id IN (SELECT id FROM episodios WHERE paciente_id = {p})", ct);
+        episodios += await db.Database.ExecuteSqlInterpolatedAsync($@"
+            DELETE FROM planes_cuidado_enfermeria
+            WHERE episodio_id IN (SELECT id FROM episodios WHERE paciente_id = {p})", ct);
+        episodios += await db.Database.ExecuteSqlInterpolatedAsync($@"
+            DELETE FROM hospitalizacion_ingresos
+            WHERE episodio_id IN (SELECT id FROM episodios WHERE paciente_id = {p})", ct);
+        episodios += await db.Database.ExecuteSqlInterpolatedAsync($@"
+            DELETE FROM solicitudes_ingreso
+            WHERE episodio_id IN (SELECT id FROM episodios WHERE paciente_id = {p})", ct);
         episodios += await db.Database.ExecuteSqlInterpolatedAsync($@"
             DELETE FROM triaje_muestras_concordancia
             WHERE episodio_id IN (SELECT id FROM episodios WHERE paciente_id = {p})", ct);

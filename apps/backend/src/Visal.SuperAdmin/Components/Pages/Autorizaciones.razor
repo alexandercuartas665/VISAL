@@ -8,6 +8,7 @@
 @inject IAutorizacionTokenService Svc
 @inject IJSRuntime JS
 @inject Visal.Application.Urgencias.IUrgenciasFeature UrgFeature
+@inject Visal.Application.Hospitalizacion.IHospitalizacionFeature HosFeature
 @implements IDisposable
 
 <PageTitle>Autorizaciones - Visal</PageTitle>
@@ -500,7 +501,7 @@ else
         var perms = st.User.FindFirst("perms")?.Value;
         _perms = (perms ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         // IMP-106: con Urgencias apagado en este entorno no se ofrecen sus operaciones (solo pantalla).
-        _operaciones = AutorizacionOperaciones.Permitidas(_perms).Where(o => UrgFeature.Muestra(o.PermisoGenerador)).ToList();
+        _operaciones = AutorizacionOperaciones.Permitidas(_perms).Where(o => Visal.Application.Hospitalizacion.ModulosHospitalarios.Muestra(UrgFeature, HosFeature, o.PermisoGenerador)).ToList();
         var tienePermiso = !string.IsNullOrEmpty(perms)
             && perms.Split(',', StringSplitOptions.RemoveEmptyEntries)
                     .Any(p => string.Equals(p.Trim(), "autorizaciones", StringComparison.OrdinalIgnoreCase));

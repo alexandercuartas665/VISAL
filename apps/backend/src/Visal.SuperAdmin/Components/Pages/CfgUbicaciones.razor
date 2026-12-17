@@ -1,6 +1,6 @@
 @page "/config/ubicaciones"
 @attribute [Authorize]
-@attribute [ModuloUrgencias]
+@attribute [ModuloUrgencias(CompartidaConHospitalizacion = true)]
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
 @using Visal.Application.Episodios
 @using Visal.Application.Tenancy

@@ -11,6 +11,8 @@ namespace Visal.Domain.Episodios;
 /// Urgencias incluye ademas Arrived -> InProgress (critico atendido sin triaje previo) y
 /// Arrived -> Finished (fallecido al llegar), por la decision D46 de la Capa 8 (usuario 2026-11-21),
 /// confirmada para la Fase 8.1 por el usuario el 2026-12-03.
+/// Hospitalizacion incluye Arrived -> Finished (el paciente fallece, se fuga o abandona antes de que enfermeria lo
+/// reciba): decision 4 del plan de la Capa 9. ValidarEgreso limita las causas y el servicio exige el motivo.
 /// Finished -> InProgress es la reapertura (ADT A13): valida aqui, el servicio exige permiso y motivo.
 /// </remarks>
 public static class EpisodioTransicionValidator
@@ -35,6 +37,7 @@ public static class EpisodioTransicionValidator
                 (EpisodioEstado.Planned, EpisodioEstado.Arrived),
                 (EpisodioEstado.Planned, EpisodioEstado.Cancelled),
                 (EpisodioEstado.Arrived, EpisodioEstado.InProgress),
+                (EpisodioEstado.Arrived, EpisodioEstado.Finished),
                 (EpisodioEstado.InProgress, EpisodioEstado.OnLeave),
                 (EpisodioEstado.OnLeave, EpisodioEstado.InProgress),
                 (EpisodioEstado.InProgress, EpisodioEstado.Finished),
@@ -97,7 +100,8 @@ public static class EpisodioTransicionValidator
     /// Reglas de datos para pasar a Finished (doc 3 seccion 2 + D46 Capa 8): exige TipoEgreso y,
     /// para Traslado/Remision, DestinoEgreso. Algunas transiciones solo admiten ciertos egresos:
     /// Urgencias Triaged -> Finished solo Abandono; Urgencias Arrived -> Finished solo Fallecimiento;
-    /// Hospitalizacion OnLeave -> Finished solo Fuga o Abandono. Devuelve null si es valido.
+    /// Hospitalizacion OnLeave -> Finished solo Fuga o Abandono; Hospitalizacion Arrived -> Finished solo
+    /// Fallecimiento, Fuga o Abandono. Devuelve null si es valido.
     /// </summary>
     public static string? ValidarEgreso(EpisodioTipo tipo, EpisodioEstado desde, EpisodioTipoEgreso? tipoEgreso, string? destinoEgreso)
     {
@@ -123,6 +127,10 @@ public static class EpisodioTransicionValidator
         if (tipo == EpisodioTipo.Hospitalizacion && desde == EpisodioEstado.OnLeave
             && tipoEgreso is not (EpisodioTipoEgreso.Fuga or EpisodioTipoEgreso.Abandono))
             return "Un paciente en permiso de salida que no retorna solo puede cerrarse por fuga o abandono.";
+
+        if (tipo == EpisodioTipo.Hospitalizacion && desde == EpisodioEstado.Arrived
+            && tipoEgreso is not (EpisodioTipoEgreso.Fallecimiento or EpisodioTipoEgreso.Fuga or EpisodioTipoEgreso.Abandono))
+            return "Un paciente que enfermeria aun no ha recibido solo puede cerrarse por fallecimiento, fuga o abandono.";
 
         return null;
     }

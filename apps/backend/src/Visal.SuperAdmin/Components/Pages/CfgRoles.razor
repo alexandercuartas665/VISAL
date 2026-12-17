@@ -6,6 +6,7 @@
 @using Visal.Application.Tenancy
 @inject IRolService Svc
 @inject Visal.Application.Urgencias.IUrgenciasFeature UrgFeature
+@inject Visal.Application.Hospitalizacion.IHospitalizacionFeature HosFeature
 
 <PageTitle>Roles y Permisos - Visal</PageTitle>
 
@@ -98,8 +99,8 @@
     private bool _busy; private string? _error, _ok;
 
     // IMP-106: con Urgencias apagado en este entorno no se pintan sus casillas (urgencias.*, ubicaciones.* y sus items de
-    // configuracion). Solo pantalla: RolService conserva las filas que el rol ya tenia con esas claves.
-    private IEnumerable<ModuloInfo> Catalogo => ModuloCatalogo.Todos.Where(m => Visal.Application.Urgencias.UrgenciasFeatureExtensions.Muestra(UrgFeature, m.Key));
+    // configuracion); Capa 9: igual con las de Hospitalizacion y su interruptor. Solo pantalla: RolService conserva las filas que el rol ya tenia con esas claves.
+    private IEnumerable<ModuloInfo> Catalogo => ModuloCatalogo.Todos.Where(m => Visal.Application.Hospitalizacion.ModulosHospitalarios.Muestra(UrgFeature, HosFeature, m.Key));
 
     protected override async Task OnInitializedAsync() => await Load();
     private async Task Load() => _roles = (await Svc.ListAsync()).ToList();

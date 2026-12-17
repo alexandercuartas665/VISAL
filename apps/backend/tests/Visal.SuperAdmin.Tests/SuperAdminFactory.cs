@@ -47,6 +47,7 @@ public sealed class SuperAdminFactory : WebApplicationFactory<Program>, IAsyncLi
             // encendido. El apagado se prueba con ConUrgenciasApagado().
             services.RemoveAll<Visal.Application.Urgencias.IUrgenciasFeature>();
             services.AddSingleton<Visal.Application.Urgencias.IUrgenciasFeature>(new Visal.Application.Urgencias.UrgenciasFeature(true));
+            // Capa 9: Hospitalizacion queda con su valor real en Testing (apagada: sin variable y fuera de Development).
             services.AddAuthentication().AddScheme<AuthenticationSchemeOptions, CabeceraAuthHandler>(Esquema, null);
             services.PostConfigure<AuthenticationOptions>(o => o.DefaultAuthenticateScheme = Esquema);
         });
@@ -63,6 +64,7 @@ public sealed class SuperAdminFactory : WebApplicationFactory<Program>, IAsyncLi
     public new async Task DisposeAsync()
     {
         if (_apagado is not null) await _apagado.DisposeAsync();
+        if (_soloHospitalizacion is not null) await _soloHospitalizacion.DisposeAsync();
         await base.DisposeAsync();
         await _db.DisposeAsync();
     }
@@ -107,6 +109,21 @@ public sealed class SuperAdminFactory : WebApplicationFactory<Program>, IAsyncLi
             tenantId, sucursalId, perms, null, "Advisor");
     }
 
+    /// <summary>Capa 9: solo Hospitalizacion encendida (Urgencias apagada), para las paginas compartidas.</summary>
+    public HttpClient ClienteSoloHospitalizacion(Guid tenantId, Guid sucursalId, string perms)
+    {
+        _soloHospitalizacion ??= WithWebHostBuilder(b => b.ConfigureTestServices(s =>
+        {
+            s.RemoveAll<Visal.Application.Urgencias.IUrgenciasFeature>();
+            s.AddSingleton<Visal.Application.Urgencias.IUrgenciasFeature>(new Visal.Application.Urgencias.UrgenciasFeature(false));
+            s.RemoveAll<Visal.Application.Hospitalizacion.IHospitalizacionFeature>();
+            s.AddSingleton<Visal.Application.Hospitalizacion.IHospitalizacionFeature>(new Visal.Application.Hospitalizacion.HospitalizacionFeature(true));
+        }));
+        return ConClaims(_soloHospitalizacion.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false }),
+            tenantId, sucursalId, perms, null, "Advisor");
+    }
+
+    private WebApplicationFactory<Program>? _soloHospitalizacion;
     private WebApplicationFactory<Program>? _apagado;
 
     private static HttpClient ConClaims(HttpClient c, Guid tenantId, Guid sucursalId, string? perms, Guid? usuarioId, string tenantRole,

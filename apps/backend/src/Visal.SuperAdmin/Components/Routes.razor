@@ -1,9 +1,10 @@
 @inject Visal.Application.Urgencias.IUrgenciasFeature UrgenciasFeature
+@inject Visal.Application.Hospitalizacion.IHospitalizacionFeature HospitalizacionFeature
 @inject NavigationManager Navigation
 
 <Router AppAssembly="typeof(Program).Assembly">
     <Found Context="routeData">
-        @if (!UrgenciasFeature.Habilitado && ModuloUrgenciasAttribute.Marca(routeData.PageType))
+        @if (ModuloUrgenciasAttribute.Apagada(routeData.PageType, UrgenciasFeature.Habilitado, HospitalizacionFeature.Habilitado))
         {
             @* IMP-106: Urgencias apagado en este entorno. La pagina no se instancia (cero consultas); la sesion se exige igual. *@
             <AuthorizeView>

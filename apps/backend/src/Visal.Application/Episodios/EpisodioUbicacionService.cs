@@ -70,25 +70,28 @@ public sealed class EpisodioUbicacionService(
         var tenantId = EpisodiosDb.Tenant(tenant);
         var episodio = await EpisodioVivoAsync(db, cmd.EpisodioId, ct);
         var abierta = await AbiertaAsync(db, episodio.Id, ct);
+        var cuando = Cuando(cmd.HoraReal, episodio.FechaInicio, cmd.Nota);
 
         if (abierta is not null && abierta.EsReserva && abierta.LocationId == cmd.LocationId)
         {
             // D5: llega el paciente a su reserva; se actualiza la misma fila.
             await EpisodiosDb.BloquearLocationAsync(db, cmd.LocationId, tenantId, ct);
             var reservado = await db.Locations.FirstAsync(l => l.Id == cmd.LocationId, ct);
+            await ValidarSinCruceAsync(db, cmd.HoraReal, episodio.Id, cmd.LocationId, ct);
             var reservadaDesde = abierta.Desde;
             abierta.EsReserva = false;
             abierta.Motivo = cmd.Motivo;
-            abierta.Desde = clock.GetUtcNow();
+            abierta.Desde = cuando;
             if (!string.IsNullOrWhiteSpace(cmd.Nota)) abierta.Nota = cmd.Nota.Trim();
             abierta.ResponsableUsuarioId = tenant.UserId;
-            CambiarEstadoInterno(reservado, LocationEstado.Ocupada);
+            CambiarEstadoInterno(reservado, LocationEstado.Ocupada, cuando: cuando);
             await ActualizarCachesAsync(db, episodio, reservado, ct);
             // La fila conserva su Id; la hora de la reserva queda en la auditoria (O1 Ola 2).
             audit.Auditar(db, tenant, "ubicacion.ocupar_reserva", nameof(EpisodioUbicacion), abierta.Id,
                 new { ReservadaDesde = reservadaDesde, EsReserva = true },
                 new { abierta.Desde, Motivo = abierta.Motivo.ToString() },
                 tenantId, null);
+            AuditarHoraReal(db, abierta.Id, "ocupar", cmd.HoraReal, cmd.Nota, tenantId);
             await EpisodiosDb.GuardarAsync(db, ct);
             return await DtoAsync(db, abierta, reservado, ct);
         }
@@ -98,9 +101,11 @@ public sealed class EpisodioUbicacionService(
         var destino = await DestinoValidadoAsync(db, episodio, cmd.LocationId, tenantId, ct);
         if (destino.Estado != LocationEstado.Disponible && destino.Estado != LocationEstado.Aislamiento)
             throw new InvalidOperationException($"No se puede ocupar: el recurso esta {LocationTransicionValidator.Nombre(destino.Estado)}.");
-        var fila = Nueva(tenantId, episodio.Id, destino.Id, cmd.Motivo, cmd.Nota, esReserva: false);
+        await ValidarSinCruceAsync(db, cmd.HoraReal, episodio.Id, destino.Id, ct);
+        var fila = Nueva(tenantId, episodio.Id, destino.Id, cmd.Motivo, cmd.Nota, esReserva: false, cuando);
         db.EpisodioUbicaciones.Add(fila);
-        if (destino.Estado == LocationEstado.Disponible) CambiarEstadoInterno(destino, LocationEstado.Ocupada);
+        if (destino.Estado == LocationEstado.Disponible) CambiarEstadoInterno(destino, LocationEstado.Ocupada, cuando: cuando);
+        AuditarHoraReal(db, fila.Id, "ocupar", cmd.HoraReal, cmd.Nota, tenantId);
         await ActualizarCachesAsync(db, episodio, destino, ct);
         if (cmd.Motivo == UbicacionMotivo.Correccion)
             audit.Auditar(db, tenant, "ubicacion.correccion", nameof(EpisodioUbicacion), fila.Id,
@@ -122,6 +127,7 @@ public sealed class EpisodioUbicacionService(
             throw new InvalidOperationException("El episodio ya esta en ese recurso.");
         if (cmd.SaltarLimpiezaOrigen && !tienePermisoSaltarLimpieza)
             throw new InvalidOperationException("Liberar el recurso de origen sin limpieza requiere el permiso de saltar limpieza.");
+        var cuando = Cuando(cmd.HoraReal, abierta.Desde, cmd.Nota);
 
         // Bloquear ambos recursos en orden fijo para evitar interbloqueos entre dos traslados cruzados.
         foreach (var id in new[] { abierta.LocationId, cmd.LocationDestinoId }.OrderBy(x => x))
@@ -131,13 +137,15 @@ public sealed class EpisodioUbicacionService(
         if (destino.Estado != LocationEstado.Disponible && destino.Estado != LocationEstado.Aislamiento)
             throw new InvalidOperationException($"No se puede mover: el recurso destino esta {LocationTransicionValidator.Nombre(destino.Estado)}.");
 
-        await CerrarAbiertaAsync(db, abierta, cmd.SaltarLimpiezaOrigen, cmd.Nota, tenantId, ct);
+        await ValidarSinCruceAsync(db, cmd.HoraReal, null, destino.Id, ct);
+        await CerrarAbiertaAsync(db, abierta, cmd.SaltarLimpiezaOrigen, cmd.Nota, tenantId, ct, cuando);
         // R2: la fila de origen debe quedar cerrada en BD antes de insertar la nueva.
         await EpisodiosDb.GuardarAsync(db, ct);
 
-        var fila = Nueva(tenantId, episodio.Id, destino.Id, cmd.Motivo, cmd.Nota, esReserva: false);
+        var fila = Nueva(tenantId, episodio.Id, destino.Id, cmd.Motivo, cmd.Nota, esReserva: false, cuando);
         db.EpisodioUbicaciones.Add(fila);
-        if (destino.Estado == LocationEstado.Disponible) CambiarEstadoInterno(destino, LocationEstado.Ocupada);
+        if (destino.Estado == LocationEstado.Disponible) CambiarEstadoInterno(destino, LocationEstado.Ocupada, cuando: cuando);
+        AuditarHoraReal(db, fila.Id, "mover", cmd.HoraReal, cmd.Nota, tenantId);
         await ActualizarCachesAsync(db, episodio, destino, ct);
         if (cmd.Motivo == UbicacionMotivo.Correccion)
             audit.Auditar(db, tenant, "ubicacion.correccion", nameof(EpisodioUbicacion), fila.Id,
@@ -156,8 +164,11 @@ public sealed class EpisodioUbicacionService(
             ?? throw new InvalidOperationException("El episodio no existe.");
         var abierta = await AbiertaAsync(db, episodio.Id, ct)
             ?? throw new InvalidOperationException("El episodio no esta ubicado.");
+        // Una reserva no es una estancia: se cierra con el reloj aunque el cierre traiga hora real.
+        var cuando = abierta.EsReserva ? clock.GetUtcNow() : Cuando(cmd.HoraReal, abierta.Desde, cmd.Nota);
         await EpisodiosDb.BloquearLocationAsync(db, abierta.LocationId, tenantId, ct);
-        await CerrarAbiertaAsync(db, abierta, cmd.SaltarLimpieza, cmd.Nota, tenantId, ct);
+        await CerrarAbiertaAsync(db, abierta, cmd.SaltarLimpieza, cmd.Nota, tenantId, ct, cuando);
+        if (!abierta.EsReserva) AuditarHoraReal(db, abierta.Id, "liberar", cmd.HoraReal, cmd.Nota, tenantId);
         episodio.UbicacionActualId = null;
         await EpisodiosDb.GuardarAsync(db, ct);
     }
@@ -181,10 +192,11 @@ public sealed class EpisodioUbicacionService(
     /// Cierra la ubicacion abierta y transiciona el recurso (R3): reserva -> Disponible; ocupado o en
     /// aislamiento -> Limpieza, o Disponible si se salta la limpieza (auditado). Lo reusa EpisodioService.
     /// </summary>
-    internal async Task CerrarAbiertaAsync(IApplicationDbContext db, EpisodioUbicacion abierta, bool saltarLimpieza, string? nota, Guid tenantId, CancellationToken ct)
+    internal async Task CerrarAbiertaAsync(IApplicationDbContext db, EpisodioUbicacion abierta, bool saltarLimpieza, string? nota, Guid tenantId, CancellationToken ct,
+        DateTimeOffset? cuando = null)
     {
         var origen = await db.Locations.FirstAsync(l => l.Id == abierta.LocationId, ct);
-        abierta.Hasta = clock.GetUtcNow();
+        abierta.Hasta = cuando ?? clock.GetUtcNow();
         if (abierta.EsReserva)
         {
             if (origen.Estado == LocationEstado.Reservada) CambiarEstadoInterno(origen, LocationEstado.Disponible);
@@ -192,14 +204,14 @@ public sealed class EpisodioUbicacionService(
         }
         if (saltarLimpieza)
         {
-            CambiarEstadoInterno(origen, LocationEstado.Disponible, nota);
+            CambiarEstadoInterno(origen, LocationEstado.Disponible, nota, cuando);
             audit.Auditar(db, tenant, "ubicacion.saltar_limpieza", nameof(Location), origen.Id,
                 new { Estado = LocationEstado.Ocupada.ToString() }, new { Estado = LocationEstado.Disponible.ToString(), abierta.EpisodioId },
                 tenantId, nota);
         }
         else if (origen.Estado is LocationEstado.Ocupada or LocationEstado.Aislamiento)
         {
-            CambiarEstadoInterno(origen, LocationEstado.Limpieza);
+            CambiarEstadoInterno(origen, LocationEstado.Limpieza, cuando: cuando);
         }
     }
 
@@ -302,22 +314,51 @@ public sealed class EpisodioUbicacionService(
         return l;
     }
 
-    private EpisodioUbicacion Nueva(Guid tenantId, Guid episodioId, Guid locationId, UbicacionMotivo motivo, string? nota, bool esReserva) => new()
+    private EpisodioUbicacion Nueva(Guid tenantId, Guid episodioId, Guid locationId, UbicacionMotivo motivo, string? nota, bool esReserva,
+        DateTimeOffset? cuando = null) => new()
     {
         TenantId = tenantId,
         EpisodioId = episodioId,
         LocationId = locationId,
-        Desde = clock.GetUtcNow(),
+        Desde = cuando ?? clock.GetUtcNow(),
         Motivo = motivo,
         Nota = string.IsNullOrWhiteSpace(nota) ? null : nota.Trim(),
         ResponsableUsuarioId = tenant.UserId,
         EsReserva = esReserva,
     };
 
-    private void CambiarEstadoInterno(Location l, LocationEstado nuevo, string? motivo = null)
+    /// <summary>Hora del movimiento: el reloj, o la hora real validada (Capa 9 D39).</summary>
+    private DateTimeOffset Cuando(DateTimeOffset? horaReal, DateTimeOffset noAntesDe, string? nota)
+    {
+        var ahora = clock.GetUtcNow();
+        var err = HoraRealRegla.Validar(horaReal, ahora, noAntesDe, nota);
+        if (err is not null) throw new InvalidOperationException(err);
+        return horaReal?.ToUniversalTime() ?? ahora; // Npgsql solo acepta offset 0 en timestamptz
+    }
+
+    /// <summary>Con hora real, la estancia nueva no puede empezar antes de que termine otra del mismo recurso o episodio.</summary>
+    private static async Task ValidarSinCruceAsync(IApplicationDbContext db, DateTimeOffset? horaReal, Guid? episodioId, Guid locationId, CancellationToken ct)
+    {
+        if (horaReal is null) return;
+        var hora = horaReal.Value.ToUniversalTime();
+        if (await db.EpisodioUbicaciones.AnyAsync(u => (u.LocationId == locationId || u.EpisodioId == episodioId)
+                && !u.EsReserva && u.Hasta != null && u.Hasta > hora, ct))
+            throw new InvalidOperationException(MsgHoraRealCruzada);
+    }
+
+    public const string MsgHoraRealCruzada = "A esa hora la cama o el paciente tenian otra ubicacion registrada.";
+
+    private void AuditarHoraReal(IApplicationDbContext db, Guid ubicacionId, string operacion, DateTimeOffset? horaReal, string? nota, Guid tenantId)
+    {
+        if (horaReal is null) return;
+        audit.Auditar(db, tenant, "ubicacion.hora_real", nameof(EpisodioUbicacion), ubicacionId,
+            null, new { Operacion = operacion, HoraReal = horaReal.Value.ToUniversalTime(), RegistradoEn = clock.GetUtcNow() }, tenantId, nota);
+    }
+
+    private void CambiarEstadoInterno(Location l, LocationEstado nuevo, string? motivo = null, DateTimeOffset? cuando = null)
     {
         l.Estado = nuevo;
-        l.EstadoDesde = clock.GetUtcNow();
+        l.EstadoDesde = cuando ?? clock.GetUtcNow();
         l.EstadoMotivo = string.IsNullOrWhiteSpace(motivo) ? null : motivo.Trim();
         l.EstadoPorUsuarioId = tenant.UserId;
     }

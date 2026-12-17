@@ -1,5 +1,6 @@
 using Visal.Application.Common;
 using Visal.Domain.Entities;
+using Visal.Application.Hospitalizacion;
 using Visal.Application.Urgencias;
 using Microsoft.EntityFrameworkCore;
 
@@ -13,12 +14,15 @@ public sealed class RolService : IRolService
     private readonly IApplicationDbContextFactory _dbFactory;
     private readonly ITenantContext _tenant;
     private readonly IUrgenciasFeature _urgencias;
+    private readonly IHospitalizacionFeature? _hospitalizacion;
 
-    public RolService(IApplicationDbContextFactory dbFactory, ITenantContext tenant, IUrgenciasFeature urgencias)
+    public RolService(IApplicationDbContextFactory dbFactory, ITenantContext tenant, IUrgenciasFeature urgencias,
+        IHospitalizacionFeature? hospitalizacion = null)
     {
         _dbFactory = dbFactory;
         _tenant = tenant;
         _urgencias = urgencias;
+        _hospitalizacion = hospitalizacion;
     }
 
     public async Task<IReadOnlyList<RolDto>> ListAsync(CancellationToken ct = default)
@@ -89,11 +93,12 @@ public sealed class RolService : IRolService
         var antes = Foto(existing);
         // IMP-106: con Urgencias apagado la pantalla no muestra sus casillas; las filas urgencias.* / ubicaciones.* que el
         // rol ya tenia se CONSERVAN tal cual (no se borran ni se reescriben) y lo que llegue con esas claves se ignora.
-        List<RolPermiso> ocultas = _urgencias.Habilitado ? [] : existing.Where(p => UrgenciasFeature.EsClaveDeUrgencias(p.Modulo)).ToList();
+        // Capa 9: igual para las claves de Hospitalizacion con su propio interruptor.
+        List<RolPermiso> ocultas = existing.Where(p => !ModulosHospitalarios.Muestra(_urgencias, _hospitalizacion, p.Modulo)).ToList();
         // D-C23-2: se mantiene "borrar y recrear" las filas visibles del rol.
         db.RolPermisos.RemoveRange(existing.Except(ocultas));
         var nuevas = new List<RolPermiso>();
-        foreach (var p in permisos.Where(p => (p.Ver || p.Crear || p.Editar || p.Eliminar) && _urgencias.Muestra(p.Modulo)))
+        foreach (var p in permisos.Where(p => (p.Ver || p.Crear || p.Editar || p.Eliminar) && ModulosHospitalarios.Muestra(_urgencias, _hospitalizacion, p.Modulo)))
         {
             var fila = new RolPermiso
             {

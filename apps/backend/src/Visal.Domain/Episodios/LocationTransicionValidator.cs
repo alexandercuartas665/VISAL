@@ -18,8 +18,12 @@ public static class LocationTransicionValidator
         estado is LocationEstado.Ocupada or LocationEstado.Reservada or LocationEstado.Aislamiento;
 
     /// <summary>Devuelve null si la transicion es valida; mensaje en espanol si no.</summary>
+    /// <param name="operacionSistema">
+    /// Capa 9 (D25, D30): habilita Aislamiento a Ocupada (levantar el aislamiento) y Bloqueada a Limpieza (limpieza
+    /// terminal de la cama hermana). Solo las ejecuta un servicio; con el valor por defecto la regla no cambia.
+    /// </param>
     public static string? Validar(LocationNivel nivel, LocationEstado desde, LocationEstado hacia,
-        bool tienePermisoBloquear, bool tienePermisoSaltarLimpieza)
+        bool tienePermisoBloquear, bool tienePermisoSaltarLimpieza, bool operacionSistema = false)
     {
         if (desde == hacia)
             return $"El recurso ya esta en estado {Nombre(hacia)}.";
@@ -31,6 +35,10 @@ public static class LocationTransicionValidator
                 return $"Un nodo de nivel {nivel} solo puede estar Disponible, Bloqueado o en Mantenimiento.";
             return tienePermisoBloquear ? null : SinPermisoBloquear;
         }
+
+        if (operacionSistema && (desde, hacia) is (LocationEstado.Aislamiento, LocationEstado.Ocupada)
+                or (LocationEstado.Bloqueada, LocationEstado.Limpieza))
+            return null;
 
         // Bloqueo / mantenimiento: solo sin paciente.
         if (hacia is LocationEstado.Bloqueada or LocationEstado.Mantenimiento)

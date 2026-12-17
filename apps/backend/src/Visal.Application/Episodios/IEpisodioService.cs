@@ -28,6 +28,8 @@ public interface IEpisodioService
     /// </summary>
     Task<EpisodioDto> CerrarPorIngresoCamaAsync(IApplicationDbContext db, CerrarEpisodioCmd cmd, Guid episodioHijoId, CancellationToken ct = default);
     Task<EpisodioDto> CancelarAsync(CancelarEpisodioCmd cmd, CancellationToken ct = default);
+    /// <summary>Capa 9: cancelar dentro de la transaccion del llamador (solicitud + reserva + episodio).</summary>
+    Task<EpisodioDto> CancelarAsync(IApplicationDbContext db, CancelarEpisodioCmd cmd, CancellationToken ct = default);
     Task<EpisodioDto> AnularAsync(AnularEpisodioCmd cmd, bool tienePermisoAnular, CancellationToken ct = default);
     Task<EpisodioDto> ReabrirAsync(ReabrirEpisodioCmd cmd, bool tienePermisoReabrir, CancellationToken ct = default);
     Task<EpisodioDto> ReconciliarNnAsync(ReconciliarNnCmd cmd, bool tienePermisoReconciliar, CancellationToken ct = default);

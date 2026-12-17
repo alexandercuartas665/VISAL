@@ -240,6 +240,8 @@ public sealed class EpisodioService(
     /// <summary>IMP-100 (D50): conservar el box al cerrar es solo para el fallecimiento.</summary>
     public const string MsgConservarUbicacionSoloFallecimiento = "Conservar la ubicacion al cerrar solo aplica al egreso por fallecimiento.";
     public const string MsgConservarUbicacionSinLimpieza = "Si se conserva la ubicacion no se puede pedir dejarla disponible sin limpieza.";
+    /// <summary>Capa 9 (D39): liberar la ubicacion con la hora del cierre necesita esa hora.</summary>
+    public const string MsgUbicacionHastaCierreSinFecha = "Indica la fecha y hora real de la salida.";
     public const string MsgIngresoCamaHijoInvalido =
         "El episodio de hospitalizacion indicado no es un hijo abierto de este episodio de urgencias.";
 
@@ -263,6 +265,11 @@ public sealed class EpisodioService(
             throw new InvalidOperationException(MsgIngresoCamaSoloHospitalizacion);
         var errEgreso = EpisodioTransicionValidator.ValidarEgreso(e.Tipo, e.Estado, cmd.TipoEgreso, cmd.DestinoEgreso);
         if (errEgreso is not null) throw new InvalidOperationException(errEgreso);
+        // Capa 9 (decision 4): cerrar una hospitalizacion antes de recibir al paciente exige el motivo.
+        if (e.Tipo == EpisodioTipo.Hospitalizacion && e.Estado == EpisodioEstado.Arrived)
+            MotivoObligatorio(cmd.Nota, "cerrar el episodio antes de recibir al paciente");
+        if (cmd.UbicacionHastaCierre && cmd.FechaFin is null)
+            throw new InvalidOperationException(MsgUbicacionHastaCierreSinFecha);
         if (cmd.SaltarLimpieza && !tienePermisoSaltarLimpieza)
             throw new InvalidOperationException("Liberar el recurso sin limpieza requiere el permiso de saltar limpieza.");
         // IMP-100 (D50): la guarda de la tercera excepcion vive en la 8.1.
@@ -282,7 +289,8 @@ public sealed class EpisodioService(
             ? await db.EpisodioUbicaciones.Where(u => u.EpisodioId == e.Id && u.Hasta == null && !u.EsReserva).Select(u => (Guid?)u.LocationId).FirstOrDefaultAsync(ct)
             : null;
         if (conservada is null)
-            await LiberarSiUbicadoAsync(db, e, UbicacionMotivo.Egreso, cmd.Nota, cmd.SaltarLimpieza, tienePermisoSaltarLimpieza, ct);
+            await LiberarSiUbicadoAsync(db, e, UbicacionMotivo.Egreso, cmd.Nota, cmd.SaltarLimpieza, tienePermisoSaltarLimpieza, ct,
+                cmd.UbicacionHastaCierre ? fin : null);
         await CerrarParticipantesAsync(db, e.Id, fin, ct);
         e.Estado = EpisodioEstado.Finished;
         e.FechaFin = fin;
@@ -302,23 +310,26 @@ public sealed class EpisodioService(
     }
 
     public Task<EpisodioDto> CancelarAsync(CancelarEpisodioCmd cmd, CancellationToken ct = default) =>
-        EnTransaccion(async db =>
-        {
-            var tenantId = EpisodiosDb.Tenant(tenant);
-            var motivo = MotivoObligatorio(cmd.Motivo, "cancelar el episodio");
-            var e = await CargarAsync(db, cmd.EpisodioId, ct);
-            Validar(e, EpisodioEstado.Cancelled);
-            await ValidarSinHijosAbiertosAsync(db, e.Id, ct);
-            var anterior = e.Estado;
-            await LiberarSiUbicadoAsync(db, e, UbicacionMotivo.Egreso, motivo, false, false, ct);
-            await CerrarParticipantesAsync(db, e.Id, clock.GetUtcNow(), ct);
-            e.Estado = EpisodioEstado.Cancelled;
-            e.MotivoCancelacion = motivo;
-            audit.Auditar(db, tenant, "episodio.cancelar", nameof(Episodio), e.Id,
-                new { Estado = anterior.ToString() }, new { Estado = e.Estado.ToString() }, tenantId, motivo);
-            await db.SaveChangesAsync(ct);
-            return await EpisodiosDb.EpisodioDtoAsync(db, e, ct);
-        }, ct);
+        EnTransaccion(db => CancelarAsync(db, cmd, ct), ct);
+
+    public async Task<EpisodioDto> CancelarAsync(IApplicationDbContext db, CancelarEpisodioCmd cmd, CancellationToken ct = default)
+    {
+        EpisodiosDb.RequerirTransaccion(db);
+        var tenantId = EpisodiosDb.Tenant(tenant);
+        var motivo = MotivoObligatorio(cmd.Motivo, "cancelar el episodio");
+        var e = await CargarAsync(db, cmd.EpisodioId, ct);
+        Validar(e, EpisodioEstado.Cancelled);
+        await ValidarSinHijosAbiertosAsync(db, e.Id, ct);
+        var anterior = e.Estado;
+        await LiberarSiUbicadoAsync(db, e, UbicacionMotivo.Egreso, motivo, false, false, ct);
+        await CerrarParticipantesAsync(db, e.Id, clock.GetUtcNow(), ct);
+        e.Estado = EpisodioEstado.Cancelled;
+        e.MotivoCancelacion = motivo;
+        audit.Auditar(db, tenant, "episodio.cancelar", nameof(Episodio), e.Id,
+            new { Estado = anterior.ToString() }, new { Estado = e.Estado.ToString() }, tenantId, motivo);
+        await db.SaveChangesAsync(ct);
+        return await EpisodiosDb.EpisodioDtoAsync(db, e, ct);
+    }
 
     public Task<EpisodioDto> AnularAsync(AnularEpisodioCmd cmd, bool tienePermisoAnular, CancellationToken ct = default) =>
         EnTransaccion(async db =>
@@ -694,10 +705,10 @@ public sealed class EpisodioService(
     }
 
     private async Task LiberarSiUbicadoAsync(IApplicationDbContext db, Episodio e, UbicacionMotivo motivo, string? nota,
-        bool saltarLimpieza, bool tienePermisoSaltarLimpieza, CancellationToken ct)
+        bool saltarLimpieza, bool tienePermisoSaltarLimpieza, CancellationToken ct, DateTimeOffset? horaReal = null)
     {
         if (!await db.EpisodioUbicaciones.AnyAsync(u => u.EpisodioId == e.Id && u.Hasta == null, ct)) return;
-        await ubicaciones.LiberarAsync(db, new LiberarUbicacionCmd(e.Id, motivo, nota, saltarLimpieza), tienePermisoSaltarLimpieza, ct);
+        await ubicaciones.LiberarAsync(db, new LiberarUbicacionCmd(e.Id, motivo, nota, saltarLimpieza, horaReal), tienePermisoSaltarLimpieza, ct);
     }
 
     private static async Task CerrarParticipantesAsync(IApplicationDbContext db, Guid episodioId, DateTimeOffset hasta, CancellationToken ct)

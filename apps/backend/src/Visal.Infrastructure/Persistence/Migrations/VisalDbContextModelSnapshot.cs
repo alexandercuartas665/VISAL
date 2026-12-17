@@ -3334,6 +3334,101 @@ namespace Visal.Infrastructure.Persistence.Migrations
                     b.ToTable("consecutivos", (string)null);
                 });
 
+            modelBuilder.Entity("Visal.Domain.Entities.ConteoFisicoCamas", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid?>("AlertaId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("alerta_id");
+
+                    b.Property<DateTimeOffset?>("CerradoEn")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("cerrado_en");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by");
+
+                    b.Property<int>("Discrepancias")
+                        .HasColumnType("integer")
+                        .HasColumnName("discrepancias");
+
+                    b.Property<DateOnly>("Fecha")
+                        .HasColumnType("date")
+                        .HasColumnName("fecha");
+
+                    b.Property<DateTimeOffset>("IniciadoEn")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("iniciado_en");
+
+                    b.Property<string>("ItemsJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("items_json");
+
+                    b.Property<Guid>("RealizadoPorUsuarioId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("realizado_por_usuario_id");
+
+                    b.Property<string>("ResolucionJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("resolucion_json");
+
+                    b.Property<bool>("Resuelto")
+                        .HasColumnType("boolean")
+                        .HasColumnName("resuelto");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<int>("TotalCamas")
+                        .HasColumnType("integer")
+                        .HasColumnName("total_camas");
+
+                    b.Property<string>("Turno")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)")
+                        .HasColumnName("turno");
+
+                    b.Property<Guid>("UnidadLocationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("unidad_location_id");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<Guid?>("UpdatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("updated_by");
+
+                    b.HasKey("Id")
+                        .HasName("pk_conteos_fisicos_camas");
+
+                    b.HasIndex("UnidadLocationId")
+                        .HasDatabaseName("ix_conteos_fisicos_camas_unidad_location_id");
+
+                    b.HasIndex("TenantId", "Resuelto")
+                        .HasDatabaseName("ix_conteos_fisicos_camas_sin_resolver")
+                        .HasFilter("NOT resuelto");
+
+                    b.HasIndex("TenantId", "UnidadLocationId", "Fecha", "Turno")
+                        .IsUnique()
+                        .HasDatabaseName("ux_conteos_fisicos_camas_turno");
+
+                    b.ToTable("conteos_fisicos_camas", (string)null);
+                });
+
             modelBuilder.Entity("Visal.Domain.Entities.ContratoAseguradora", b =>
                 {
                     b.Property<Guid>("Id")
@@ -4272,6 +4367,339 @@ namespace Visal.Infrastructure.Persistence.Migrations
                         .HasName("pk_documento_notas");
 
                     b.ToTable("documento_notas", (string)null);
+                });
+
+            modelBuilder.Entity("Visal.Domain.Entities.EgresoChecklistVersion", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset?>("AprobadoEn")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("aprobado_en");
+
+                    b.Property<Guid?>("AprobadoPorUsuarioId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("aprobado_por_usuario_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by");
+
+                    b.Property<bool>("EsSeed")
+                        .HasColumnType("boolean")
+                        .HasColumnName("es_seed");
+
+                    b.Property<int>("Estado")
+                        .HasColumnType("integer")
+                        .HasColumnName("estado");
+
+                    b.Property<string>("EvidenciaAprobacionUrl")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("evidencia_aprobacion_url");
+
+                    b.Property<string>("ItemsJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("items_json");
+
+                    b.Property<string>("Nombre")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("nombre");
+
+                    b.Property<string>("Notas")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)")
+                        .HasColumnName("notas");
+
+                    b.Property<string>("ServicioTratante")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("servicio_tratante");
+
+                    b.Property<Guid?>("SucursalId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("sucursal_id");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<Guid?>("UpdatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("updated_by");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("integer")
+                        .HasColumnName("version");
+
+                    b.Property<DateTimeOffset?>("VigenteDesde")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("vigente_desde");
+
+                    b.Property<DateTimeOffset?>("VigenteHasta")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("vigente_hasta");
+
+                    b.HasKey("Id")
+                        .HasName("pk_egreso_checklist_versiones");
+
+                    b.HasIndex("AprobadoPorUsuarioId")
+                        .HasDatabaseName("ix_egreso_checklist_versiones_aprobado_por_usuario_id");
+
+                    b.HasIndex("SucursalId")
+                        .HasDatabaseName("ix_egreso_checklist_versiones_sucursal_id");
+
+                    b.HasIndex("TenantId", "SucursalId", "ServicioTratante")
+                        .IsUnique()
+                        .HasDatabaseName("ux_egreso_checklist_versiones_activo")
+                        .HasFilter("estado = 2");
+
+                    NpgsqlIndexBuilderExtensions.AreNullsDistinct(b.HasIndex("TenantId", "SucursalId", "ServicioTratante"), false);
+
+                    b.HasIndex("TenantId", "SucursalId", "ServicioTratante", "Version")
+                        .IsUnique()
+                        .HasDatabaseName("ux_egreso_checklist_versiones_version");
+
+                    NpgsqlIndexBuilderExtensions.AreNullsDistinct(b.HasIndex("TenantId", "SucursalId", "ServicioTratante", "Version"), false);
+
+                    b.ToTable("egreso_checklist_versiones", (string)null);
+                });
+
+            modelBuilder.Entity("Visal.Domain.Entities.EgresoHospitalario", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset?>("AltaMedicaEn")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("alta_medica_en");
+
+                    b.Property<Guid?>("AltaVoluntariaDocumentoId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("alta_voluntaria_documento_id");
+
+                    b.Property<bool>("Anulado")
+                        .HasColumnType("boolean")
+                        .HasColumnName("anulado");
+
+                    b.Property<string>("AnuladoMotivo")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("anulado_motivo");
+
+                    b.Property<string>("CausaMuerteCodigo")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("causa_muerte_codigo");
+
+                    b.Property<string>("CausaMuerteNombre")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("causa_muerte_nombre");
+
+                    b.Property<string>("CertificadoDefuncionNumero")
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)")
+                        .HasColumnName("certificado_defuncion_numero");
+
+                    b.Property<bool>("ChecklistCompleto")
+                        .HasColumnType("boolean")
+                        .HasColumnName("checklist_completo");
+
+                    b.Property<string>("ChecklistJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("checklist_json");
+
+                    b.Property<Guid?>("ChecklistVersionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("checklist_version_id");
+
+                    b.Property<DateTimeOffset?>("CierreAdministrativoEn")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("cierre_administrativo_en");
+
+                    b.Property<string>("CierreAdministrativoNota")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)")
+                        .HasColumnName("cierre_administrativo_nota");
+
+                    b.Property<Guid?>("CierreAdministrativoPorUsuarioId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("cierre_administrativo_por_usuario_id");
+
+                    b.Property<string>("CitasControlJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("citas_control_json");
+
+                    b.Property<bool>("ConciliacionMedicamentosConfirmada")
+                        .HasColumnType("boolean")
+                        .HasColumnName("conciliacion_medicamentos_confirmada");
+
+                    b.Property<string>("ConciliacionMedicamentosNota")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)")
+                        .HasColumnName("conciliacion_medicamentos_nota");
+
+                    b.Property<Guid?>("ConciliacionReferenciaId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("conciliacion_referencia_id");
+
+                    b.Property<string>("CondicionEgreso")
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)")
+                        .HasColumnName("condicion_egreso");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by");
+
+                    b.Property<string>("DestinoEgreso")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)")
+                        .HasColumnName("destino_egreso");
+
+                    b.Property<string>("DiagnosticoEgresoCodigo")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("diagnostico_egreso_codigo");
+
+                    b.Property<string>("DiagnosticoEgresoNombre")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("diagnostico_egreso_nombre");
+
+                    b.Property<string>("DiagnosticosRelacionadosJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("diagnosticos_relacionados_json");
+
+                    b.Property<bool>("DispositivosRetirados")
+                        .HasColumnType("boolean")
+                        .HasColumnName("dispositivos_retirados");
+
+                    b.Property<string>("DocumentosEntregadosJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("documentos_entregados_json");
+
+                    b.Property<bool>("EducacionPacienteRegistrada")
+                        .HasColumnType("boolean")
+                        .HasColumnName("educacion_paciente_registrada");
+
+                    b.Property<Guid?>("EpicrisisDocumentoId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("epicrisis_documento_id");
+
+                    b.Property<Guid>("EpisodioId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("episodio_id");
+
+                    b.Property<Guid?>("MedicoAltaProfesionalId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("medico_alta_profesional_id");
+
+                    b.Property<Guid?>("MedicoCertificanteProfesionalId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("medico_certificante_profesional_id");
+
+                    b.Property<string>("MedioSalida")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("medio_salida");
+
+                    b.Property<string>("PendientesJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("pendientes_json");
+
+                    b.Property<bool>("RequiereMedicinaLegal")
+                        .HasColumnType("boolean")
+                        .HasColumnName("requiere_medicina_legal");
+
+                    b.Property<DateTimeOffset?>("SalidaFisicaEn")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("salida_fisica_en");
+
+                    b.Property<string>("SalidaNota")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)")
+                        .HasColumnName("salida_nota");
+
+                    b.Property<Guid?>("SalidaRegistradaPorUsuarioId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("salida_registrada_por_usuario_id");
+
+                    b.Property<bool>("SaltoLimpieza")
+                        .HasColumnType("boolean")
+                        .HasColumnName("salto_limpieza");
+
+                    b.Property<string>("SaltoLimpiezaMotivo")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("salto_limpieza_motivo");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<int>("TipoEgreso")
+                        .HasColumnType("integer")
+                        .HasColumnName("tipo_egreso");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<Guid?>("UpdatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("updated_by");
+
+                    b.HasKey("Id")
+                        .HasName("pk_egresos_hospitalarios");
+
+                    b.HasIndex("ChecklistVersionId")
+                        .HasDatabaseName("ix_egresos_hospitalarios_checklist_version_id");
+
+                    b.HasIndex("EpisodioId")
+                        .HasDatabaseName("ix_egresos_hospitalarios_episodio_id");
+
+                    b.HasIndex("MedicoAltaProfesionalId")
+                        .HasDatabaseName("ix_egresos_hospitalarios_medico_alta_profesional_id");
+
+                    b.HasIndex("MedicoCertificanteProfesionalId")
+                        .HasDatabaseName("ix_egresos_hospitalarios_medico_certificante_profesional_id");
+
+                    b.HasIndex("TenantId", "AltaMedicaEn")
+                        .HasDatabaseName("ix_egresos_hospitalarios_sin_salida")
+                        .HasFilter("salida_fisica_en IS NULL");
+
+                    b.HasIndex("TenantId", "EpisodioId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_egresos_hospitalarios_vigente")
+                        .HasFilter("NOT anulado");
+
+                    b.HasIndex("TenantId", "SalidaFisicaEn")
+                        .HasDatabaseName("ix_egresos_hospitalarios_sin_cierre")
+                        .HasFilter("cierre_administrativo_en IS NULL");
+
+                    b.ToTable("egresos_hospitalarios", (string)null);
                 });
 
             modelBuilder.Entity("Visal.Domain.Entities.EmailConfig", b =>
@@ -6944,6 +7372,412 @@ namespace Visal.Infrastructure.Persistence.Migrations
                     b.ToTable("historia_clinica_suministro_medicamentos", (string)null);
                 });
 
+            modelBuilder.Entity("Visal.Domain.Entities.HospitalizacionIngreso", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("AcompananteNombre")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("acompanante_nombre");
+
+                    b.Property<string>("AcompananteParentesco")
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)")
+                        .HasColumnName("acompanante_parentesco");
+
+                    b.Property<string>("AcompananteTelefono")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("acompanante_telefono");
+
+                    b.Property<string>("AislamientoMotivo")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("aislamiento_motivo");
+
+                    b.Property<int?>("AislamientoRequerido")
+                        .HasColumnType("integer")
+                        .HasColumnName("aislamiento_requerido");
+
+                    b.Property<DateTimeOffset?>("AltaPrevistaEn")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("alta_prevista_en");
+
+                    b.Property<string>("AltaPrevistaNota")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("alta_prevista_nota");
+
+                    b.Property<string>("AutorizacionNumero")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("autorizacion_numero");
+
+                    b.Property<DateTimeOffset?>("AutorizacionVenceEn")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("autorizacion_vence_en");
+
+                    b.Property<bool>("BrazaleteVerificado")
+                        .HasColumnType("boolean")
+                        .HasColumnName("brazalete_verificado");
+
+                    b.Property<DateTimeOffset?>("BrazaleteVerificadoEn")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("brazalete_verificado_en");
+
+                    b.Property<Guid?>("BrazaleteVerificadoPorUsuarioId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("brazalete_verificado_por_usuario_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by");
+
+                    b.Property<string>("DiagnosticoIngresoCodigo")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("diagnostico_ingreso_codigo");
+
+                    b.Property<string>("DiagnosticoIngresoNombre")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("diagnostico_ingreso_nombre");
+
+                    b.Property<int?>("DiasAutorizados")
+                        .HasColumnType("integer")
+                        .HasColumnName("dias_autorizados");
+
+                    b.Property<Guid>("EpisodioId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("episodio_id");
+
+                    b.Property<bool>("MonitoreoIntensivoEnPiso")
+                        .HasColumnType("boolean")
+                        .HasColumnName("monitoreo_intensivo_en_piso");
+
+                    b.Property<string>("Observaciones")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)")
+                        .HasColumnName("observaciones");
+
+                    b.Property<string>("PertenenciasJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("pertenencias_json");
+
+                    b.Property<bool>("RequiereAcompanantePermanente")
+                        .HasColumnType("boolean")
+                        .HasColumnName("requiere_acompanante_permanente");
+
+                    b.Property<bool>("RequiereMonitoreo")
+                        .HasColumnType("boolean")
+                        .HasColumnName("requiere_monitoreo");
+
+                    b.Property<bool>("RiesgoCaidas")
+                        .HasColumnType("boolean")
+                        .HasColumnName("riesgo_caidas");
+
+                    b.Property<bool>("RiesgoFuga")
+                        .HasColumnType("boolean")
+                        .HasColumnName("riesgo_fuga");
+
+                    b.Property<bool>("RiesgoUlceras")
+                        .HasColumnType("boolean")
+                        .HasColumnName("riesgo_ulceras");
+
+                    b.Property<string>("ServicioTratante")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("servicio_tratante");
+
+                    b.Property<Guid?>("SolicitudIngresoId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("solicitud_ingreso_id");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<Guid?>("UnidadDestinoId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("unidad_destino_id");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<Guid?>("UpdatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("updated_by");
+
+                    b.HasKey("Id")
+                        .HasName("pk_hospitalizacion_ingresos");
+
+                    b.HasIndex("EpisodioId")
+                        .HasDatabaseName("ix_hospitalizacion_ingresos_episodio_id");
+
+                    b.HasIndex("SolicitudIngresoId")
+                        .HasDatabaseName("ix_hospitalizacion_ingresos_solicitud_ingreso_id");
+
+                    b.HasIndex("UnidadDestinoId")
+                        .HasDatabaseName("ix_hospitalizacion_ingresos_unidad_destino_id");
+
+                    b.HasIndex("TenantId", "AltaPrevistaEn")
+                        .HasDatabaseName("ix_hospitalizacion_ingresos_alta_prevista")
+                        .HasFilter("alta_prevista_en IS NOT NULL");
+
+                    b.HasIndex("TenantId", "EpisodioId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_hospitalizacion_ingresos_episodio");
+
+                    b.ToTable("hospitalizacion_ingresos", (string)null);
+                });
+
+            modelBuilder.Entity("Visal.Domain.Entities.HospitalizacionPolicy", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<bool>("AislamientoBloqueaHermanas")
+                        .HasColumnType("boolean")
+                        .HasColumnName("aislamiento_bloquea_hermanas");
+
+                    b.Property<DateTimeOffset?>("AprobadoEn")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("aprobado_en");
+
+                    b.Property<Guid?>("AprobadoPorUsuarioId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("aprobado_por_usuario_id");
+
+                    b.Property<string>("CondicionesEgresoJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("condiciones_egreso_json");
+
+                    b.Property<bool>("ConteoFisicoPorTurno")
+                        .HasColumnType("boolean")
+                        .HasColumnName("conteo_fisico_por_turno");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by");
+
+                    b.Property<bool>("EsSeed")
+                        .HasColumnType("boolean")
+                        .HasColumnName("es_seed");
+
+                    b.Property<Guid?>("EscalarAlertaARolId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("escalar_alerta_a_rol_id");
+
+                    b.Property<int>("EscalarAlertaSinAcuseMin")
+                        .HasColumnType("integer")
+                        .HasColumnName("escalar_alerta_sin_acuse_min");
+
+                    b.Property<int>("Estado")
+                        .HasColumnType("integer")
+                        .HasColumnName("estado");
+
+                    b.Property<int>("EstanciaCriticaDias")
+                        .HasColumnType("integer")
+                        .HasColumnName("estancia_critica_dias");
+
+                    b.Property<int>("EstanciaProlongadaDias")
+                        .HasColumnType("integer")
+                        .HasColumnName("estancia_prolongada_dias");
+
+                    b.Property<string>("EvidenciaAprobacionUrl")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("evidencia_aprobacion_url");
+
+                    b.Property<int>("EvolucionSinRegistroHoras")
+                        .HasColumnType("integer")
+                        .HasColumnName("evolucion_sin_registro_horas");
+
+                    b.Property<bool>("ExigirBrazaleteParaRecibir")
+                        .HasColumnType("boolean")
+                        .HasColumnName("exigir_brazalete_para_recibir");
+
+                    b.Property<bool>("ExigirCierreHcParaSalida")
+                        .HasColumnType("boolean")
+                        .HasColumnName("exigir_cierre_hc_para_salida");
+
+                    b.Property<bool>("ExigirConciliacionParaSalida")
+                        .HasColumnType("boolean")
+                        .HasColumnName("exigir_conciliacion_para_salida");
+
+                    b.Property<bool>("ExigirEpicrisisParaSalida")
+                        .HasColumnType("boolean")
+                        .HasColumnName("exigir_epicrisis_para_salida");
+
+                    b.Property<bool>("ExigirPlanCuidadoParaRecibir")
+                        .HasColumnType("boolean")
+                        .HasColumnName("exigir_plan_cuidado_para_recibir");
+
+                    b.Property<bool>("HabilitadoProduccion")
+                        .HasColumnType("boolean")
+                        .HasColumnName("habilitado_produccion");
+
+                    b.Property<TimeOnly?>("HoraReporteDiario")
+                        .HasColumnType("time without time zone")
+                        .HasColumnName("hora_reporte_diario");
+
+                    b.Property<int>("HorasAvisoAutorizacionVence")
+                        .HasColumnType("integer")
+                        .HasColumnName("horas_aviso_autorizacion_vence");
+
+                    b.Property<int>("HorasCierreAdministrativoVencido")
+                        .HasColumnType("integer")
+                        .HasColumnName("horas_cierre_administrativo_vencido");
+
+                    b.Property<int>("HorasEpicrisisVencida")
+                        .HasColumnType("integer")
+                        .HasColumnName("horas_epicrisis_vencida");
+
+                    b.Property<int>("HorasPlanCuidadoVencido")
+                        .HasColumnType("integer")
+                        .HasColumnName("horas_plan_cuidado_vencido");
+
+                    b.Property<string>("InterconsultaObjetivoHorasJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("interconsulta_objetivo_horas_json");
+
+                    b.Property<bool>("InterconsultaPermiteRespuestaTexto")
+                        .HasColumnType("boolean")
+                        .HasColumnName("interconsulta_permite_respuesta_texto");
+
+                    b.Property<string>("KpiUmbralesJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("kpi_umbrales_json");
+
+                    b.Property<int>("LimpiezaAlertaMin")
+                        .HasColumnType("integer")
+                        .HasColumnName("limpieza_alerta_min");
+
+                    b.Property<string>("LimpiezaChecklistJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("limpieza_checklist_json");
+
+                    b.Property<bool>("LimpiezaRequiereVerificacionEnfermeria")
+                        .HasColumnType("boolean")
+                        .HasColumnName("limpieza_requiere_verificacion_enfermeria");
+
+                    b.Property<string>("MapaSignosRiesgoJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("mapa_signos_riesgo_json");
+
+                    b.Property<int>("MaxContingenciaPorUnidad")
+                        .HasColumnType("integer")
+                        .HasColumnName("max_contingencia_por_unidad");
+
+                    b.Property<int>("MinutosConteoFisicoTrasTurno")
+                        .HasColumnType("integer")
+                        .HasColumnName("minutos_conteo_fisico_tras_turno");
+
+                    b.Property<int>("MinutosLimpiezaVencida")
+                        .HasColumnType("integer")
+                        .HasColumnName("minutos_limpieza_vencida");
+
+                    b.Property<bool>("NotificarAltaWhatsApp")
+                        .HasColumnType("boolean")
+                        .HasColumnName("notificar_alta_whats_app");
+
+                    b.Property<bool>("PermisoSalidaExigeConsentimiento")
+                        .HasColumnType("boolean")
+                        .HasColumnName("permiso_salida_exige_consentimiento");
+
+                    b.Property<bool>("PermisoSalidaLiberaCama")
+                        .HasColumnType("boolean")
+                        .HasColumnName("permiso_salida_libera_cama");
+
+                    b.Property<int>("PermisoSalidaMaxHoras")
+                        .HasColumnType("integer")
+                        .HasColumnName("permiso_salida_max_horas");
+
+                    b.Property<bool>("PermitirContingencia")
+                        .HasColumnType("boolean")
+                        .HasColumnName("permitir_contingencia");
+
+                    b.Property<bool>("PermitirIngresoDirectoSinSolicitud")
+                        .HasColumnType("boolean")
+                        .HasColumnName("permitir_ingreso_directo_sin_solicitud");
+
+                    b.Property<int>("SalidaTrasAltaHoras")
+                        .HasColumnType("integer")
+                        .HasColumnName("salida_tras_alta_horas");
+
+                    b.Property<int>("SolicitudSinCamaAlertaMin")
+                        .HasColumnType("integer")
+                        .HasColumnName("solicitud_sin_cama_alerta_min");
+
+                    b.Property<Guid?>("SucursalId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("sucursal_id");
+
+                    b.Property<int>("TableroRefrescoSeg")
+                        .HasColumnType("integer")
+                        .HasColumnName("tablero_refresco_seg");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<string>("TurnosJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("turnos_json");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<Guid?>("UpdatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("updated_by");
+
+                    b.Property<int>("WorkerIntervaloSeg")
+                        .HasColumnType("integer")
+                        .HasColumnName("worker_intervalo_seg");
+
+                    b.HasKey("Id")
+                        .HasName("pk_hospitalizacion_policies");
+
+                    b.HasIndex("AprobadoPorUsuarioId")
+                        .HasDatabaseName("ix_hospitalizacion_policies_aprobado_por_usuario_id");
+
+                    b.HasIndex("EscalarAlertaARolId")
+                        .HasDatabaseName("ix_hospitalizacion_policies_escalar_alerta_a_rol_id");
+
+                    b.HasIndex("SucursalId")
+                        .HasDatabaseName("ix_hospitalizacion_policies_sucursal_id");
+
+                    b.HasIndex("TenantId", "SucursalId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_hospitalizacion_policies_sede");
+
+                    NpgsqlIndexBuilderExtensions.AreNullsDistinct(b.HasIndex("TenantId", "SucursalId"), false);
+
+                    b.ToTable("hospitalizacion_policies", (string)null);
+                });
+
             modelBuilder.Entity("Visal.Domain.Entities.InformeAcceso", b =>
                 {
                     b.Property<Guid>("Id")
@@ -6992,6 +7826,144 @@ namespace Visal.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("ix_informe_accesos_tenant_id_profesional_id_accedido_en");
 
                     b.ToTable("informe_accesos", (string)null);
+                });
+
+            modelBuilder.Entity("Visal.Domain.Entities.Interconsulta", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset?>("AceptadaEn")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("aceptada_en");
+
+                    b.Property<Guid?>("AlertaId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("alerta_id");
+
+                    b.Property<DateTimeOffset?>("CerradaEn")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("cerrada_en");
+
+                    b.Property<string>("CierreMotivo")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("cierre_motivo");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by");
+
+                    b.Property<Guid>("EpisodioId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("episodio_id");
+
+                    b.Property<string>("EspecialidadCodigo")
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)")
+                        .HasColumnName("especialidad_codigo");
+
+                    b.Property<string>("EspecialidadNombre")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("especialidad_nombre");
+
+                    b.Property<int>("Estado")
+                        .HasColumnType("integer")
+                        .HasColumnName("estado");
+
+                    b.Property<Guid?>("InterconsultorProfesionalId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("interconsultor_profesional_id");
+
+                    b.Property<string>("Motivo")
+                        .IsRequired()
+                        .HasMaxLength(4000)
+                        .HasColumnType("character varying(4000)")
+                        .HasColumnName("motivo");
+
+                    b.Property<int>("Prioridad")
+                        .HasColumnType("integer")
+                        .HasColumnName("prioridad");
+
+                    b.Property<DateTimeOffset?>("RespondidaEn")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("respondida_en");
+
+                    b.Property<Guid?>("RespuestaDocumentoId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("respuesta_documento_id");
+
+                    b.Property<Guid?>("RespuestaHistoriaClinicaId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("respuesta_historia_clinica_id");
+
+                    b.Property<string>("RespuestaResumen")
+                        .HasMaxLength(4000)
+                        .HasColumnType("character varying(4000)")
+                        .HasColumnName("respuesta_resumen");
+
+                    b.Property<string>("ResumenClinico")
+                        .HasMaxLength(4000)
+                        .HasColumnType("character varying(4000)")
+                        .HasColumnName("resumen_clinico");
+
+                    b.Property<DateTimeOffset>("SolicitadaEn")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("solicitada_en");
+
+                    b.Property<Guid>("SolicitadaPorProfesionalId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("solicitada_por_profesional_id");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<Guid?>("UpdatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("updated_by");
+
+                    b.Property<DateTimeOffset>("VenceEn")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("vence_en");
+
+                    b.HasKey("Id")
+                        .HasName("pk_interconsultas");
+
+                    b.HasIndex("EpisodioId")
+                        .HasDatabaseName("ix_interconsultas_episodio_id");
+
+                    b.HasIndex("InterconsultorProfesionalId")
+                        .HasDatabaseName("ix_interconsultas_interconsultor_profesional_id");
+
+                    b.HasIndex("SolicitadaPorProfesionalId")
+                        .HasDatabaseName("ix_interconsultas_solicitada_por_profesional_id");
+
+                    b.HasIndex("TenantId", "InterconsultorProfesionalId")
+                        .HasDatabaseName("ix_interconsultas_interconsultor")
+                        .HasFilter("estado IN (1)");
+
+                    b.HasIndex("TenantId", "EpisodioId", "SolicitadaEn")
+                        .IsDescending(false, false, true)
+                        .HasDatabaseName("ix_interconsultas_tenant_id_episodio_id_solicitada_en");
+
+                    b.HasIndex("TenantId", "Estado", "VenceEn")
+                        .HasDatabaseName("ix_interconsultas_por_vencer")
+                        .HasFilter("estado IN (0, 1)");
+
+                    b.ToTable("interconsultas", (string)null);
                 });
 
             modelBuilder.Entity("Visal.Domain.Entities.InteroperabilidadConfig", b =>
@@ -9734,6 +10706,115 @@ namespace Visal.Infrastructure.Persistence.Migrations
                     b.ToTable("password_reset_tokens", (string)null);
                 });
 
+            modelBuilder.Entity("Visal.Domain.Entities.PermisoSalida", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("AcompananteDocumento")
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)")
+                        .HasColumnName("acompanante_documento");
+
+                    b.Property<string>("AcompananteNombre")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("acompanante_nombre");
+
+                    b.Property<Guid?>("AlertaVencidoId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("alerta_vencido_id");
+
+                    b.Property<Guid>("AutorizadoPorProfesionalId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("autorizado_por_profesional_id");
+
+                    b.Property<bool>("CamaLiberada")
+                        .HasColumnType("boolean")
+                        .HasColumnName("cama_liberada");
+
+                    b.Property<Guid?>("ConsentimientoDocumentoId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("consentimiento_documento_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by");
+
+                    b.Property<Guid>("EpisodioId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("episodio_id");
+
+                    b.Property<int>("Estado")
+                        .HasColumnType("integer")
+                        .HasColumnName("estado");
+
+                    b.Property<string>("Motivo")
+                        .IsRequired()
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)")
+                        .HasColumnName("motivo");
+
+                    b.Property<string>("Nota")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)")
+                        .HasColumnName("nota");
+
+                    b.Property<Guid>("RegistradoPorUsuarioId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("registrado_por_usuario_id");
+
+                    b.Property<DateTimeOffset>("RetornoEsperadoEn")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("retorno_esperado_en");
+
+                    b.Property<DateTimeOffset?>("RetornoRealEn")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("retorno_real_en");
+
+                    b.Property<DateTimeOffset>("SalidaEn")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("salida_en");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<Guid?>("UpdatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("updated_by");
+
+                    b.HasKey("Id")
+                        .HasName("pk_permisos_salida");
+
+                    b.HasIndex("AutorizadoPorProfesionalId")
+                        .HasDatabaseName("ix_permisos_salida_autorizado_por_profesional_id");
+
+                    b.HasIndex("EpisodioId")
+                        .HasDatabaseName("ix_permisos_salida_episodio_id");
+
+                    b.HasIndex("TenantId", "EpisodioId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_permisos_salida_abierto")
+                        .HasFilter("estado IN (0, 2)");
+
+                    b.HasIndex("TenantId", "Estado", "RetornoEsperadoEn")
+                        .HasDatabaseName("ix_permisos_salida_por_vencer")
+                        .HasFilter("estado = 0");
+
+                    b.ToTable("permisos_salida", (string)null);
+                });
+
             modelBuilder.Entity("Visal.Domain.Entities.PipelineFieldDefinition", b =>
                 {
                     b.Property<Guid>("Id")
@@ -9887,6 +10968,128 @@ namespace Visal.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("ix_pipeline_stages_tenant_id_sort_order");
 
                     b.ToTable("pipeline_stages", (string)null);
+                });
+
+            modelBuilder.Entity("Visal.Domain.Entities.PlanCuidadoEnfermeria", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<bool>("Anulado")
+                        .HasColumnType("boolean")
+                        .HasColumnName("anulado");
+
+                    b.Property<string>("AnuladoMotivo")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("anulado_motivo");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by");
+
+                    b.Property<Guid>("EpisodioId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("episodio_id");
+
+                    b.Property<int>("Estado")
+                        .HasColumnType("integer")
+                        .HasColumnName("estado");
+
+                    b.Property<Guid>("FormDefinitionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("form_definition_id");
+
+                    b.Property<DateTimeOffset>("OcurridoEn")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("ocurrido_en");
+
+                    b.Property<Guid?>("PlanPrevioId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("plan_previo_id");
+
+                    b.Property<Guid>("ProfesionalId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("profesional_id");
+
+                    b.Property<string>("ResumenCuidados")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("resumen_cuidados");
+
+                    b.Property<bool>("RiesgoCaidas")
+                        .HasColumnType("boolean")
+                        .HasColumnName("riesgo_caidas");
+
+                    b.Property<bool>("RiesgoUlceras")
+                        .HasColumnType("boolean")
+                        .HasColumnName("riesgo_ulceras");
+
+                    b.Property<int>("Secuencia")
+                        .HasColumnType("integer")
+                        .HasColumnName("secuencia");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<string>("Turno")
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)")
+                        .HasColumnName("turno");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<Guid?>("UpdatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("updated_by");
+
+                    b.Property<string>("ValoresJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("valores_json");
+
+                    b.Property<bool>("Vigente")
+                        .HasColumnType("boolean")
+                        .HasColumnName("vigente");
+
+                    b.HasKey("Id")
+                        .HasName("pk_planes_cuidado_enfermeria");
+
+                    b.HasIndex("EpisodioId")
+                        .HasDatabaseName("ix_planes_cuidado_enfermeria_episodio_id");
+
+                    b.HasIndex("FormDefinitionId")
+                        .HasDatabaseName("ix_planes_cuidado_enfermeria_form_definition_id");
+
+                    b.HasIndex("PlanPrevioId")
+                        .HasDatabaseName("ix_planes_cuidado_enfermeria_plan_previo_id");
+
+                    b.HasIndex("ProfesionalId")
+                        .HasDatabaseName("ix_planes_cuidado_enfermeria_profesional_id");
+
+                    b.HasIndex("TenantId", "EpisodioId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_planes_cuidado_enfermeria_vigente")
+                        .HasFilter("vigente");
+
+                    b.HasIndex("TenantId", "EpisodioId", "Secuencia")
+                        .IsUnique()
+                        .HasDatabaseName("ux_planes_cuidado_enfermeria_secuencia");
+
+                    b.HasIndex("TenantId", "ProfesionalId", "OcurridoEn")
+                        .IsDescending(false, false, true)
+                        .HasDatabaseName("ix_planes_cuidado_enfermeria_tenant_id_profesional_id_ocurrido");
+
+                    b.ToTable("planes_cuidado_enfermeria", (string)null);
                 });
 
             modelBuilder.Entity("Visal.Domain.Entities.PlantillaAgenda", b =>
@@ -12693,6 +13896,186 @@ namespace Visal.Infrastructure.Persistence.Migrations
                     b.ToTable("signos_vitales", (string)null);
                 });
 
+            modelBuilder.Entity("Visal.Domain.Entities.SolicitudIngreso", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<int?>("AislamientoRequerido")
+                        .HasColumnType("integer")
+                        .HasColumnName("aislamiento_requerido");
+
+                    b.Property<Guid?>("AlertaSinCamaId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("alerta_sin_cama_id");
+
+                    b.Property<DateTimeOffset?>("CamaAsignadaEn")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("cama_asignada_en");
+
+                    b.Property<Guid?>("CamaAsignadaId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("cama_asignada_id");
+
+                    b.Property<Guid?>("CamaAsignadaPorUsuarioId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("cama_asignada_por_usuario_id");
+
+                    b.Property<DateTimeOffset?>("CerradaEn")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("cerrada_en");
+
+                    b.Property<string>("CierreMotivo")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("cierre_motivo");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by");
+
+                    b.Property<string>("DiagnosticoCodigo")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("diagnostico_codigo");
+
+                    b.Property<string>("DiagnosticoNombre")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("diagnostico_nombre");
+
+                    b.Property<Guid>("EpisodioId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("episodio_id");
+
+                    b.Property<Guid?>("EpisodioOrigenId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("episodio_origen_id");
+
+                    b.Property<int>("Estado")
+                        .HasColumnType("integer")
+                        .HasColumnName("estado");
+
+                    b.Property<DateTimeOffset?>("IngresadaEn")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("ingresada_en");
+
+                    b.Property<string>("MotivoIngreso")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)")
+                        .HasColumnName("motivo_ingreso");
+
+                    b.Property<string>("Nota")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)")
+                        .HasColumnName("nota");
+
+                    b.Property<int>("Origen")
+                        .HasColumnType("integer")
+                        .HasColumnName("origen");
+
+                    b.Property<Guid>("PacienteId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("paciente_id");
+
+                    b.Property<int>("Prioridad")
+                        .HasColumnType("integer")
+                        .HasColumnName("prioridad");
+
+                    b.Property<DateTimeOffset?>("ProgramadaPara")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("programada_para");
+
+                    b.Property<string>("ReferenciaExterna")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)")
+                        .HasColumnName("referencia_externa");
+
+                    b.Property<bool>("RequiereMonitoreo")
+                        .HasColumnType("boolean")
+                        .HasColumnName("requiere_monitoreo");
+
+                    b.Property<string>("ServicioSolicitado")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("servicio_solicitado");
+
+                    b.Property<string>("SexoPaciente")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("sexo_paciente");
+
+                    b.Property<DateTimeOffset>("SolicitadaEn")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("solicitada_en");
+
+                    b.Property<Guid>("SolicitadaPorProfesionalId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("solicitada_por_profesional_id");
+
+                    b.Property<Guid>("SucursalId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("sucursal_id");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<Guid?>("UnidadSolicitadaId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("unidad_solicitada_id");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<Guid?>("UpdatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("updated_by");
+
+                    b.HasKey("Id")
+                        .HasName("pk_solicitudes_ingreso");
+
+                    b.HasIndex("CamaAsignadaId")
+                        .HasDatabaseName("ix_solicitudes_ingreso_cama_asignada_id");
+
+                    b.HasIndex("EpisodioId")
+                        .HasDatabaseName("ix_solicitudes_ingreso_episodio_id");
+
+                    b.HasIndex("EpisodioOrigenId")
+                        .HasDatabaseName("ix_solicitudes_ingreso_episodio_origen_id");
+
+                    b.HasIndex("SolicitadaPorProfesionalId")
+                        .HasDatabaseName("ix_solicitudes_ingreso_solicitada_por_profesional_id");
+
+                    b.HasIndex("SucursalId")
+                        .HasDatabaseName("ix_solicitudes_ingreso_sucursal_id");
+
+                    b.HasIndex("UnidadSolicitadaId")
+                        .HasDatabaseName("ix_solicitudes_ingreso_unidad_solicitada_id");
+
+                    b.HasIndex("TenantId", "EpisodioId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_solicitudes_ingreso_episodio");
+
+                    b.HasIndex("TenantId", "PacienteId")
+                        .HasDatabaseName("ix_solicitudes_ingreso_tenant_id_paciente_id");
+
+                    b.HasIndex("TenantId", "SucursalId", "Estado", "Prioridad", "SolicitadaEn")
+                        .IsDescending(false, false, false, true, false)
+                        .HasDatabaseName("ix_solicitudes_ingreso_cola")
+                        .HasFilter("estado IN (0, 1)");
+
+                    b.ToTable("solicitudes_ingreso", (string)null);
+                });
+
             modelBuilder.Entity("Visal.Domain.Entities.SqlConsoleLog", b =>
                 {
                     b.Property<Guid>("Id")
@@ -12990,6 +14373,130 @@ namespace Visal.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("ix_super_admin_audit_logs_tenant_id");
 
                     b.ToTable("super_admin_audit_logs", (string)null);
+                });
+
+            modelBuilder.Entity("Visal.Domain.Entities.TareaLimpieza", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<int?>("AislamientoPrevio")
+                        .HasColumnType("integer")
+                        .HasColumnName("aislamiento_previo");
+
+                    b.Property<Guid?>("AlertaDemoraId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("alerta_demora_id");
+
+                    b.Property<Guid?>("AsignadaAUsuarioId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("asignada_a_usuario_id");
+
+                    b.Property<DateTimeOffset?>("AsignadaEn")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("asignada_en");
+
+                    b.Property<string>("CanceladaMotivo")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("cancelada_motivo");
+
+                    b.Property<string>("ChecklistJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("checklist_json");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by");
+
+                    b.Property<Guid?>("EpisodioOrigenId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("episodio_origen_id");
+
+                    b.Property<int>("Estado")
+                        .HasColumnType("integer")
+                        .HasColumnName("estado");
+
+                    b.Property<DateTimeOffset?>("IniciadaEn")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("iniciada_en");
+
+                    b.Property<Guid>("LocationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("location_id");
+
+                    b.Property<string>("Observacion")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)")
+                        .HasColumnName("observacion");
+
+                    b.Property<DateTimeOffset>("SolicitadaEn")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("solicitada_en");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<DateTimeOffset?>("TerminadaEn")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("terminada_en");
+
+                    b.Property<Guid?>("TerminadaPorUsuarioId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("terminada_por_usuario_id");
+
+                    b.Property<int>("Tipo")
+                        .HasColumnType("integer")
+                        .HasColumnName("tipo");
+
+                    b.Property<Guid>("UnidadLocationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("unidad_location_id");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<Guid?>("UpdatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("updated_by");
+
+                    b.Property<DateTimeOffset?>("VerificadaEn")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("verificada_en");
+
+                    b.Property<Guid?>("VerificadaPorUsuarioId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("verificada_por_usuario_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_tareas_limpieza");
+
+                    b.HasIndex("EpisodioOrigenId")
+                        .HasDatabaseName("ix_tareas_limpieza_episodio_origen_id");
+
+                    b.HasIndex("LocationId")
+                        .HasDatabaseName("ix_tareas_limpieza_location_id");
+
+                    b.HasIndex("UnidadLocationId")
+                        .HasDatabaseName("ix_tareas_limpieza_unidad_location_id");
+
+                    b.HasIndex("TenantId", "LocationId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_tareas_limpieza_abierta")
+                        .HasFilter("estado IN (0, 1)");
+
+                    b.HasIndex("TenantId", "UnidadLocationId", "Estado", "SolicitadaEn")
+                        .HasDatabaseName("ix_tareas_limpieza_tenant_id_unidad_location_id_estado_solicit");
+
+                    b.ToTable("tareas_limpieza", (string)null);
                 });
 
             modelBuilder.Entity("Visal.Domain.Entities.TaskBoard", b =>
@@ -16354,6 +17861,16 @@ namespace Visal.Infrastructure.Persistence.Migrations
                         .HasConstraintName("fk_codigos_activacion_tipo");
                 });
 
+            modelBuilder.Entity("Visal.Domain.Entities.ConteoFisicoCamas", b =>
+                {
+                    b.HasOne("Visal.Domain.Entities.Location", null)
+                        .WithMany()
+                        .HasForeignKey("UnidadLocationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_conteos_fisicos_camas_locations_unidad_location_id");
+                });
+
             modelBuilder.Entity("Visal.Domain.Entities.ContratoAseguradora", b =>
                 {
                     b.HasOne("Visal.Domain.Entities.Aseguradora", "Aseguradora")
@@ -16468,6 +17985,55 @@ namespace Visal.Infrastructure.Persistence.Migrations
                         .HasConstraintName("fk_departamentos_paises_pais_id");
 
                     b.Navigation("Pais");
+                });
+
+            modelBuilder.Entity("Visal.Domain.Entities.EgresoChecklistVersion", b =>
+                {
+                    b.HasOne("Visal.Domain.Entities.TenantUser", null)
+                        .WithMany()
+                        .HasForeignKey("AprobadoPorUsuarioId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_egreso_checklist_versiones_tenant_users_aprobado_por_usuari");
+
+                    b.HasOne("Visal.Domain.Entities.Sucursal", "Sucursal")
+                        .WithMany()
+                        .HasForeignKey("SucursalId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_egreso_checklist_versiones_sucursales_sucursal_id");
+
+                    b.Navigation("Sucursal");
+                });
+
+            modelBuilder.Entity("Visal.Domain.Entities.EgresoHospitalario", b =>
+                {
+                    b.HasOne("Visal.Domain.Entities.EgresoChecklistVersion", "ChecklistVersion")
+                        .WithMany()
+                        .HasForeignKey("ChecklistVersionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_egresos_hospitalarios_egreso_checklist_versiones_checklist_");
+
+                    b.HasOne("Visal.Domain.Entities.Episodio", "Episodio")
+                        .WithMany()
+                        .HasForeignKey("EpisodioId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_egresos_hospitalarios_episodios_episodio_id");
+
+                    b.HasOne("Visal.Domain.Entities.Profesional", null)
+                        .WithMany()
+                        .HasForeignKey("MedicoAltaProfesionalId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_egresos_hospitalarios_profesionales_medico_alta_profesional");
+
+                    b.HasOne("Visal.Domain.Entities.Profesional", null)
+                        .WithMany()
+                        .HasForeignKey("MedicoCertificanteProfesionalId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_egresos_hospitalarios_profesionales_medico_certificante_pro");
+
+                    b.Navigation("ChecklistVersion");
+
+                    b.Navigation("Episodio");
                 });
 
             modelBuilder.Entity("Visal.Domain.Entities.Episodio", b =>
@@ -16827,6 +18393,80 @@ namespace Visal.Infrastructure.Persistence.Migrations
                     b.Navigation("HistoriaClinica");
                 });
 
+            modelBuilder.Entity("Visal.Domain.Entities.HospitalizacionIngreso", b =>
+                {
+                    b.HasOne("Visal.Domain.Entities.Episodio", "Episodio")
+                        .WithMany()
+                        .HasForeignKey("EpisodioId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_hospitalizacion_ingresos_episodios_episodio_id");
+
+                    b.HasOne("Visal.Domain.Entities.SolicitudIngreso", "SolicitudIngreso")
+                        .WithMany()
+                        .HasForeignKey("SolicitudIngresoId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_hospitalizacion_ingresos_solicitudes_ingreso_solicitud_ingr");
+
+                    b.HasOne("Visal.Domain.Entities.Location", null)
+                        .WithMany()
+                        .HasForeignKey("UnidadDestinoId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_hospitalizacion_ingresos_locations_unidad_destino_id");
+
+                    b.Navigation("Episodio");
+
+                    b.Navigation("SolicitudIngreso");
+                });
+
+            modelBuilder.Entity("Visal.Domain.Entities.HospitalizacionPolicy", b =>
+                {
+                    b.HasOne("Visal.Domain.Entities.TenantUser", null)
+                        .WithMany()
+                        .HasForeignKey("AprobadoPorUsuarioId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_hospitalizacion_policies_tenant_users_aprobado_por_usuario_");
+
+                    b.HasOne("Visal.Domain.Entities.Rol", null)
+                        .WithMany()
+                        .HasForeignKey("EscalarAlertaARolId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_hospitalizacion_policies_roles_escalar_alerta_a_rol_id");
+
+                    b.HasOne("Visal.Domain.Entities.Sucursal", "Sucursal")
+                        .WithMany()
+                        .HasForeignKey("SucursalId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_hospitalizacion_policies_sucursales_sucursal_id");
+
+                    b.Navigation("Sucursal");
+                });
+
+            modelBuilder.Entity("Visal.Domain.Entities.Interconsulta", b =>
+                {
+                    b.HasOne("Visal.Domain.Entities.Episodio", "Episodio")
+                        .WithMany()
+                        .HasForeignKey("EpisodioId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_interconsultas_episodios_episodio_id");
+
+                    b.HasOne("Visal.Domain.Entities.Profesional", null)
+                        .WithMany()
+                        .HasForeignKey("InterconsultorProfesionalId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_interconsultas_profesionales_interconsultor_profesional_id");
+
+                    b.HasOne("Visal.Domain.Entities.Profesional", null)
+                        .WithMany()
+                        .HasForeignKey("SolicitadaPorProfesionalId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_interconsultas_profesionales_solicitada_por_profesional_id");
+
+                    b.Navigation("Episodio");
+                });
+
             modelBuilder.Entity("Visal.Domain.Entities.InteroperabilidadCredencialSede", b =>
                 {
                     b.HasOne("Visal.Domain.Entities.Sucursal", "Sucursal")
@@ -17109,6 +18749,25 @@ namespace Visal.Infrastructure.Persistence.Migrations
                     b.Navigation("Paquete");
                 });
 
+            modelBuilder.Entity("Visal.Domain.Entities.PermisoSalida", b =>
+                {
+                    b.HasOne("Visal.Domain.Entities.Profesional", null)
+                        .WithMany()
+                        .HasForeignKey("AutorizadoPorProfesionalId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_permisos_salida_profesionales_autorizado_por_profesional_id");
+
+                    b.HasOne("Visal.Domain.Entities.Episodio", "Episodio")
+                        .WithMany()
+                        .HasForeignKey("EpisodioId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_permisos_salida_episodios_episodio_id");
+
+                    b.Navigation("Episodio");
+                });
+
             modelBuilder.Entity("Visal.Domain.Entities.PipelineFieldDefinition", b =>
                 {
                     b.HasOne("Visal.Domain.Entities.PipelineStage", "Stage")
@@ -17119,6 +18778,44 @@ namespace Visal.Infrastructure.Persistence.Migrations
                         .HasConstraintName("fk_pipeline_field_definitions_pipeline_stages_stage_id");
 
                     b.Navigation("Stage");
+                });
+
+            modelBuilder.Entity("Visal.Domain.Entities.PlanCuidadoEnfermeria", b =>
+                {
+                    b.HasOne("Visal.Domain.Entities.Episodio", "Episodio")
+                        .WithMany()
+                        .HasForeignKey("EpisodioId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_planes_cuidado_enfermeria_episodios_episodio_id");
+
+                    b.HasOne("Visal.Domain.Entities.FormDefinition", "FormDefinition")
+                        .WithMany()
+                        .HasForeignKey("FormDefinitionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_planes_cuidado_enfermeria_form_definitions_form_definition_");
+
+                    b.HasOne("Visal.Domain.Entities.PlanCuidadoEnfermeria", "PlanPrevio")
+                        .WithMany()
+                        .HasForeignKey("PlanPrevioId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_planes_cuidado_enfermeria_planes_cuidado_enfermeria_plan_pr");
+
+                    b.HasOne("Visal.Domain.Entities.Profesional", "Profesional")
+                        .WithMany()
+                        .HasForeignKey("ProfesionalId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_planes_cuidado_enfermeria_profesionales_profesional_id");
+
+                    b.Navigation("Episodio");
+
+                    b.Navigation("FormDefinition");
+
+                    b.Navigation("PlanPrevio");
+
+                    b.Navigation("Profesional");
                 });
 
             modelBuilder.Entity("Visal.Domain.Entities.PlantillaAgendaTurno", b =>
@@ -17406,6 +19103,75 @@ namespace Visal.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_signos_vitales_episodios_episodio_id");
+                });
+
+            modelBuilder.Entity("Visal.Domain.Entities.SolicitudIngreso", b =>
+                {
+                    b.HasOne("Visal.Domain.Entities.Location", null)
+                        .WithMany()
+                        .HasForeignKey("CamaAsignadaId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_solicitudes_ingreso_locations_cama_asignada_id");
+
+                    b.HasOne("Visal.Domain.Entities.Episodio", "Episodio")
+                        .WithMany()
+                        .HasForeignKey("EpisodioId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_solicitudes_ingreso_episodios_episodio_id");
+
+                    b.HasOne("Visal.Domain.Entities.Episodio", null)
+                        .WithMany()
+                        .HasForeignKey("EpisodioOrigenId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_solicitudes_ingreso_episodios_episodio_origen_id");
+
+                    b.HasOne("Visal.Domain.Entities.Profesional", null)
+                        .WithMany()
+                        .HasForeignKey("SolicitadaPorProfesionalId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_solicitudes_ingreso_profesionales_solicitada_por_profesiona");
+
+                    b.HasOne("Visal.Domain.Entities.Sucursal", null)
+                        .WithMany()
+                        .HasForeignKey("SucursalId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_solicitudes_ingreso_sucursales_sucursal_id");
+
+                    b.HasOne("Visal.Domain.Entities.Location", null)
+                        .WithMany()
+                        .HasForeignKey("UnidadSolicitadaId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_solicitudes_ingreso_locations_unidad_solicitada_id");
+
+                    b.Navigation("Episodio");
+                });
+
+            modelBuilder.Entity("Visal.Domain.Entities.TareaLimpieza", b =>
+                {
+                    b.HasOne("Visal.Domain.Entities.Episodio", null)
+                        .WithMany()
+                        .HasForeignKey("EpisodioOrigenId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_tareas_limpieza_episodios_episodio_origen_id");
+
+                    b.HasOne("Visal.Domain.Entities.Location", "Location")
+                        .WithMany()
+                        .HasForeignKey("LocationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_tareas_limpieza_locations_location_id");
+
+                    b.HasOne("Visal.Domain.Entities.Location", null)
+                        .WithMany()
+                        .HasForeignKey("UnidadLocationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_tareas_limpieza_locations_unidad_location_id");
+
+                    b.Navigation("Location");
                 });
 
             modelBuilder.Entity("Visal.Domain.Entities.TaskBoardColumn", b =>

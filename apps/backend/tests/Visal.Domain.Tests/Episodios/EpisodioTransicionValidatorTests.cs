@@ -20,6 +20,7 @@ public class EpisodioTransicionValidatorTests
     [InlineData(EpisodioTipo.Hospitalizacion, EpisodioEstado.Planned, EpisodioEstado.Arrived)]
     [InlineData(EpisodioTipo.Hospitalizacion, EpisodioEstado.Planned, EpisodioEstado.Cancelled)]
     [InlineData(EpisodioTipo.Hospitalizacion, EpisodioEstado.Arrived, EpisodioEstado.InProgress)]
+    [InlineData(EpisodioTipo.Hospitalizacion, EpisodioEstado.Arrived, EpisodioEstado.Finished)]   // Capa 9, decision 4
     [InlineData(EpisodioTipo.Hospitalizacion, EpisodioEstado.InProgress, EpisodioEstado.OnLeave)]
     [InlineData(EpisodioTipo.Hospitalizacion, EpisodioEstado.OnLeave, EpisodioEstado.InProgress)]
     [InlineData(EpisodioTipo.Hospitalizacion, EpisodioEstado.InProgress, EpisodioEstado.Finished)]
@@ -118,6 +119,12 @@ public class EpisodioTransicionValidatorTests
     [InlineData(EpisodioTipo.Hospitalizacion, EpisodioEstado.OnLeave, EpisodioTipoEgreso.Fuga, null, true)]
     [InlineData(EpisodioTipo.Hospitalizacion, EpisodioEstado.OnLeave, EpisodioTipoEgreso.AltaMedica, null, false)]
     [InlineData(EpisodioTipo.Domiciliario, EpisodioEstado.InProgress, EpisodioTipoEgreso.CierreContractual, null, true)]
+    // Capa 9 (decision 4): antes de recibir al paciente solo fallecimiento, fuga o abandono.
+    [InlineData(EpisodioTipo.Hospitalizacion, EpisodioEstado.Arrived, EpisodioTipoEgreso.Fallecimiento, null, true)]
+    [InlineData(EpisodioTipo.Hospitalizacion, EpisodioEstado.Arrived, EpisodioTipoEgreso.Fuga, null, true)]
+    [InlineData(EpisodioTipo.Hospitalizacion, EpisodioEstado.Arrived, EpisodioTipoEgreso.Abandono, null, true)]
+    [InlineData(EpisodioTipo.Hospitalizacion, EpisodioEstado.Arrived, EpisodioTipoEgreso.AltaMedica, null, false)]
+    [InlineData(EpisodioTipo.Hospitalizacion, EpisodioEstado.Arrived, EpisodioTipoEgreso.Remision, "Hospital", false)]
     // Cierre de la Ola 8 (C1, D21): Hospitalizacion solo para urgencias en atencion.
     [InlineData(EpisodioTipo.Urgencias, EpisodioEstado.InProgress, EpisodioTipoEgreso.Hospitalizacion, null, true)]
     [InlineData(EpisodioTipo.Urgencias, EpisodioEstado.Triaged, EpisodioTipoEgreso.Hospitalizacion, null, false)]

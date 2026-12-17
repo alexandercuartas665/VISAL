@@ -225,6 +225,17 @@ public interface IApplicationDbContext : System.IDisposable, System.IAsyncDispos
     DbSet<EventoSaturacion> EventosSaturacion { get; }
     DbSet<TriajeMuestraConcordancia> TriajeMuestrasConcordancia { get; }
     DbSet<UrgenciasPolicy> UrgenciasPolicies { get; }
+    // Capa 9 Hospitalizacion (doc 3 seccion 12).
+    DbSet<HospitalizacionIngreso> HospitalizacionIngresos { get; }
+    DbSet<SolicitudIngreso> SolicitudesIngreso { get; }
+    DbSet<PlanCuidadoEnfermeria> PlanesCuidadoEnfermeria { get; }
+    DbSet<Interconsulta> Interconsultas { get; }
+    DbSet<TareaLimpieza> TareasLimpieza { get; }
+    DbSet<PermisoSalida> PermisosSalida { get; }
+    DbSet<EgresoHospitalario> EgresosHospitalarios { get; }
+    DbSet<ConteoFisicoCamas> ConteosFisicosCamas { get; }
+    DbSet<HospitalizacionPolicy> HospitalizacionPolicies { get; }
+    DbSet<EgresoChecklistVersion> EgresoChecklistVersiones { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 

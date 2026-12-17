@@ -187,11 +187,11 @@ WHERE NOT EXISTS (SELECT 1 FROM urgencias_policies u WHERE u.tenant_id = t.id AN
         return sb.ToString();
     }
 
-    private static string Seccion(string id, string label, IEnumerable<string> hijos) =>
+    internal static string Seccion(string id, string label, IEnumerable<string> hijos) =>
         "{\"id\":\"" + id + "\",\"type\":\"section\",\"label\":\"" + label + "\",\"isText\":false,\"isTable\":false,\"isSection\":true,"
         + "\"required\":false,\"widthColumns\":12,\"children\":[" + string.Join(',', hijos) + "]}";
 
-    private static string Campo(string id, string name, string label, string fieldType, bool required, int ancho, string[]? opciones = null)
+    internal static string Campo(string id, string name, string label, string fieldType, bool required, int ancho, string[]? opciones = null)
     {
         var sb = new StringBuilder();
         sb.Append("{\"id\":\"").Append(id).Append("\",\"type\":\"field\",\"name\":\"").Append(name)

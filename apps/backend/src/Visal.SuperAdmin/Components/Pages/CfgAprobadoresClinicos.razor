@@ -3,9 +3,12 @@
 @attribute [ModuloUrgencias(CompartidaConHospitalizacion = true)]
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
 @using Visal.Application.GobiernoClinico
+@using Visal.Application.Hospitalizacion
 @using Visal.Application.Tenancy
 @using Visal.Application.Urgencias
 @inject IAprobadorClinicoService Svc
+@inject IUrgenciasFeature Urgencias
+@inject IHospitalizacionFeature Hospitalizacion
 @inject ISucursalService Sucursales
 
 @*
@@ -194,18 +197,25 @@ else
             _perm = UrgenciasPermisos.Desde((await AuthState).User);
             if (!_perm.CfgAprobadoresClinicos) { return; }
             _sedes = (await Sucursales.ListAsync(soloActivas: true)).OrderBy(s => s.Nombre, StringComparer.OrdinalIgnoreCase).ToList();
-            _ambitos = (await Svc.ListarAmbitosAsync()).ToList();
+            _ambitos = await AmbitosAsync();
             await RecargarAsync();
         }
         catch (Exception ex) { _error = ex.Message; }
         finally { _cargando = false; }
     }
 
+    /// <summary>Capa 9: los ambitos de un modulo apagado no se ofrecen.</summary>
+    private async Task<List<string>> AmbitosAsync() =>
+        (await Svc.ListarAmbitosAsync()).Where(a => ModulosHospitalarios.Muestra(Urgencias, Hospitalizacion, a)).ToList();
+
     /// <summary>Etiqueta en espanol de los ambitos conocidos; los de otras capas se muestran tal cual.</summary>
     private static string Ambito(string a) => a switch
     {
         AmbitosAprobacion.TriajeProtocolo => "Protocolo de triaje (triaje.protocolo)",
         AmbitosAprobacion.UrgenciasPolicy => "Politica de urgencias (urgencias.policy)",
+        AmbitosAprobacion.HospitalizacionPolicy => "Politica de hospitalizacion (hospitalizacion.policy)",
+        AmbitosAprobacion.HospitalizacionChecklistEgreso => "Checklist de egreso (hospitalizacion.checklist_egreso)",
+        AmbitosAprobacion.FormularioClinico => "Formatos clinicos: plan de cuidados y epicrisis (formulario.clinico)",
         _ => a,
     };
 
@@ -254,7 +264,7 @@ else
                 _edit.UsuarioNombre, _edit.Ambito, string.IsNullOrWhiteSpace(_edit.Cargo) ? null : _edit.Cargo, _edit.Activo));
             _edit = null;
             _ok = $"{g.UsuarioNombre} es aprobador de {Ambito(g.Ambito)} en {(g.SucursalNombre ?? "todas las sedes")}{(g.Activo ? "" : " (inactivo)")}.";
-            _ambitos = (await Svc.ListarAmbitosAsync()).ToList();
+            _ambitos = await AmbitosAsync();
             await RecargarAsync();
         }
         catch (InvalidOperationException ex) { _editError = ex.Message; }

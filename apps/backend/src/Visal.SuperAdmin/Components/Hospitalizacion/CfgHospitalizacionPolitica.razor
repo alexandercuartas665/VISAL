@@ -1,0 +1,170 @@
+@using Visal.Application.Hospitalizacion
+@using Visal.Application.Tenancy
+@using Visal.Domain.Entities
+
+@* Pestana Politica de /config/hospitalizacion: edita el borrador que le pasa la pagina. Guardar y aprobar son de la pagina. *@
+
+@foreach (var g in Grupos)
+{
+    <div class="ase-card">
+        <div class="ase-card-h">@g.Titulo</div>
+        <div class="urc-body">
+            <div class="urc-grid">
+                @foreach (var c in g.Numeros)
+                {
+                    <label>@c.Nombre
+                        <input type="number" min="@c.Minimo" class="form-control form-control-sm" value="@c.Leer(D)" @onchange="e => Numero(c, e)" />
+                    </label>
+                }
+                @if (g.Titulo == TituloPlazos)
+                {
+                    <label>Hora del reporte diario (vacio = desactivado)
+                        <input type="time" class="form-control form-control-sm" value="@D.HoraReporteDiario?.ToString("HH\\:mm")" @onchange="Hora" />
+                    </label>
+                }
+                @if (g.Titulo == TituloEstancia)
+                {
+                    @foreach (var p in Enum.GetValues<InterconsultaPrioridad>())
+                    {
+                        <label>Respuesta de interconsulta @p.ToString().ToLowerInvariant() (horas)
+                            <input type="number" min="0.5" step="any" class="form-control form-control-sm" @bind="Form.Interconsultas[p]" />
+                        </label>
+                    }
+                }
+            </div>
+            @foreach (var c in g.Casillas)
+            {
+                <label class="ase-chk"><input type="checkbox" checked="@c.Leer(D)" @onchange="e => c.Poner(D, e.Value is true)" /> <span>@c.Nombre</span></label>
+            }
+            @if (g.Titulo == TituloEgreso)
+            {
+                <label class="gca-lbl">Condiciones de egreso (una por linea)
+                    <textarea class="form-control form-control-sm" rows="4" @bind="Form.Condiciones"></textarea>
+                </label>
+            }
+        </div>
+    </div>
+}
+
+<div class="ase-card">
+    <div class="ase-card-h">Alertas y responsables</div>
+    <div class="urc-body">
+        <div class="urc-grid">
+            @foreach (var r in RolesPolitica)
+            {
+                <label>@r.Nombre
+                    <select class="form-select form-select-sm" value="@(r.Leer(D)?.ToString() ?? "")" @onchange="e => r.Poner(D, Guid.TryParse(e.Value?.ToString(), out var id) ? id : null)">
+                        <option value="">@r.Vacio</option>
+                        @foreach (var rol in Roles) { <option value="@rol.Id">@rol.Nombre</option> }
+                    </select>
+                </label>
+            }
+        </div>
+        <small class="text-muted">Sin rol, la alerta llega a toda la unidad.</small>
+    </div>
+</div>
+
+<div class="ase-card">
+    <div class="ase-card-h">Umbrales de indicadores</div>
+    <div class="urc-body">
+        <div class="urc-scroll">
+            <table class="table table-sm urc-tbl">
+                <thead><tr><th>Indicador</th><th>Objetivo</th><th>Alerta</th><th>Unidad</th></tr></thead>
+                <tbody>
+                    @foreach (var k in Form.Kpis)
+                    {
+                        <tr>
+                            <td>@k.Kpi.Nombre</td>
+                            <td><input class="form-control form-control-sm" @bind="k.Objetivo" aria-label="@($"Objetivo de {k.Kpi.Nombre}")" /></td>
+                            <td><input class="form-control form-control-sm" @bind="k.Alerta" aria-label="@($"Alerta de {k.Kpi.Nombre}")" /></td>
+                            <td>@k.Kpi.Unidad</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <small class="text-muted">Un numero (60) o un rango (75 - 90). Son valores propuestos: ajustalos a la sede.</small>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public HospitalizacionPolicyForm Form { get; set; } = default!;
+    [Parameter, EditorRequired] public IReadOnlyList<RolDto> Roles { get; set; } = [];
+
+    private HospitalizacionPolicyDto D => Form.Dto;
+
+    private sealed record Valor<T>(string Nombre, Func<HospitalizacionPolicyDto, T> Leer, Action<HospitalizacionPolicyDto, T> Poner, int Minimo = 1, string Vacio = "(alerta de la unidad)");
+    private sealed record Grupo(string Titulo, Valor<int>[] Numeros, Valor<bool>[] Casillas);
+
+    private const string TituloPlazos = "Plazos de las revisiones automaticas";
+    private const string TituloEstancia = "Estancia, interconsultas y permisos";
+    private const string TituloEgreso = "Egreso";
+
+    private static readonly Grupo[] Grupos =
+    [
+        new(TituloPlazos,
+        [
+            new("Plan de cuidados vencido (horas)", d => d.HorasPlanCuidadoVencido, (d, v) => d.HorasPlanCuidadoVencido = v),
+            new("Epicrisis vencida (horas)", d => d.HorasEpicrisisVencida, (d, v) => d.HorasEpicrisisVencida = v),
+            new("Cierre administrativo vencido (horas)", d => d.HorasCierreAdministrativoVencido, (d, v) => d.HorasCierreAdministrativoVencido = v),
+            new("Aviso de autorizacion por vencer (horas)", d => d.HorasAvisoAutorizacionVence, (d, v) => d.HorasAvisoAutorizacionVence = v),
+            new("Marca de caida reciente en el mapa (horas)", d => d.CaidaRecienteHoras, (d, v) => d.CaidaRecienteHoras = v),
+            new("Vencimiento de la reserva de cohorte (horas)", d => d.ReservaCohorteHoras, (d, v) => d.ReservaCohorteHoras = v),
+            new("Fallecimiento tardio: exige motivo desde (horas)", d => d.FallecimientoTardioHoras, (d, v) => d.FallecimientoTardioHoras = v),
+            new("Traslado sin recibir: alerta a los (min)", d => d.TrasladoSinRecibirMin, (d, v) => d.TrasladoSinRecibirMin = v),
+            new("Intervalo de las revisiones (seg)", d => d.WorkerIntervaloSeg, (d, v) => d.WorkerIntervaloSeg = v),
+            new("Refresco del tablero (seg)", d => d.TableroRefrescoSeg, (d, v) => d.TableroRefrescoSeg = v),
+            new("Escalar una alerta sin acuse a los (min)", d => d.EscalarAlertaSinAcuseMin, (d, v) => d.EscalarAlertaSinAcuseMin = v),
+        ], []),
+        new("Cola e ingreso",
+        [
+            new("Alerta de solicitud sin cama (min)", d => d.SolicitudSinCamaAlertaMin, (d, v) => d.SolicitudSinCamaAlertaMin = v),
+            new("Maximo de contingencia por unidad", d => d.MaxContingenciaPorUnidad, (d, v) => d.MaxContingenciaPorUnidad = v, 0),
+        ],
+        [
+            new("Permitir contingencia (camilla de pasillo)", d => d.PermitirContingencia, (d, v) => d.PermitirContingencia = v),
+            new("El aislamiento bloquea las camas hermanas", d => d.AislamientoBloqueaHermanas, (d, v) => d.AislamientoBloqueaHermanas = v),
+            new("Exigir plan de cuidados para recibir", d => d.ExigirPlanCuidadoParaRecibir, (d, v) => d.ExigirPlanCuidadoParaRecibir = v),
+            new("Exigir brazalete verificado para recibir", d => d.ExigirBrazaleteParaRecibir, (d, v) => d.ExigirBrazaleteParaRecibir = v),
+            new("Permitir ingreso directo sin solicitud (solo migracion o pruebas)", d => d.PermitirIngresoDirectoSinSolicitud, (d, v) => d.PermitirIngresoDirectoSinSolicitud = v),
+        ]),
+        new(TituloEstancia,
+        [
+            new("Estancia prolongada (dias)", d => d.EstanciaProlongadaDias, (d, v) => d.EstanciaProlongadaDias = v),
+            new("Estancia critica (dias)", d => d.EstanciaCriticaDias, (d, v) => d.EstanciaCriticaDias = v),
+            new("Evolucion sin registro (horas)", d => d.EvolucionSinRegistroHoras, (d, v) => d.EvolucionSinRegistroHoras = v),
+            new("Permiso de salida maximo (horas)", d => d.PermisoSalidaMaxHoras, (d, v) => d.PermisoSalidaMaxHoras = v),
+        ],
+        [
+            new("La interconsulta se puede responder solo con texto", d => d.InterconsultaPermiteRespuestaTexto, (d, v) => d.InterconsultaPermiteRespuestaTexto = v),
+            new("El permiso de salida libera la cama", d => d.PermisoSalidaLiberaCama, (d, v) => d.PermisoSalidaLiberaCama = v),
+            new("El permiso de salida exige consentimiento", d => d.PermisoSalidaExigeConsentimiento, (d, v) => d.PermisoSalidaExigeConsentimiento = v),
+        ]),
+        new(TituloEgreso,
+        [
+            new("Salida tras el alta: alerta a las (horas)", d => d.SalidaTrasAltaHoras, (d, v) => d.SalidaTrasAltaHoras = v),
+        ],
+        [
+            new("Exigir epicrisis para la salida", d => d.ExigirEpicrisisParaSalida, (d, v) => d.ExigirEpicrisisParaSalida = v),
+            new("Exigir la historia de ingreso cerrada para la salida", d => d.ExigirCierreHcParaSalida, (d, v) => d.ExigirCierreHcParaSalida = v),
+            new("Exigir conciliacion de medicamentos", d => d.ExigirConciliacionParaSalida, (d, v) => d.ExigirConciliacionParaSalida = v),
+            new("Avisar el alta por WhatsApp (no bloquea la salida)", d => d.NotificarAltaWhatsApp, (d, v) => d.NotificarAltaWhatsApp = v),
+        ]),
+    ];
+
+    private static readonly Valor<Guid?>[] RolesPolitica =
+    [
+        new("Escalar alertas al rol", d => d.EscalarAlertaARolId, (d, v) => d.EscalarAlertaARolId = v, Vacio: "(no escalar)"),
+        new("Coordinacion de camas", d => d.RolCoordinacionCamasId, (d, v) => d.RolCoordinacionCamasId = v),
+        new("Comite de infecciones", d => d.RolComiteInfeccionesId, (d, v) => d.RolComiteInfeccionesId = v),
+        new("Direccion Medica", d => d.RolDireccionMedicaId, (d, v) => d.RolDireccionMedicaId = v),
+        new("Trabajo Social", d => d.RolTrabajoSocialId, (d, v) => d.RolTrabajoSocialId = v),
+        new("Psiquiatria", d => d.RolPsiquiatriaId, (d, v) => d.RolPsiquiatriaId = v),
+        new("Calidad", d => d.RolCalidadId, (d, v) => d.RolCalidadId = v),
+    ];
+
+    /// <summary>Un numero vacio o ilegible queda en 0 y lo rechaza el validador con el nombre del plazo.</summary>
+    private void Numero(Valor<int> campo, ChangeEventArgs e) => campo.Poner(D, int.TryParse(e.Value?.ToString(), out var n) ? n : campo.Minimo - 1);
+
+    private void Hora(ChangeEventArgs e) => D.HoraReporteDiario = TimeOnly.TryParse(e.Value?.ToString(), out var h) ? h : null;
+}

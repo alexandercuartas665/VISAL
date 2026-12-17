@@ -144,6 +144,8 @@ public static class NavMenuCatalog
         // Capa 8 Ola 2B (IMP-13): configuracion de urgencias por sede (protocolos, politica, codigos) y aprobadores
         // clinicos (COMPARTIDA con Capa 9+). El item "Urgencias" (/urgencias) entra con la Ola 3.
         new("cfg-urgencias", "Configuracion de urgencias", "config/urgencias", "corazon", "cfg-urgencias", "Configuracion de la Entidad"),
+        // Capa 9 Ola 2. El menu del modulo entra con su tablero (Ola 4).
+        new("cfg-hospitalizacion", "Configuracion de hospitalizacion", "config/hospitalizacion", "edificio", "cfg-hospitalizacion", "Configuracion de la Entidad"),
         new("cfg-aprobadores-clinicos", "Aprobadores clinicos", "config/aprobadores-clinicos", "escudo-check", "cfg-aprobadores-clinicos", "Configuracion de la Entidad"),
         new("cfg-roles", "Roles y Permisos", "cfg-roles", "llave", "cfg-roles", "Configuracion de la Entidad"),
         new("cfg-usuarios", "Administracion de Usuarios", "cfg-usuarios", "usuarios", "cfg-usuarios", "Configuracion de la Entidad"),

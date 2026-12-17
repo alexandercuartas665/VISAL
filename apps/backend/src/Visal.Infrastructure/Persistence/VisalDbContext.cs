@@ -2986,6 +2986,7 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
             b.Property(x => x.TurnosJson).HasColumnType("jsonb").IsRequired();
             b.Property(x => x.LimpiezaChecklistJson).HasColumnType("jsonb");
             b.Property(x => x.MapaSignosRiesgoJson).HasColumnType("jsonb");
+            b.Property(x => x.FormatosAprobadosJson).HasColumnType("jsonb");
             b.HasOne(x => x.Sucursal).WithMany().HasForeignKey(x => x.SucursalId).OnDelete(DeleteBehavior.Restrict);
             b.HasOne<TenantUser>().WithMany().HasForeignKey(x => x.AprobadoPorUsuarioId).OnDelete(DeleteBehavior.Restrict);
             b.HasOne<Rol>().WithMany().HasForeignKey(x => x.EscalarAlertaARolId).OnDelete(DeleteBehavior.Restrict);

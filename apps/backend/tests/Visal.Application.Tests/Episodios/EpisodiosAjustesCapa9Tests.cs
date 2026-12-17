@@ -201,6 +201,77 @@ public class EpisodiosAjustesCapa9Tests
     }
 
     [Fact]
+    public async Task La_limpieza_pendiente_sobrevive_al_pasar_de_bloqueada_a_mantenimiento()
+    {
+        var k = Kit();
+        var cama = (await k.ArbolAsync(k.Sucursal())).Boxes[0];
+        var usuario = new LocationOperacionContexto(true, false);
+        await k.Locations.CambiarEstadoAsync(new CambiarEstadoLocationCmd(cama, LocationEstado.Bloqueada, "Colchon roto"), usuario);
+        using (var db = k.Nuevo())
+        {
+            (await db.LocationBloqueos.SingleAsync(b => b.LocationId == cama)).RequiereLimpieza = true;
+            await db.SaveChangesAsync(default);
+        }
+
+        await k.Locations.CambiarEstadoAsync(new CambiarEstadoLocationCmd(cama, LocationEstado.Mantenimiento, "Cambio de colchon"), usuario);
+        await k.Locations.CambiarEstadoAsync(new CambiarEstadoLocationCmd(cama, LocationEstado.Disponible, "Listo"), usuario);
+
+        Assert.Equal(LocationEstado.Limpieza, k.Location(cama).Estado);
+    }
+
+    [Fact]
+    public async Task La_limpieza_pendiente_pasa_a_la_causa_mas_reciente_y_el_mensaje_dice_quien_levanta()
+    {
+        var k = Kit();
+        var a = await k.ArbolAsync(k.Sucursal());
+        var cama = a.Boxes[0];
+        var usuario = new LocationOperacionContexto(true, false);
+        LocationBloqueoDto conLimpieza;
+        using (var db = k.Nuevo())
+            conLimpieza = await k.Locations.AgregarBloqueoAsync(db, new AgregarBloqueoCmd(cama, LocationBloqueoTipo.AislamientoVecino, "Aislamiento del vecino", RequiereLimpieza: true), "Hospitalizacion");
+        k.Clock.Now = Ahora.AddHours(1);
+        using (var db = k.Nuevo())
+            await k.Locations.AgregarBloqueoAsync(db, new AgregarBloqueoCmd(cama, LocationBloqueoTipo.AislamientoVecino, "Aislamiento de otra cama", OrigenLocationId: a.Boxes[1]), "Hospitalizacion");
+        k.Clock.Now = Ahora.AddHours(2);
+        using (var db = k.Nuevo())
+            await k.Locations.AgregarBloqueoAsync(db, new AgregarBloqueoCmd(cama, LocationBloqueoTipo.Cohorte, "Cohorte de influenza"), "Hospitalizacion");
+
+        using (var db = k.Nuevo())
+            await k.Locations.LevantarBloqueoAsync(db, conLimpieza.Id, "Fin del aislamiento", "Hospitalizacion");
+        using (var db = k.Nuevo())
+            Assert.Equal(LocationBloqueoTipo.Cohorte, (await db.LocationBloqueos.SingleAsync(b => b.Hasta == null && b.RequiereLimpieza)).Tipo);
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            k.Locations.CambiarEstadoAsync(new CambiarEstadoLocationCmd(cama, LocationEstado.Disponible, "Liberar"), usuario));
+        Assert.Contains("Cohorte de influenza: se levanta cuando coordinacion de camas", ex.Message);
+        Assert.Contains("Aislamiento de otra cama: se levanta solo cuando el comite de infecciones", ex.Message);
+    }
+
+    [Fact]
+    public async Task Hora_real_no_puede_pisar_otra_estancia_del_mismo_paciente()
+    {
+        var k = Kit();
+        var suc = k.Sucursal();
+        var a = await k.ArbolAsync(suc);
+        var e = await HospitalizarAsync(k, k.Paciente().Id, suc.Id, a.Boxes[0]);
+        using (var db = k.Nuevo())
+        {
+            db.EpisodioUbicaciones.Add(new EpisodioUbicacion
+            {
+                TenantId = EpisodiosTestKit.TenantA, EpisodioId = e.Id, LocationId = a.Boxes[2], Desde = Ahora.AddHours(-1), Hasta = Ahora.AddHours(3),
+                Motivo = UbicacionMotivo.Ingreso,
+            });
+            await db.SaveChangesAsync(default);
+        }
+        k.Clock.Now = Ahora.AddHours(5);
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => k.Ubicaciones.MoverAsync(
+            new MoverUbicacionCmd(e.Id, a.Boxes[1], UbicacionMotivo.Traslado, Nota, false, Ahora.AddHours(2)), false));
+
+        Assert.Equal(EpisodioUbicacionService.MsgHoraRealCruzada, ex.Message);
+    }
+
+    [Fact]
     public async Task Cancelar_dentro_de_la_transaccion_del_llamador_libera_la_reserva()
     {
         var k = Kit();

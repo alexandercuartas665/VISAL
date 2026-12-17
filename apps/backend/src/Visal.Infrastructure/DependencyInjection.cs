@@ -51,6 +51,7 @@ public static class DependencyInjection
         services.AddScoped<Visal.Application.Common.IConsecutivoService, Visal.Infrastructure.Common.ConsecutivoService>();
         // Capa 8 IMP-90: siembra de urgencias del tenant nuevo (mismos scripts de las migraciones).
         services.AddScoped<Visal.Application.Urgencias.IUrgenciasTenantSeeder, Persistence.Etl.UrgenciasTenantSeeder>();
+        services.AddScoped<Visal.Application.Hospitalizacion.IHospitalizacionTenantSeeder, Persistence.Etl.HospitalizacionTenantSeeder>();
 
         services.AddSingleton<IPasswordHasher, Pbkdf2PasswordHasher>();
         services.AddSingleton<IJwtTokenService, JwtTokenService>();

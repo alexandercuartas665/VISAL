@@ -32,7 +32,7 @@ public class PlanCuidadoEnfermeria : TenantEntity
     /// <summary>Hora clinica.</summary>
     public DateTimeOffset OcurridoEn { get; set; }
     /// <summary>Borrador solo mientras se diligencia.</summary>
-    public PlanCuidadoEstado Estado { get; set; } = PlanCuidadoEstado.Cerrado;
+    public PlanCuidadoEstado Estado { get; set; } = PlanCuidadoEstado.Borrador;
     public bool Anulado { get; set; }
     public string? AnuladoMotivo { get; set; }
 }

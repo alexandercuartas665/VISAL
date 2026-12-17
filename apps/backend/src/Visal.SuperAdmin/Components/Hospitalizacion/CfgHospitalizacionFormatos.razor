@@ -1,0 +1,112 @@
+@using Visal.Application.GobiernoClinico
+@using Visal.Application.Hospitalizacion
+@using Visal.Domain.Hospitalizacion
+@inject IHospitalizacionPolicyService Svc
+@inject IAprobacionClinicaService Aprobacion
+
+@*
+    Pestana Formularios: formatos de plan de cuidados y epicrisis. Se crean y activan en Formularios; aqui solo se aprueban
+    para la politica que se ve (decision 6). Si el formato cambia despues, la aprobacion deja de valer.
+*@
+
+<div class="ase-card">
+    <div class="ase-card-h">Formatos clinicos</div>
+    @if (_error is not null) { <div class="ase-alert" style="margin:8px 14px;">@_error</div> }
+    @if (_ok is not null) { <div class="ase-ok" style="margin:8px 14px;">@_ok</div> }
+    <div class="urc-scroll">
+        <table class="table table-sm urc-tbl" data-testid="hos-formatos">
+            <thead><tr><th>Tipo</th><th>Formato</th><th>Estado</th><th>Aprobacion clinica</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var tipo in HospitalizacionFormatos.Tipos)
+                {
+                    var filas = _formatos.Where(f => f.Tipo == tipo).ToList();
+                    if (filas.Count == 0)
+                    {
+                        <tr><td>@Nombre(tipo)</td><td colspan="4">No hay formatos de este tipo. <a href="@($"formularios?tipo={tipo}")">Abrir Formularios</a></td></tr>
+                    }
+                    @foreach (var f in filas)
+                    {
+                        <tr>
+                            <td>@Nombre(tipo)</td>
+                            <td>@f.Nombre<div class="urc-apr">@f.Codigo@(f.Version is null ? "" : $" - version {f.Version}")</div></td>
+                            <td>@(f.Activo ? "Activo" : "Inactivo")</td>
+                            <td class="urc-apr">
+                                @if (f.Vigente) { <text>@f.AprobadoPorNombre, @Local(f.Aprobado!.AprobadoEn) @if (f.Aprobado.EvidenciaUrl is not null) { <a href="@f.Aprobado.EvidenciaUrl" target="_blank">Ver acta</a> }</text> }
+                                else if (f.Aprobado is not null) { <text>Cambio despues de aprobarse: necesita una aprobacion nueva</text> }
+                                else { <text>Sin aprobar</text> }
+                            </td>
+                            <td class="urc-acc">
+                                <a class="btn btn-link btn-sm" href="@($"formularios?tipo={tipo}")">Abrir en Formularios</a>
+                                @if (!f.Vigente && !SoloLectura)
+                                {
+                                    <button class="btn btn-outline-success btn-sm" @onclick="() => _aprobar = f" disabled="@(!_puede)" title="@(_puede ? null : SinPermiso)">Aprobar formato</button>
+                                }
+                            </td>
+                        </tr>
+                    }
+                }
+            </tbody>
+        </table>
+    </div>
+    <div class="urc-body">
+        @if (!_puede && !SoloLectura) { <small class="text-muted">@SinPermiso</small> }
+        <small class="text-muted">
+            Para habilitar la sede se necesita un formato activo y aprobado de cada tipo. La epicrisis sugerida por cada historia se define en
+            <a href="relaciones-formularios">Relaciones de formularios</a> y los aprobadores en <a href="config/aprobadores-clinicos">Aprobadores clinicos</a>.
+        </small>
+    </div>
+</div>
+
+@if (_aprobar is not null)
+{
+    var f = _aprobar;
+    <AprobacionClinicaModal Titulo="@($"Aprobar {f.Nombre}")"
+                            Descripcion="@($"Apruebas el contenido actual de este formato para la politica de hospitalizacion ({(Politica.SucursalNombre ?? "default del tenant")}). Adjunta el acta del comite o la direccion medica.")"
+                            Prefijo="formato-clinico" ObjetoId="f.FormDefinitionId" OnAprobar="url => AprobarAsync(f, url)" OnCerrar="() => _aprobar = null" />
+}
+
+@code {
+    private const string SinPermiso = "Para aprobar un formato necesitas el permiso de aprobar politica de hospitalizacion y ser aprobador clinico de formatos en la sede.";
+
+    [Parameter, EditorRequired] public HospitalizacionPermisos Permisos { get; set; } = default!;
+    /// <summary>Politica guardada que se esta viendo.</summary>
+    [Parameter, EditorRequired] public HospitalizacionPolicyDto Politica { get; set; } = default!;
+    /// <summary>La sede hereda la politica: los formatos se aprueban en la fila de donde la hereda.</summary>
+    [Parameter] public bool SoloLectura { get; set; }
+    [Parameter] public EventCallback OnCambio { get; set; }
+
+    private IReadOnlyList<FormatoClinicoDto> _formatos = [];
+    private FormatoClinicoDto? _aprobar;
+    private bool _puede;
+    private Guid _cargada;
+    private string? _error, _ok;
+
+    private static string Nombre(string tipo) => tipo == HospitalizacionFormatos.PlanCuidado ? "Plan de cuidados" : "Epicrisis";
+    private static string Local(DateTimeOffset t) => HospitalizacionHora.Local(t).ToString("yyyy-MM-dd HH:mm");
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_cargada == Politica.Id) { return; }
+        _cargada = Politica.Id;
+        _error = _ok = null;
+        await CargarAsync();
+    }
+
+    private async Task CargarAsync()
+    {
+        try
+        {
+            _formatos = await Svc.ListarFormatosAsync(Politica.Id);
+            _puede = Permisos.PolicyAprobar && await Aprobacion.PuedeAprobarUsuarioActualAsync(AmbitosAprobacion.FormularioClinico, Politica.SucursalId);
+        }
+        catch (Exception ex) { _error = ex.Message; }
+    }
+
+    private async Task AprobarAsync(FormatoClinicoDto f, string acta)
+    {
+        await Svc.AprobarFormatoAsync(Politica.Id, f.FormDefinitionId, acta);   // InvalidOperationException la muestra el modal
+        _ok = $"Formato aprobado: {f.Nombre}.";
+        await CargarAsync();
+        await OnCambio.InvokeAsync();
+    }
+}

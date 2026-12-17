@@ -28,7 +28,7 @@ public static class HospitalizacionPolicyValidator
         if (policy.HabilitadoProduccion && !tieneChecklistActivo)
             errores.Add("Para habilitar la sede debe haber una lista de egreso activa.");
         if (policy.HabilitadoProduccion && !formatosClinicosAprobados)
-            errores.Add("Para habilitar la sede deben estar aprobados los formatos de plan de cuidados y epicrisis.");
+            errores.Add("Para habilitar la sede los formatos de plan de cuidados y epicrisis deben estar activos y aprobados.");
         if (policy.EscalarAlertaARolId is not null && !rolEscalamientoExiste)
             errores.Add("El rol al que se escalan las alertas no existe.");
 
@@ -45,6 +45,9 @@ public static class HospitalizacionPolicyValidator
         errores.AddRange(ValidarTurnos(policy.TurnosJson));
         errores.AddRange(ValidarObjetivosInterconsulta(policy.InterconsultaObjetivoHorasJson));
         errores.AddRange(ValidarCondicionesEgreso(policy.CondicionesEgresoJson));
+        errores.AddRange(ChecklistItems.ValidarLimpieza(policy.LimpiezaChecklistJson));
+        if (policy.MapaSignosRiesgoJson is not null && Leer(policy.MapaSignosRiesgoJson) is null)
+            errores.Add("El mapa de signos de riesgo no tiene un formato valido.");
         return errores;
     }
 
@@ -58,6 +61,10 @@ public static class HospitalizacionPolicyValidator
         (p.HorasAvisoAutorizacionVence, "El aviso de autorizacion por vencer"),
         (p.MinutosConteoFisicoTrasTurno, "El plazo del conteo fisico"),
         (p.SolicitudSinCamaAlertaMin, "La alerta de solicitud sin cama"),
+        (p.CaidaRecienteHoras, "La marca de caida reciente"),
+        (p.ReservaCohorteHoras, "El vencimiento de la reserva de cohorte"),
+        (p.FallecimientoTardioHoras, "El plazo para registrar un fallecimiento sin motivo"),
+        (p.TrasladoSinRecibirMin, "El aviso de traslado sin recibir"),
         (p.EstanciaProlongadaDias, "La estancia prolongada"),
         (p.EvolucionSinRegistroHoras, "El plazo sin evolucion"),
         (p.PermisoSalidaMaxHoras, "La duracion maxima del permiso de salida"),

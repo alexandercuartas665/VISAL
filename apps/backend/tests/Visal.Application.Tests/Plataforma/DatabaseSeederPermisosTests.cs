@@ -75,7 +75,30 @@ public sealed class DatabaseSeederPermisosTests
         var (db, seeder, _) = await MontarConSedeAsync();
         await seeder.EnsureCuentaE2EAsync(baseDatos);
         Assert.False(await db.PlatformUsers.IgnoreQueryFilters().AnyAsync(p => p.Email == DatabaseSeeder.E2EEmail));
-        Assert.False(await db.Roles.IgnoreQueryFilters().AnyAsync(r => r.Nombre == DatabaseSeeder.E2ERol));
+        Assert.False(await db.Roles.IgnoreQueryFilters().AnyAsync(r => r.Nombre.StartsWith("E2E")));
+        Assert.False(await db.PlatformUsers.IgnoreQueryFilters().AnyAsync(p => p.Email.StartsWith("e2e")));
+    }
+
+    /// <summary>Capa 9, decision 19: una cuenta por rol de hospitalizacion, sin repetirlas al reiniciar.</summary>
+    [Fact]
+    public async Task Cuentas_e2e_de_hospitalizacion_con_los_permisos_de_su_rol()
+    {
+        var (db, seeder, scl) = await MontarConSedeAsync();
+        await seeder.EnsureCuentaE2EAsync(DatabaseSeeder.E2EBaseDatos);
+        await seeder.EnsureCuentaE2EAsync(DatabaseSeeder.E2EBaseDatos);
+
+        Assert.Equal(5, DatabaseSeeder.CuentasHospitalizacion.Length);
+        var catalogo = ModuloCatalogo.Todos.Select(m => m.Key).ToHashSet();
+        foreach (var c in DatabaseSeeder.CuentasHospitalizacion)
+        {
+            var tu = await db.TenantUsers.IgnoreQueryFilters().SingleAsync(t => t.Email == c.Email);
+            Assert.Equal(TenantRole.Advisor, tu.TenantRole);
+            Assert.Equal([scl.Id], await db.TenantUserSucursales.IgnoreQueryFilters().Where(x => x.TenantUserId == tu.Id).Select(x => x.SucursalId).ToListAsync());
+            Assert.Equal(c.Permisos.Order(), (await PermisosDeAsync(db, c.Rol)).Order());
+            Assert.All(c.Permisos, p => Assert.Contains(p, catalogo));
+            Assert.DoesNotContain("hospitalizacion.policy_aprobar", c.Permisos);
+        }
+        Assert.Equal(["hospitalizacion.limpieza"], await PermisosDeAsync(db, "E2E Servicios Generales"));
     }
 
     [Fact]

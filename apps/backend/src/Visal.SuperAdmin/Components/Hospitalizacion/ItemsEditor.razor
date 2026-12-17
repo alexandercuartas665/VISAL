@@ -1,0 +1,48 @@
+@using Visal.Domain.Hospitalizacion
+
+@* Tabla de items de una lista (egreso o limpieza). Edita las filas que recibe; las reglas las valida ChecklistItems al guardar. *@
+
+<div class="urc-scroll">
+    <table class="table table-sm urc-tbl" data-testid="hos-items">
+        <thead><tr><th>Clave</th><th>Texto</th><th>Obligatorio</th>@if (ConAutomatico) { <th>Se marca solo con</th> }<th></th></tr></thead>
+        <tbody>
+            @for (var n = 0; n < Filas.Count; n++)
+            {
+                var pos = n;
+                var f = Filas[n];
+                <tr @key="f">
+                    <td><input class="form-control form-control-sm" maxlength="40" @bind="f.Clave" disabled="@SoloLectura" aria-label="Clave" /></td>
+                    <td><input class="form-control form-control-sm" maxlength="@ChecklistItems.EtiquetaMax" style="min-width:220px" @bind="f.Etiqueta" disabled="@SoloLectura" aria-label="Texto" /></td>
+                    <td><input type="checkbox" @bind="f.Obligatorio" disabled="@SoloLectura" aria-label="Obligatorio" /></td>
+                    @if (ConAutomatico)
+                    {
+                        <td>
+                            <select class="form-select form-select-sm" @bind="f.Automatico" disabled="@SoloLectura" aria-label="Se marca solo con">
+                                <option value="">(lo marca una persona)</option>
+                                @foreach (var a in ChecklistItems.Automaticos) { <option value="@a.Key">@a.Value</option> }
+                            </select>
+                        </td>
+                    }
+                    <td class="urc-acc">
+                        @if (!SoloLectura)
+                        {
+                            <button type="button" class="btn btn-link btn-sm" @onclick="() => Mover(pos, -1)" disabled="@(pos == 0)">Subir</button>
+                            <button type="button" class="btn btn-link btn-sm" @onclick="() => Mover(pos, 1)" disabled="@(pos == Filas.Count - 1)">Bajar</button>
+                            <button type="button" class="btn btn-link btn-sm text-danger" @onclick="() => Filas.RemoveAt(pos)">Quitar</button>
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+@if (Filas.Count == 0) { <small class="text-muted">Sin items.</small> }
+@if (!SoloLectura) { <div><button type="button" class="btn btn-outline-secondary btn-sm" @onclick="() => Filas.Add(new ItemFila())">+ Item</button></div> }
+
+@code {
+    [Parameter, EditorRequired] public List<ItemFila> Filas { get; set; } = [];
+    [Parameter] public bool ConAutomatico { get; set; }
+    [Parameter] public bool SoloLectura { get; set; }
+
+    private void Mover(int pos, int delta) => (Filas[pos], Filas[pos + delta]) = (Filas[pos + delta], Filas[pos]);
+}

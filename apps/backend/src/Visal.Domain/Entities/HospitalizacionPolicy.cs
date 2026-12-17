@@ -1,6 +1,7 @@
 using Visal.Domain.Common;
 using Visal.Domain.Enums;
 using Visal.Domain.GobiernoClinico;
+using Visal.Domain.Hospitalizacion;
 
 namespace Visal.Domain.Entities;
 
@@ -38,6 +39,19 @@ public class HospitalizacionPolicy : TenantEntity, IVersionClinicaAprobable
     public int MinutosConteoFisicoTrasTurno { get; set; } = 60;
     /// <summary>Hora local del reporte diario; null = desactivado.</summary>
     public TimeOnly? HoraReporteDiario { get; set; } = new(7, 0);
+
+    // Plazos por sede de la decision 5.
+    /// <summary>Horas que se muestra la marca de caida reciente (D33).</summary>
+    public int CaidaRecienteHoras { get; set; } = HospitalizacionPlazos.CaidaRecienteHoras;
+    /// <summary>Horas que dura la reserva de una cohorte (D37).</summary>
+    public int ReservaCohorteHoras { get; set; } = HospitalizacionPlazos.ReservaCohorteHoras;
+    /// <summary>Retraso desde el que un fallecimiento exige motivo de registro tardio (D40).</summary>
+    public int FallecimientoTardioHoras { get; set; } = HospitalizacionPlazos.FallecimientoTardioHoras;
+    /// <summary>Minutos sin recibir un traslado antes de alertar a la unidad destino (D27).</summary>
+    public int TrasladoSinRecibirMin { get; set; } = HospitalizacionPlazos.TrasladoSinRecibirMin;
+
+    /// <summary>Que version de cada formato clinico se aprobo (decision 6). Ver <see cref="HospitalizacionFormatos"/>.</summary>
+    public string? FormatosAprobadosJson { get; set; }
 
     // Cola de ingreso.
     public int SolicitudSinCamaAlertaMin { get; set; } = 120;

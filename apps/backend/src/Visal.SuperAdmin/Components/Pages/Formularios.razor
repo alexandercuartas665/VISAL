@@ -1481,7 +1481,14 @@
         finally { _prefillBusy = false; }
     }
 
-    protected override async Task OnInitializedAsync() => await LoadListAsync();
+    /// <summary>/formularios?tipo=EPICRISIS abre la lista ya filtrada por ese tipo.</summary>
+    [SupplyParameterFromQuery(Name = "tipo")] private string? TipoInicial { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadListAsync();
+        _filterTipo = TiposDisponibles.FirstOrDefault(t => string.Equals(t, TipoInicial?.Trim(), StringComparison.OrdinalIgnoreCase)) ?? "";
+    }
 
     private async Task LoadListAsync()
     {

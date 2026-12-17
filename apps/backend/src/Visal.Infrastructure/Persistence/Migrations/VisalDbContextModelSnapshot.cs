@@ -7762,6 +7762,10 @@ namespace Visal.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("aprobado_por_usuario_id");
 
+                    b.Property<int>("CaidaRecienteHoras")
+                        .HasColumnType("integer")
+                        .HasColumnName("caida_reciente_horas");
+
                     b.Property<string>("CondicionesEgresoJson")
                         .IsRequired()
                         .HasColumnType("jsonb")
@@ -7831,6 +7835,14 @@ namespace Visal.Infrastructure.Persistence.Migrations
                     b.Property<bool>("ExigirPlanCuidadoParaRecibir")
                         .HasColumnType("boolean")
                         .HasColumnName("exigir_plan_cuidado_para_recibir");
+
+                    b.Property<int>("FallecimientoTardioHoras")
+                        .HasColumnType("integer")
+                        .HasColumnName("fallecimiento_tardio_horas");
+
+                    b.Property<string>("FormatosAprobadosJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("formatos_aprobados_json");
 
                     b.Property<bool>("HabilitadoProduccion")
                         .HasColumnType("boolean")
@@ -7922,6 +7934,10 @@ namespace Visal.Infrastructure.Persistence.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("permitir_ingreso_directo_sin_solicitud");
 
+                    b.Property<int>("ReservaCohorteHoras")
+                        .HasColumnType("integer")
+                        .HasColumnName("reserva_cohorte_horas");
+
                     b.Property<Guid?>("RolCalidadId")
                         .HasColumnType("uuid")
                         .HasColumnName("rol_calidad_id");
@@ -7965,6 +7981,10 @@ namespace Visal.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("TenantId")
                         .HasColumnType("uuid")
                         .HasColumnName("tenant_id");
+
+                    b.Property<int>("TrasladoSinRecibirMin")
+                        .HasColumnType("integer")
+                        .HasColumnName("traslado_sin_recibir_min");
 
                     b.Property<string>("TurnosJson")
                         .IsRequired()

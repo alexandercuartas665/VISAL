@@ -30,12 +30,16 @@ public sealed class HospitalizacionFeature(bool habilitado) : IHospitalizacionFe
     public static HospitalizacionFeature DesdeEntorno(bool esDevelopment) =>
         Desde(Environment.GetEnvironmentVariable(Variable), esDevelopment);
 
-    /// <summary>"hospitalizacion", "hospitalizacion.*" y "cfg-hospitalizacion".</summary>
+    /// <summary>
+    /// "hospitalizacion", "hospitalizacion.*" y "cfg-hospitalizacion"; y el ambito de aprobacion "formulario.clinico", que por
+    /// ahora solo usa este modulo.
+    /// </summary>
     public static bool EsClaveDeHospitalizacion(string? clave)
     {
         var c = clave?.Trim() ?? "";
         return c.Equals("hospitalizacion", StringComparison.OrdinalIgnoreCase)
             || c.Equals("cfg-hospitalizacion", StringComparison.OrdinalIgnoreCase)
+            || c.Equals(GobiernoClinico.AmbitosAprobacion.FormularioClinico, StringComparison.OrdinalIgnoreCase)
             || c.StartsWith("hospitalizacion.", StringComparison.OrdinalIgnoreCase);
     }
 }

@@ -44,6 +44,17 @@ public class CamaCompatibilidadTests
     public void Aislamiento_en_cama_sin_tipo_y_habitacion_compartida_no_es_compatible() =>
         Assert.False(CamaCompatibilidad.Evaluar(Cama(), Req(LocationAislamiento.Aereo), [Cama()]).Compatible);
 
+    [Theory]
+    [InlineData(null, null, false)]   // en Aislamiento sin tipo conocido: no se supone "sin aislamiento"
+    [InlineData(null, LocationAislamiento.Contacto, true)]   // el tipo sale de la cama del vecino
+    [InlineData(null, LocationAislamiento.Gotas, false)]
+    public void Vecino_en_aislamiento_sin_tipo_de_ocupante(LocationAislamiento? ocupante, LocationAislamiento? cama, bool compatible)
+    {
+        var vecino = Cama(LocationEstado.Aislamiento, cama, ocupanteSexo: "FEMENINO", ocupanteAislamiento: ocupante);
+        Assert.Equal(compatible, CamaCompatibilidad.Evaluar(Cama(aislamiento: LocationAislamiento.Contacto), Req(LocationAislamiento.Contacto), [vecino]).Compatible);
+        Assert.False(CamaCompatibilidad.Evaluar(Cama(), Req(), [vecino]).Compatible);
+    }
+
     [Fact]
     public void Aislamiento_en_habitacion_individual_es_compatible() =>
         Assert.True(CamaCompatibilidad.Evaluar(Cama(), Req(LocationAislamiento.Aereo), []).Compatible);

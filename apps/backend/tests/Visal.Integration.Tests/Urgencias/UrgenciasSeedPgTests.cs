@@ -131,7 +131,8 @@ public sealed class UrgenciasSeedPgTests(EpisodiosPgFixture fx) : IClassFixture<
     {
         var seeder = new UrgenciasTenantSeeder(new Factory(fx, null), NullLogger<UrgenciasTenantSeeder>.Instance);
         await using var ctx = fx.NewContext(null);
-        var onboarding = new OnboardingService(ctx, new Pbkdf2PasswordHasher(), new AuditWriter(ctx), seeder);
+        var onboarding = new OnboardingService(ctx, new Pbkdf2PasswordHasher(), new AuditWriter(ctx), seeder,
+            new HospitalizacionTenantSeeder(new Factory(fx, null), NullLogger<HospitalizacionTenantSeeder>.Instance));
         var email = "onb-" + Guid.NewGuid().ToString("N")[..8] + "@visal.test";
         var r = await onboarding.OnboardAsync(new OnboardTenantRequest("Agencia urgencias " + email[4..8], email, "Clave-de-prueba-123"), Guid.NewGuid());
         Assert.True(r.Success);
@@ -144,6 +145,7 @@ public sealed class UrgenciasSeedPgTests(EpisodiosPgFixture fx) : IClassFixture<
                 await c.ProtocolosTriajeVersion.CountAsync(), await c.UrgenciasPolicies.CountAsync());
         }
         Assert.Equal((7, 2, 2, 1), await ContarAsync());
+        await using (var c = fx.NewContext(t)) { Assert.Single(await c.HospitalizacionPolicies.AsNoTracking().ToListAsync()); }   // Capa 9
         Assert.True(await seeder.SembrarAsync(t));
         Assert.Equal((7, 2, 2, 1), await ContarAsync());
         // Ola 4A (Q12, IMP-90): solo el tenant nuevo recibe el umbral llegada -> triaje; la migracion sigue con {}.

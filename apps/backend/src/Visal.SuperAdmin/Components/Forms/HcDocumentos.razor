@@ -259,12 +259,13 @@ else
     private bool EsEvolucion => TipoNorm == "EVOLUCION";
     private bool EsAtencion => TipoNorm == "ATENCION";
     // Femenino: "una evolucion", "una atencion"; "un consentimiento".
-    private bool EsFemenino => EsEvolucion || EsAtencion;
+    private bool EsFemenino => EsEvolucion || EsAtencion || TipoNorm == "EPICRISIS";
     private string TextoSing => TipoNorm switch
     {
         "EVOLUCION" => "Evolucion",
         "CONSENTIMIENTO" => "Consentimiento",
         "ATENCION" => "Atencion",
+        "EPICRISIS" => "Epicrisis",
         _ => "Documento"
     };
     private string TextoPlural => TipoNorm switch
@@ -272,6 +273,7 @@ else
         "EVOLUCION" => "Evoluciones",
         "CONSENTIMIENTO" => "Consentimientos",
         "ATENCION" => "Atenciones",
+        "EPICRISIS" => "Epicrisis",
         _ => "Documentos"
     };
     private string IconoMini => TipoNorm switch
@@ -279,6 +281,7 @@ else
         "EVOLUCION" => "\U0001F4DD",       // memo
         "CONSENTIMIENTO" => "\U0001F4DC",  // scroll
         "ATENCION" => "\U0001FA7A",        // stethoscope
+        "EPICRISIS" => "\U0001F4CB",       // clipboard
         _ => "\U0001F4C4"
     };
 

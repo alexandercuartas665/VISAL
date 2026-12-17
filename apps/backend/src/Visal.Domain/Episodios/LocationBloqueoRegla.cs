@@ -9,6 +9,21 @@ public static class LocationBloqueoRegla
     public static bool EsDeSistema(LocationBloqueoTipo tipo) =>
         tipo is LocationBloqueoTipo.AislamientoVecino or LocationBloqueoTipo.Cohorte;
 
+    /// <summary>Por que no se puede liberar: cada causa que queda y quien la levanta.</summary>
+    public static string MensajeSigueBloqueado(IReadOnlyCollection<LocationBloqueo> vigentes)
+    {
+        ArgumentNullException.ThrowIfNull(vigentes);
+        return "El recurso sigue bloqueado. " + string.Join(" ", vigentes.OrderByDescending(b => b.Desde).Select(b => $"{b.Motivo.TrimEnd('.')}: {QuienLevanta(b.Tipo)}."));
+    }
+
+    private static string QuienLevanta(LocationBloqueoTipo tipo) => tipo switch
+    {
+        LocationBloqueoTipo.AislamientoVecino => "se levanta solo cuando el comite de infecciones, o quien delegue, termina el aislamiento",
+        LocationBloqueoTipo.Cohorte => "se levanta cuando coordinacion de camas cierra la cohorte o vence la reserva",
+        LocationBloqueoTipo.Cascada => "se levanta al liberar la unidad o habitacion que la contiene",
+        _ => "lo levanta un usuario con permiso para bloquear ubicaciones",
+    };
+
     /// <param name="vigentes">Causas que quedan abiertas despues de levantar una.</param>
     /// <param name="limpiezaPendiente">Alguna causa levantada exigia limpieza antes de volver a usar el recurso.</param>
     /// <returns>Estado del recurso y motivo que se muestra (null si ya no esta bloqueado).</returns>

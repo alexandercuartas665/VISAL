@@ -253,7 +253,34 @@ public sealed class DatabaseSeeder
     public const string E2ESede = "SCL";
     internal const string E2EPassword = "E2e-PGOagKMnCDG9Q2cXjHG7-9x";
 
-    /// <summary>Crea la cuenta e2e si <paramref name="baseDatos"/> es <see cref="E2EBaseDatos"/>; en cualquier otra base no hace nada.</summary>
+    // Capa 9 (decision 19, USUARIO 2026-12-16): una cuenta por rol para recorrer Hospitalizacion, con los permisos del doc 3
+    // seccion 15. Misma guarda de base, misma clave y mismo trato (solo crea) que la cuenta e2e.
+    public sealed record CuentaE2E(string Email, string Nombre, string Rol, string Descripcion, string[] Permisos);
+
+    public static readonly CuentaE2E[] CuentasHospitalizacion =
+    [
+        new("e2e.camas@visal.local", "E2E Gestion de camas", "E2E Gestion de Camas", DescripcionRolHospitalizacion,
+            ["hospitalizacion", "hospitalizacion.solicitar", "hospitalizacion.asignar_cama", "hospitalizacion.trasladar", "hospitalizacion.conteo_fisico",
+             "hospitalizacion.alertas", "ubicaciones.operar", "ubicaciones.bloquear"]),
+        new("e2e.enfermeria@visal.local", "E2E Enfermeria hospitalizacion", "E2E Enfermeria Hospitalizacion", DescripcionRolHospitalizacion,
+            ["hospitalizacion", "hospitalizacion.ingresar", "hospitalizacion.plan_cuidado", "hospitalizacion.permiso_salida", "hospitalizacion.egresar",
+             "hospitalizacion.conteo_fisico", "hospitalizacion.codigos", "hospitalizacion.alertas", "ubicaciones.operar", "historias", "notas"]),
+        new("e2e.medico@visal.local", "E2E Medico hospitalario", "E2E Medico Hospitalario", DescripcionRolHospitalizacion,
+            ["hospitalizacion", "hospitalizacion.solicitar", "hospitalizacion.trasladar", "hospitalizacion.cambiar_tratante", "hospitalizacion.interconsulta",
+             "hospitalizacion.interconsulta.responder", "hospitalizacion.permiso_salida", "hospitalizacion.alta_medica", "hospitalizacion.egreso_no_retorno",
+             "hospitalizacion.codigos", "hospitalizacion.alertas", "historias", "notas", "ordenes"]),
+        new("e2e.servicios@visal.local", "E2E Servicios generales", "E2E Servicios Generales", DescripcionRolHospitalizacion,
+            ["hospitalizacion.limpieza"]),
+        // Todos los de hospitalizacion menos aprobar la politica: quien configura no aprueba.
+        new("e2e.coordinacion@visal.local", "E2E Coordinacion medica", "E2E Coordinador Hospitalizacion", DescripcionRolHospitalizacion,
+            [.. ModuloCatalogo.Todos.Select(m => m.Key).Where(k => k == "hospitalizacion" || k.StartsWith("hospitalizacion.", StringComparison.Ordinal)
+                    || k.StartsWith("ubicaciones.", StringComparison.Ordinal)).Where(k => k != "hospitalizacion.policy_aprobar"),
+             "cfg-hospitalizacion", "episodios.reabrir"]),
+    ];
+
+    private const string DescripcionRolHospitalizacion = "Cuenta de prueba e2e de Hospitalizacion (solo desarrollo).";
+
+    /// <summary>Crea las cuentas e2e si <paramref name="baseDatos"/> es <see cref="E2EBaseDatos"/>; en cualquier otra base no hace nada.</summary>
     public async Task EnsureCuentaE2EAsync(string? baseDatos, CancellationToken cancellationToken = default)
     {
         if (!string.Equals(baseDatos, E2EBaseDatos, StringComparison.Ordinal)) { return; }
@@ -264,27 +291,30 @@ public sealed class DatabaseSeeder
             .FirstOrDefaultAsync(s => s.TenantId == tenant.Id && s.Codigo == E2ESede && s.Activo, cancellationToken);
         if (sede is null) { return; }
 
+        await CrearCuentaE2EAsync(tenant.Id, sede.Id, new CuentaE2E(E2EEmail, "E2E Prueba (sin permisos de urgencias)", E2ERol,
+            "Cuenta de prueba e2e (solo desarrollo). Sin permisos de Urgencias.", [E2EPermiso]), cancellationToken);
+        foreach (var cuenta in CuentasHospitalizacion)
+            await CrearCuentaE2EAsync(tenant.Id, sede.Id, cuenta, cancellationToken);
+    }
+
+    private async Task CrearCuentaE2EAsync(Guid tenantId, Guid sedeId, CuentaE2E cuenta, CancellationToken cancellationToken)
+    {
         var rol = await _db.Roles.IgnoreQueryFilters()
-            .FirstOrDefaultAsync(r => r.TenantId == tenant.Id && r.Nombre == E2ERol, cancellationToken);
+            .FirstOrDefaultAsync(r => r.TenantId == tenantId && r.Nombre == cuenta.Rol, cancellationToken);
         if (rol is null)
         {
-            rol = new Rol
-            {
-                TenantId = tenant.Id,
-                Nombre = E2ERol,
-                Descripcion = "Cuenta de prueba e2e (solo desarrollo). Sin permisos de Urgencias.",
-                Activo = true
-            };
+            rol = new Rol { TenantId = tenantId, Nombre = cuenta.Rol, Descripcion = cuenta.Descripcion, Activo = true };
             _db.Roles.Add(rol);
-            _db.RolPermisos.Add(new RolPermiso { TenantId = tenant.Id, RolId = rol.Id, Modulo = E2EPermiso, Ver = true });
+            foreach (var permiso in cuenta.Permisos)
+                _db.RolPermisos.Add(new RolPermiso { TenantId = tenantId, RolId = rol.Id, Modulo = permiso, Ver = true });
             await _db.SaveChangesAsync(cancellationToken);
         }
 
-        if (await _db.PlatformUsers.IgnoreQueryFilters().AnyAsync(p => p.Email == E2EEmail, cancellationToken)) { return; }
+        if (await _db.PlatformUsers.IgnoreQueryFilters().AnyAsync(p => p.Email == cuenta.Email, cancellationToken)) { return; }
         var pu = new PlatformUser
         {
-            Email = E2EEmail,
-            DisplayName = "E2E Prueba (sin permisos de urgencias)",
+            Email = cuenta.Email,
+            DisplayName = cuenta.Nombre,
             EmailVerified = true,
             AuthProvider = "local",
             PasswordHash = _hasher.Hash(E2EPassword),
@@ -294,17 +324,17 @@ public sealed class DatabaseSeeder
         _db.PlatformUsers.Add(pu);
         var tu = new TenantUser
         {
-            TenantId = tenant.Id,
+            TenantId = tenantId,
             PlatformUserId = pu.Id,
-            Email = E2EEmail,
+            Email = cuenta.Email,
             TenantRole = TenantRole.Advisor,
             Status = PlatformUserStatus.Active,
             RolId = rol.Id
         };
         _db.TenantUsers.Add(tu);
-        _db.TenantUserSucursales.Add(new TenantUserSucursal { TenantId = tenant.Id, TenantUserId = tu.Id, SucursalId = sede.Id });
+        _db.TenantUserSucursales.Add(new TenantUserSucursal { TenantId = tenantId, TenantUserId = tu.Id, SucursalId = sedeId });
         await _db.SaveChangesAsync(cancellationToken);
-        _logger.LogInformation("Cuenta e2e de desarrollo creada en {Base} (rol {Rol}, sede {Sede}).", E2EBaseDatos, E2ERol, E2ESede);
+        _logger.LogInformation("Cuenta e2e de desarrollo creada en {Base} (rol {Rol}, sede {Sede}).", E2EBaseDatos, cuenta.Rol, E2ESede);
     }
 
     // Asegura las sedes principales de Visal IPS RT (IBAGUE, NARIÑO, PASTO, POPAYAN, SANTIAGO DE CALI)

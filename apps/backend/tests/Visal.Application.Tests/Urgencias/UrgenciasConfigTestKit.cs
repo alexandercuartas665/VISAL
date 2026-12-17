@@ -6,9 +6,11 @@ using Visal.Application.AlertasClinicas;
 using Visal.Application.Common;
 using Visal.Application.Episodios;
 using Visal.Application.GobiernoClinico;
+using Visal.Application.Hospitalizacion;
 using Visal.Application.Urgencias;
 using Visal.Domain.Entities;
 using Visal.Domain.Enums;
+using Visal.Domain.GobiernoClinico;
 using Visal.Infrastructure.Persistence;
 using Visal.Infrastructure.Persistence.Interceptors;
 
@@ -37,6 +39,7 @@ internal sealed class UrgenciasConfigTestKit
     public AprobadorClinicoService Aprobadores { get; }
     public UrgenciasPolicyService Politicas { get; }
     public ProtocoloTriajeService Protocolos { get; }
+    public HospitalizacionPolicyService Hospitalizacion { get; }
     public CodigoActivacionService Codigos { get; }
 
     /// <param name="platformUserId">Usuario de plataforma del contexto (ITenantContext.UserId).</param>
@@ -55,11 +58,15 @@ internal sealed class UrgenciasConfigTestKit
         {
             new AmbitoAprobacion(AmbitosAprobacion.TriajeProtocolo, async (db, id, ct) => await db.ProtocolosTriajeVersion.FirstOrDefaultAsync(x => x.Id == id, ct)),
             new AmbitoAprobacion(AmbitosAprobacion.UrgenciasPolicy, async (db, id, ct) => await db.UrgenciasPolicies.FirstOrDefaultAsync(x => x.Id == id, ct)),
+            new AmbitoAprobacion(AmbitosAprobacion.HospitalizacionPolicy, async (db, id, ct) => await db.HospitalizacionPolicies.FirstOrDefaultAsync(x => x.Id == id, ct)),
+            new AmbitoAprobacion(AmbitosAprobacion.HospitalizacionChecklistEgreso, async (db, id, ct) => await db.EgresoChecklistVersiones.FirstOrDefaultAsync(x => x.Id == id, ct)),
+            new AmbitoAprobacion(AmbitosAprobacion.FormularioClinico, (_, _, _) => Task.FromResult<IVersionClinicaAprobable?>(null)),
         });
         UsuarioActual = new UsuarioTenantActual(Factory, Tenant);
         Aprobacion = new AprobacionClinicaService(Factory, Tenant, UsuarioActual, registry, audit, Clock);
         Aprobadores = new AprobadorClinicoService(Factory, Tenant, registry, audit);
         Politicas = new UrgenciasPolicyService(Factory, Tenant, Cache, audit, Aprobacion);
+        Hospitalizacion = new HospitalizacionPolicyService(Factory, Tenant, Cache, audit, Clock, Aprobacion, UsuarioActual);
         Protocolos = new ProtocoloTriajeService(Factory, Tenant, audit, Clock, Aprobacion, Politicas);
         Codigos = new CodigoActivacionService(Factory, Tenant, audit, Clock, Politicas, new AlertaClinicaService(Factory, Tenant, audit, Clock),
             new EpisodioUbicacionService(Factory, Tenant, audit, Clock), NotificadorCodigoNulo.Instancia,

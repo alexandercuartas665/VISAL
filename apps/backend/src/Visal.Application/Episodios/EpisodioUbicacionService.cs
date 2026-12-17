@@ -137,7 +137,7 @@ public sealed class EpisodioUbicacionService(
         if (destino.Estado != LocationEstado.Disponible && destino.Estado != LocationEstado.Aislamiento)
             throw new InvalidOperationException($"No se puede mover: el recurso destino esta {LocationTransicionValidator.Nombre(destino.Estado)}.");
 
-        await ValidarSinCruceAsync(db, cmd.HoraReal, null, destino.Id, ct);
+        await ValidarSinCruceAsync(db, cmd.HoraReal, episodio.Id, destino.Id, ct);
         await CerrarAbiertaAsync(db, abierta, cmd.SaltarLimpiezaOrigen, cmd.Nota, tenantId, ct, cuando);
         // R2: la fila de origen debe quedar cerrada en BD antes de insertar la nueva.
         await EpisodiosDb.GuardarAsync(db, ct);
@@ -337,7 +337,7 @@ public sealed class EpisodioUbicacionService(
     }
 
     /// <summary>Con hora real, la estancia nueva no puede empezar antes de que termine otra del mismo recurso o episodio.</summary>
-    private static async Task ValidarSinCruceAsync(IApplicationDbContext db, DateTimeOffset? horaReal, Guid? episodioId, Guid locationId, CancellationToken ct)
+    private static async Task ValidarSinCruceAsync(IApplicationDbContext db, DateTimeOffset? horaReal, Guid episodioId, Guid locationId, CancellationToken ct)
     {
         if (horaReal is null) return;
         var hora = horaReal.Value.ToUniversalTime();

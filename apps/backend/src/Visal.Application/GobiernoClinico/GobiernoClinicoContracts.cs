@@ -59,6 +59,11 @@ public static class AmbitosAprobacion
 {
     public const string TriajeProtocolo = "triaje.protocolo";
     public const string UrgenciasPolicy = "urgencias.policy";
+    // Capa 9.
+    public const string HospitalizacionPolicy = "hospitalizacion.policy";
+    public const string HospitalizacionChecklistEgreso = "hospitalizacion.checklist_egreso";
+    /// <summary>Formatos clinicos. No es una version aprobable: la aprobacion la guarda la politica de la capa que lo usa.</summary>
+    public const string FormularioClinico = "formulario.clinico";
 }
 
 /// <summary>Mapeo ambito -> entidad aprobable (doc 4 seccion 3.1). Una capa lo registra con AddAprobacionAmbito.</summary>

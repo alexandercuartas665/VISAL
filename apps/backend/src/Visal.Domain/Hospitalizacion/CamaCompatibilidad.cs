@@ -47,7 +47,7 @@ public static class CamaCompatibilidad
         if (req.Aislamiento is { } pedido && cama.Aislamiento != pedido && !individual)
             motivos.Add($"La cama no es de aislamiento {NombreAislamiento(pedido)} ni es una habitacion individual.");
 
-        if (ocupadas.Any(h => h.OcupanteAislamiento != req.Aislamiento))
+        if (ocupadas.Any(h => AislamientoDelOcupante(h) is var (conocido, tipo) && (!conocido || tipo != req.Aislamiento)))
             motivos.Add("En la habitacion hay un paciente con otra condicion de aislamiento.");
 
         if (!SexoNormalizer.CumpleCohorte(cama.SexoCohorteHabitacion, req.SexoPaciente))
@@ -65,6 +65,13 @@ public static class CamaCompatibilidad
         if (req.Aislamiento is not null && individual) puntaje += PuntosSinHermanas;
         if (cama.EsContingencia) puntaje += PuntosContingencia;
         return new CompatibilidadResultado(motivos.Count == 0, motivos, puntaje);
+    }
+
+    /// <summary>Una cama en Aislamiento sin tipo conocido no cuenta como "sin aislamiento": se trata como incompatible.</summary>
+    private static (bool Conocido, LocationAislamiento? Tipo) AislamientoDelOcupante(CamaCandidata cama)
+    {
+        var tipo = cama.OcupanteAislamiento ?? (cama.Estado == LocationEstado.Aislamiento ? cama.Aislamiento : null);
+        return (tipo is not null || cama.Estado != LocationEstado.Aislamiento, tipo);
     }
 
     /// <summary>Habitacion declarada de ese sexo, o con todos sus ocupantes de ese sexo. Sexo desconocido no suma.</summary>

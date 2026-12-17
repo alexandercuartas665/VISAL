@@ -1,0 +1,252 @@
+@using Visal.Application.GobiernoClinico
+@using Visal.Application.Hospitalizacion
+@using Visal.Application.Tenancy
+@using Visal.Domain.Enums
+@using Visal.Domain.Hospitalizacion
+@inject IHospitalizacionPolicyService Svc
+@inject IAprobacionClinicaService Aprobacion
+
+@*
+    Pestana Checklist de egreso: versiones por sede y servicio. Solo se edita un borrador. Aprobar pide el permiso explicito
+    hospitalizacion.policy_aprobar y ser aprobador del ambito hospitalizacion.checklist_egreso; el servicio lo revalida.
+*@
+
+<div class="ase-card">
+    <div class="urc-barra">
+        <label class="urc-lbl">Sede
+            <select class="form-select form-select-sm" @bind="_filtro" @bind:after="() => _sel = null">
+                <option value="@Todas">Todas</option>
+                <option value="">Default del tenant</option>
+                @foreach (var s in Sedes) { <option value="@s.Id">@s.Nombre (@s.Codigo)</option> }
+            </select>
+        </label>
+        <label class="ase-chk" style="margin:0;"><input type="checkbox" @bind="_soloActivas" /> <span>Solo activas</span></label>
+        @if (Permisos.Configurar) { <button class="btn btn-outline-primary btn-sm" @onclick="() => AbrirNueva(null)">+ Checklist propio (sede / servicio)</button> }
+        <a class="urc-link" href="config/aprobadores-clinicos">Aprobadores clinicos</a>
+    </div>
+    @if (_error is not null) { <div class="ase-alert" style="margin:0 14px 10px;">@_error</div> }
+    @if (_ok is not null) { <div class="ase-ok" style="margin:0 14px 10px;">@_ok</div> }
+    @if (Visibles.Count == 0) { <div class="ase-empty">No hay versiones para este filtro.</div> }
+    else
+    {
+        <div class="urc-scroll">
+            <table class="table table-sm urc-tbl" data-testid="hos-checklists">
+                <thead><tr><th>Sede</th><th>Servicio</th><th>Version</th><th>Nombre</th><th>Items</th><th>Estado</th><th>Aprobado por</th><th>Egresos</th><th></th></tr></thead>
+                <tbody>
+                    @foreach (var v in Visibles)
+                    {
+                        <tr class="@(v.Id == _sel?.Id ? "urc-sel" : "") @(v.Estado == ProtocoloEstado.Retirado ? "urc-ret" : "")">
+                            <td>@(v.SucursalNombre ?? "Default del tenant")</td>
+                            <td>@(v.ServicioTratante ?? "Todos")</td>
+                            <td>v@(v.Version)</td>
+                            <td>@v.Nombre</td>
+                            <td>@(ChecklistItems.Leer(v.ItemsJson)?.Count ?? 0)</td>
+                            <td>
+                                <span class="urc-est urc-est-@((int)v.Estado)">@v.Estado</span>
+                                @if (v.EsSeed) { <span class="urc-chip">Precargado</span> }
+                            </td>
+                            <td class="urc-apr">@(v.AprobadoEn is { } en ? $"{v.AprobadoPorNombre} {Local(en)}" : "-")</td>
+                            <td>@v.Egresos</td>
+                            <td class="urc-acc">
+                                <button class="btn btn-link btn-sm" @onclick="() => Abrir(v)">@(Editable(v) ? "Editar" : "Ver")</button>
+                                @if (Permisos.Configurar) { <button class="btn btn-link btn-sm" @onclick="() => AbrirNueva(v)">Nueva version</button> }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</div>
+
+@if (_sel is not null)
+{
+    <div class="ase-card" data-testid="hos-checklist-editor">
+        <div class="ase-card-h urc-sel-h">
+            <span>@_sel.Nombre v@(_sel.Version) - @(_sel.SucursalNombre ?? "Default del tenant"), @(_sel.ServicioTratante ?? "todos los servicios") <span class="urc-est urc-est-@((int)_sel.Estado)">@_sel.Estado</span></span>
+            <span class="urc-sel-acc">
+                @if (Editable(_sel)) { <button class="btn btn-primary btn-sm" @onclick="Guardar" disabled="@_busy">Guardar borrador</button> }
+                @if (_sel.Estado == ProtocoloEstado.Borrador)
+                {
+                    <button class="btn btn-success btn-sm" @onclick="() => _modal = Modal.Aprobar" disabled="@(_busy || !_puedeAprobar)" title="@(_puedeAprobar ? null : SinPermiso)">Aprobar</button>
+                }
+                @if (Permisos.Configurar && _sel.Estado is ProtocoloEstado.Borrador or ProtocoloEstado.Aprobado)
+                {
+                    <button class="btn btn-outline-primary btn-sm" @onclick="Activar" disabled="@_busy">Activar</button>
+                }
+                @if (Permisos.Configurar && _sel.Estado == ProtocoloEstado.Activo)
+                {
+                    <button class="btn btn-outline-danger btn-sm" @onclick="() => _modal = Modal.Retirar" disabled="@_busy">Retirar</button>
+                }
+                <button class="btn btn-outline-secondary btn-sm" @onclick="() => _sel = null">Volver</button>
+            </span>
+        </div>
+        @if (_errorSel is not null) { <div class="ase-alert" style="margin:8px 14px;">@_errorSel</div> }
+        @if (_sel.Estado == ProtocoloEstado.Borrador && !_puedeAprobar) { <div class="urc-aviso">@SinPermiso</div> }
+        @if (_sel.EvidenciaAprobacionUrl is not null) { <div class="urc-aviso urc-aviso-ok">Aprobado por @_sel.AprobadoPorNombre. <a href="@_sel.EvidenciaAprobacionUrl" target="_blank">Ver acta</a></div> }
+        <div class="urc-body">
+            <div class="urc-grid">
+                <label>Nombre<input class="form-control form-control-sm" maxlength="200" @bind="_nombre" disabled="@(!Editable(_sel))" /></label>
+                <label>Notas<input class="form-control form-control-sm" maxlength="2000" @bind="_notas" disabled="@(!Editable(_sel))" /></label>
+            </div>
+            <ItemsEditor Filas="_items" ConAutomatico="true" SoloLectura="@(!Editable(_sel))" />
+        </div>
+    </div>
+}
+
+@if (_nueva is not null)
+{
+    <div class="gca-backdrop" @onclick="() => _nueva = null"></div>
+    <div class="gca-modal" role="dialog" aria-label="Nueva version de la lista de egreso">
+        <div class="gca-h"><h3>@(_nueva.Origen is null ? "Checklist propio" : $"Nueva version desde {_nueva.Origen.Nombre} v{_nueva.Origen.Version}")</h3><button class="gca-close" @onclick="() => _nueva = null" aria-label="Cerrar">&times;</button></div>
+        <div class="gca-body">
+            <p class="gca-txt">Nace en Borrador@(_nueva.Origen is null ? ", con los items de la lista general." : ", con los items de la version de origen (que no cambia).")</p>
+            <label class="gca-lbl">Sede</label>
+            <select class="form-select form-select-sm" @bind="_nueva.Sede">
+                <option value="">Default del tenant</option>
+                @foreach (var s in Sedes) { <option value="@s.Id">@s.Nombre (@s.Codigo)</option> }
+            </select>
+            <label class="gca-lbl">Servicio tratante (vacio = todos)</label>
+            <input class="form-control form-control-sm" maxlength="120" @bind="_nueva.Servicio" />
+            <label class="gca-lbl">Nombre</label>
+            <input class="form-control form-control-sm" maxlength="200" @bind="_nueva.Nombre" />
+            @if (_errorNueva is not null) { <div class="ase-alert" style="margin-top:8px;">@_errorNueva</div> }
+        </div>
+        <div class="gca-foot">
+            <button class="btn btn-outline-secondary btn-sm" @onclick="() => _nueva = null" disabled="@_busy">Cancelar</button>
+            <button class="btn btn-primary btn-sm" @onclick="Crear" disabled="@_busy">Crear version</button>
+        </div>
+    </div>
+}
+
+@if (_modal == Modal.Aprobar && _sel is not null)
+{
+    var v = _sel;
+    <AprobacionClinicaModal Titulo="@($"Aprobar {v.Nombre} v{v.Version}")" Descripcion="Apruebas esta lista de egreso para su sede y servicio. Adjunta el acta del comite o la direccion medica."
+                            Prefijo="checklist-egreso" ObjetoId="v.Id" OnAprobar="url => AprobarAsync(v.Id, url)" OnCerrar="() => _modal = Modal.Ninguno" />
+}
+@if (_modal == Modal.Retirar && _sel is not null)
+{
+    var v = _sel;
+    <MotivoModal Titulo="@($"Retirar {v.Nombre} v{v.Version}")" BotonTexto="Retirar" Descripcion="La version deja de usarse y no vuelve a activarse. Los egresos que ya la usaron la conservan."
+                 OnConfirmar="m => RetirarAsync(v.Id, m)" OnCerrar="() => _modal = Modal.Ninguno" />
+}
+
+@code {
+    private const string Todas = "todas";
+    private const string SinPermiso = "Para aprobar necesitas el permiso de aprobar politica de hospitalizacion y ser aprobador clinico de listas de egreso en la sede. Editar no da derecho a aprobar.";
+    private enum Modal { Ninguno, Aprobar, Retirar }
+
+    [Parameter, EditorRequired] public HospitalizacionPermisos Permisos { get; set; } = default!;
+    [Parameter, EditorRequired] public IReadOnlyList<SucursalDto> Sedes { get; set; } = [];
+
+    private string _filtro = Todas;
+    private bool _soloActivas, _busy, _puedeAprobar;
+    private string? _error, _ok, _errorSel, _errorNueva, _notas;
+    private string _nombre = "";
+    private IReadOnlyList<EgresoChecklistVersionDto> _lista = [];
+    private EgresoChecklistVersionDto? _sel;
+    private List<ItemFila> _items = [];
+    private Nueva? _nueva;
+    private Modal _modal;
+
+    private List<EgresoChecklistVersionDto> Visibles => _lista
+        .Where(v => (_filtro == Todas || (v.SucursalId?.ToString() ?? "") == _filtro) && (!_soloActivas || v.Estado == ProtocoloEstado.Activo)).ToList();
+
+    private bool Editable(EgresoChecklistVersionDto v) => Permisos.Configurar && v.Estado == ProtocoloEstado.Borrador && v.Egresos == 0;
+    private static string Local(DateTimeOffset t) => HospitalizacionHora.Local(t).ToString("yyyy-MM-dd HH:mm");
+
+    protected override Task OnInitializedAsync() => RecargarAsync();
+
+    private async Task RecargarAsync()
+    {
+        try { _lista = await Svc.ListarChecklistVersionesAsync(null); }
+        catch (Exception ex) { _error = ex.Message; }
+    }
+
+    private async Task Abrir(EgresoChecklistVersionDto v)
+    {
+        _error = _ok = _errorSel = null;
+        (_sel, _nombre, _notas) = (v, v.Nombre, v.Notas);
+        _items = (ChecklistItems.Leer(v.ItemsJson) ?? []).Select(ItemFila.Desde).ToList();
+        _puedeAprobar = Permisos.PolicyAprobar && await Aprobacion.PuedeAprobarUsuarioActualAsync(AmbitosAprobacion.HospitalizacionChecklistEgreso, v.SucursalId);
+    }
+
+    private void AbrirNueva(EgresoChecklistVersionDto? origen)
+    {
+        _errorNueva = null;
+        _nueva = new Nueva
+        {
+            Origen = origen, Sede = origen is null ? (_filtro == Todas ? "" : _filtro) : origen.SucursalId?.ToString() ?? "",
+            Servicio = origen?.ServicioTratante, Nombre = origen?.Nombre ?? "Lista de egreso",
+        };
+    }
+
+    private async Task Crear()
+    {
+        if (_nueva is null) { return; }
+        _busy = true;
+        _errorNueva = null;
+        try
+        {
+            // Sin origen se parte de la lista mas reciente del tenant para todos los servicios.
+            var desde = _nueva.Origen ?? _lista.FirstOrDefault(v => v.SucursalId is null && v.ServicioTratante is null);
+            var creada = await Svc.CrearChecklistVersionAsync(new(desde?.Id, Guid.TryParse(_nueva.Sede, out var s) ? s : null, _nueva.Servicio, _nueva.Nombre, null, null));
+            _nueva = null;
+            await RecargarAsync();
+            await Abrir(creada);
+            _ok = $"Version {creada.Version} creada en Borrador.";
+        }
+        catch (InvalidOperationException ex) { _errorNueva = ex.Message; }
+        finally { _busy = false; }
+    }
+
+    private Task Guardar() => EnSeleccionada(async id =>
+    {
+        var v = await Svc.ActualizarChecklistBorradorAsync(id, _nombre, ChecklistItems.Escribir(_items.Select(i => i.Item())), _notas);
+        return (v, "Borrador guardado.");
+    });
+
+    private Task Activar() => EnSeleccionada(async id =>
+    {
+        // Lo que se activa es lo guardado: con cambios en pantalla se guardan primero.
+        if (_sel is { } s && Editable(s)) { await Svc.ActualizarChecklistBorradorAsync(id, _nombre, ChecklistItems.Escribir(_items.Select(i => i.Item())), _notas); }
+        return (await Svc.ActivarChecklistAsync(id), "Version activa. Si habia otra para la misma sede y servicio, quedo retirada.");
+    });
+
+    private async Task EnSeleccionada(Func<Guid, Task<(EgresoChecklistVersionDto, string)>> accion)
+    {
+        if (_sel is null) { return; }
+        _busy = true;
+        _errorSel = null;
+        try { await Mostrar(await accion(_sel.Id)); }
+        catch (InvalidOperationException ex) { _errorSel = ex.Message; }
+        finally { _busy = false; }
+    }
+
+    private async Task AprobarAsync(Guid id, string acta)
+    {
+        if (_sel is { } s && Permisos.Configurar && HayCambios(s)) { throw new InvalidOperationException("Hay cambios sin guardar: guarda el borrador antes de aprobar."); }
+        await Mostrar((await Svc.AprobarChecklistAsync(id, acta), "Version aprobada."));
+    }
+
+    private async Task RetirarAsync(Guid id, string motivo) => await Mostrar((await Svc.RetirarChecklistAsync(id, motivo), "Version retirada."));
+
+    private bool HayCambios(EgresoChecklistVersionDto v) => _nombre != v.Nombre || (_notas ?? "") != (v.Notas ?? "")
+        || !_items.Select(i => i.Item()).SequenceEqual(ChecklistItems.Leer(v.ItemsJson) ?? []);
+
+    private async Task Mostrar((EgresoChecklistVersionDto Version, string Mensaje) r)
+    {
+        await RecargarAsync();
+        await Abrir(r.Version);
+        _ok = r.Mensaje;
+    }
+
+    private sealed class Nueva
+    {
+        public EgresoChecklistVersionDto? Origen { get; init; }
+        public string Sede { get; set; } = "";
+        public string? Servicio { get; set; }
+        public string Nombre { get; set; } = "";
+    }
+}

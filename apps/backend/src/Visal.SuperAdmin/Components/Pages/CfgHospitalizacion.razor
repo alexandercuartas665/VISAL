@@ -1,0 +1,284 @@
+@page "/config/hospitalizacion"
+@attribute [Authorize]
+@attribute [ModuloUrgencias(SoloHospitalizacion = true)]
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@using Visal.Application.GobiernoClinico
+@using Visal.Application.Hospitalizacion
+@using Visal.Application.Tenancy
+@using Visal.Domain.Entities
+@using Visal.Domain.Enums
+@using Visal.Domain.Hospitalizacion
+@using Visal.SuperAdmin.Components.Hospitalizacion
+@inject ISucursalService Sucursales
+@inject IRolService Roles
+@inject IHospitalizacionPolicyService Svc
+@inject IAprobacionClinicaService Aprobacion
+
+@*
+    Capa 9 Ola 2 (doc 4 seccion 5.9): configuracion de hospitalizacion. Entran quien configura (cfg-hospitalizacion) y quien
+    aprueba (hospitalizacion.policy_aprobar, explicito); el que aprueba sin configurar lo ve todo en solo lectura. Aprobar pide
+    ademas ser aprobador clinico del ambito y la sede: el servicio lo revalida. Politica, Turnos y Limpieza editan el mismo borrador.
+*@
+
+<PageTitle>Configuracion de hospitalizacion - Visal</PageTitle>
+
+<div class="ase-head">
+    <div>
+        <div class="ase-eyebrow">Configuracion de la Entidad</div>
+        <h1 class="ase-title">Configuracion de hospitalizacion</h1>
+        <small class="text-muted">Politica por sede, checklist de egreso, turnos, limpieza y formatos clinicos.</small>
+    </div>
+</div>
+
+@if (_cargando)
+{
+    <div class="ase-card"><div class="ase-empty">Cargando...</div></div>
+}
+else if (_perm is null || !(_perm.Configurar || _perm.PolicyAprobar))
+{
+    <div class="ase-card"><div class="ase-empty">No tienes el permiso "Configuracion de hospitalizacion" (cfg-hospitalizacion). Pidelo al administrador de la entidad.</div></div>
+}
+else
+{
+    <div class="urc-tabs" role="tablist">
+        @foreach (var (clave, nombre) in Tabs)
+        {
+            <button class="urc-tab @(_tab == clave ? "sel" : "")" role="tab" aria-selected="@(_tab == clave ? "true" : "false")" @onclick="() => (_tab, _error, _ok) = (clave, null, null)">@nombre</button>
+        }
+    </div>
+
+    @if (_tab == "checklist")
+    {
+        <CfgHospitalizacionChecklist Permisos="_perm" Sedes="_sedes" />
+    }
+    else
+    {
+        <div class="ase-card">
+            <div class="urc-barra">
+                <label class="urc-lbl">Sede
+                    <select class="form-select form-select-sm" value="@_sede" @onchange="OnSede" disabled="@_busy" data-testid="hos-sede">
+                        <option value="">Default del tenant</option>
+                        @foreach (var s in _sedes) { <option value="@s.Id">@s.Nombre (@(_conFila.Contains(s.Id) ? "propia" : "heredada del tenant"))</option> }
+                    </select>
+                </label>
+                @if (_form is not null)
+                {
+                    <span class="urc-est urc-est-@((int)_form.Dto.Estado)" data-testid="hos-estado">@(_form.Dto.Origen == HospitalizacionPolicyOrigen.Defaults ? "Sin guardar (valores por defecto)" : _form.Dto.Estado.ToString())</span>
+                    @if (_form.Dto.EsSeed) { <span class="urc-chip">Precargada</span> }
+                }
+            </div>
+            @if (_error is not null) { <div class="ase-alert" style="margin:0 14px 10px;">@_error</div> }
+            @if (_ok is not null) { <div class="ase-ok" style="margin:0 14px 10px;">@_ok</div> }
+        </div>
+        @if (_form is not null)
+        {
+            var d = _form.Dto;
+            @if (Heredada)
+            {
+                <div class="urc-aviso hos-aviso">
+                    Esta sede usa la politica @(d.Origen == HospitalizacionPolicyOrigen.Tenant ? "del tenant" : "por defecto"). Se muestra en solo lectura.
+                    @if (_perm.Configurar) { <button class="btn btn-outline-primary btn-sm" style="margin-left:8px;" @onclick="CrearPropia">Crear politica para esta sede</button> }
+                </div>
+            }
+            @if (!d.HabilitadoProduccion || _nuevaPropia) { <div class="urc-banner-rojo"><b>No habilitada.</b> Necesita la politica y la lista de egreso aprobadas, los dos formatos activos y aprobados, y las camas registradas.</div> }
+            else if (!Heredada) { <div class="urc-aviso urc-aviso-ok hos-aviso">Sede habilitada. Para cambiar la politica, primero deshabilitala; despues se aprueba y se habilita de nuevo.</div> }
+            @if (d.EvidenciaAprobacionUrl is not null && !Heredada && !_nuevaPropia)
+            {
+                <div class="urc-aviso urc-aviso-ok hos-aviso">Aprobada el @(d.AprobadoEn is { } en ? HospitalizacionHora.Local(en).ToString("yyyy-MM-dd HH:mm") : ""). <a href="@d.EvidenciaAprobacionUrl" target="_blank">Ver acta</a></div>
+            }
+
+            @if (_tab == "formularios")
+            {
+                @if (d.Id == Guid.Empty || _nuevaPropia) { <div class="ase-card"><div class="ase-empty">Guarda primero la politica para aprobar sus formatos.</div></div> }
+                else { <CfgHospitalizacionFormatos Permisos="_perm" Politica="d" SoloLectura="Heredada" OnCambio="CargarAsync" /> }
+            }
+            else
+            {
+                <fieldset disabled="@(!Editable)" class="urc-fs">
+                    @switch (_tab)
+                    {
+                        case "turnos":
+                            <div class="ase-card">
+                                <div class="ase-card-h">Turnos y conteo fisico</div>
+                                <div class="urc-body">
+                                    <label class="ase-chk"><input type="checkbox" @bind="d.ConteoFisicoPorTurno" /> <span>Conteo fisico de camas obligatorio en cada turno</span></label>
+                                    <div class="urc-grid"><label>Alerta de conteo sin hacer tras el inicio del turno (min)<input type="number" min="1" class="form-control form-control-sm" @bind="d.MinutosConteoFisicoTrasTurno" /></label></div>
+                                    <div class="urc-scroll">
+                                        <table class="table table-sm urc-tbl" data-testid="hos-turnos">
+                                            <thead><tr><th>Nombre</th><th>Inicio</th><th></th></tr></thead>
+                                            <tbody>
+                                                @foreach (var t in _form.Turnos)
+                                                {
+                                                    <tr @key="t">
+                                                        <td><input class="form-control form-control-sm" maxlength="40" @bind="t.Nombre" aria-label="Nombre del turno" /></td>
+                                                        <td><input type="time" class="form-control form-control-sm" @bind="t.Inicio" aria-label="Inicio del turno" /></td>
+                                                        <td class="urc-acc"><button class="btn btn-link btn-sm text-danger" @onclick="() => _form.Turnos.Remove(t)">Quitar</button></td>
+                                                    </tr>
+                                                }
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                    <div><button class="btn btn-outline-secondary btn-sm" @onclick="() => _form.Turnos.Add(new())">+ Turno</button></div>
+                                </div>
+                            </div>
+                            break;
+                        case "limpieza":
+                            <div class="ase-card">
+                                <div class="ase-card-h">Limpieza de camas</div>
+                                <div class="urc-body">
+                                    <div class="urc-grid">
+                                        <label>Objetivo de limpieza (p75, min)<input type="number" min="1" class="form-control form-control-sm" @bind="d.MinutosLimpiezaVencida" /></label>
+                                        <label>Alerta de limpieza demorada (min)<input type="number" min="1" class="form-control form-control-sm" @bind="d.LimpiezaAlertaMin" /></label>
+                                        <label>Checklist de
+                                            <select class="form-select form-select-sm" @bind="_tipoLimpieza" data-testid="hos-tipo-limpieza">
+                                                @foreach (var t in Enum.GetValues<TareaLimpiezaTipo>()) { <option value="@t">@(t == TareaLimpiezaTipo.TerminalAislamiento ? "Terminal (aislamiento)" : t.ToString())</option> }
+                                            </select>
+                                        </label>
+                                    </div>
+                                    <label class="ase-chk"><input type="checkbox" @bind="d.LimpiezaRequiereVerificacionEnfermeria" /> <span>Enfermeria verifica la limpieza antes de liberar la cama</span></label>
+                                    <ItemsEditor @key="_tipoLimpieza" Filas="_form.Limpieza[_tipoLimpieza]" SoloLectura="@(!Editable)" />
+                                </div>
+                            </div>
+                            break;
+                        default:
+                            <CfgHospitalizacionPolitica Form="_form" Roles="_roles" />
+                            break;
+                    }
+                </fieldset>
+                @if (_error is not null) { <div class="ase-alert">@_error</div> }
+                <div class="urc-pie">
+                    @if (Propia && d.Estado == ProtocoloEstado.Borrador)
+                    {
+                        <button class="btn btn-success btn-sm" @onclick="() => _modalAprobar = true" disabled="@(_busy || !_puedeAprobar)" title="@(_puedeAprobar ? null : SinPermiso)">Aprobar politica</button>
+                    }
+                    @if (Propia && _perm.PolicyAprobar)
+                    {
+                        @if (d.HabilitadoProduccion) { <button class="btn btn-outline-danger btn-sm" @onclick="() => HabilitarAsync(false)" disabled="@_busy">Deshabilitar sede</button> }
+                        else { <button class="btn btn-outline-success btn-sm" @onclick="() => HabilitarAsync(true)" disabled="@_busy">Habilitar sede</button> }
+                    }
+                    @if (Editable) { <button class="btn btn-primary btn-sm" @onclick="Guardar" disabled="@_busy">Guardar</button> }
+                </div>
+                @if (Propia && d.Estado == ProtocoloEstado.Borrador && !_puedeAprobar) { <div class="urc-aviso">@SinPermiso</div> }
+            }
+        }
+    }
+}
+
+@if (_modalAprobar && _form is not null)
+{
+    var d = _form.Dto;
+    <AprobacionClinicaModal Titulo="@($"Aprobar la politica de hospitalizacion ({d.SucursalNombre ?? "default del tenant"})")"
+                            Descripcion="Apruebas la politica guardada de esta sede. Adjunta el acta del comite o la direccion medica."
+                            Prefijo="hospitalizacion-policy" ObjetoId="d.Id" OnAprobar="AprobarAsync" OnCerrar="() => _modalAprobar = false" />
+}
+
+<UrcEstilos />
+
+@code {
+    private const string SinPermiso = "Para aprobar necesitas el permiso de aprobar politica de hospitalizacion y ser aprobador clinico de la politica en la sede. Editar no da derecho a aprobar.";
+    private static readonly (string Clave, string Nombre)[] Tabs =
+        [("politica", "Politica por sede"), ("checklist", "Checklist de egreso"), ("turnos", "Turnos y conteo"), ("limpieza", "Limpieza"), ("formularios", "Formularios")];
+
+    [CascadingParameter] private Task<AuthenticationState>? AuthState { get; set; }
+
+    private bool _cargando = true, _busy, _modalAprobar, _puedeAprobar, _nuevaPropia;
+    private string _tab = "politica", _sede = "";
+    private string? _error, _ok;
+    private HospitalizacionPermisos? _perm;
+    private List<SucursalDto> _sedes = [];
+    private List<RolDto> _roles = [];
+    private HashSet<Guid> _conFila = [];
+    private HospitalizacionPolicyForm? _form;
+    private TareaLimpiezaTipo _tipoLimpieza = TareaLimpiezaTipo.Terminal;
+
+    private Guid? SedeSel => Guid.TryParse(_sede, out var g) ? g : null;
+    /// <summary>Sede sin politica propia: se ve la que hereda, salvo que se este creando la suya.</summary>
+    private bool Heredada => SedeSel is not null && _form?.Dto.Origen != HospitalizacionPolicyOrigen.Sede && !_nuevaPropia;
+    /// <summary>Fila guardada de la sede (o del tenant) que se ve: la unica que se aprueba o habilita.</summary>
+    private bool Propia => _form is not null && !Heredada && !_nuevaPropia && _form.Dto.Origen != HospitalizacionPolicyOrigen.Defaults;
+    private bool Editable => _perm?.Configurar == true && !Heredada && (_nuevaPropia || _form?.Dto.HabilitadoProduccion != true);
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            if (AuthState is null) { return; }
+            _perm = HospitalizacionPermisos.Desde((await AuthState).User);
+            if (!(_perm.Configurar || _perm.PolicyAprobar)) { return; }
+            _sedes = (await Sucursales.ListAsync(soloActivas: true)).OrderBy(s => s.Nombre, StringComparer.OrdinalIgnoreCase).ToList();
+            _roles = (await Roles.ListAsync()).Where(r => r.Activo).OrderBy(r => r.Nombre, StringComparer.OrdinalIgnoreCase).ToList();
+            await CargarAsync();
+        }
+        catch (Exception ex) { _error = ex.Message; }
+        finally { _cargando = false; }
+    }
+
+    private async Task OnSede(ChangeEventArgs e)
+    {
+        _sede = e.Value?.ToString() ?? "";
+        _error = _ok = null;
+        await CargarAsync();
+    }
+
+    private async Task CargarAsync()
+    {
+        try
+        {
+            _conFila = (await Svc.ListarAsync()).Where(p => p.SucursalId is not null).Select(p => p.SucursalId!.Value).ToHashSet();
+            await MostrarAsync(SedeSel is Guid s ? await Svc.GetAsync(s) : await Svc.GetDelTenantAsync());
+        }
+        catch (Exception ex) { _error = ex.Message; }
+    }
+
+    private async Task MostrarAsync(HospitalizacionPolicyDto dto)
+    {
+        _nuevaPropia = false;
+        _form = new HospitalizacionPolicyForm(dto);
+        _puedeAprobar = _perm!.PolicyAprobar && Propia && await Aprobacion.PuedeAprobarUsuarioActualAsync(AmbitosAprobacion.HospitalizacionPolicy, dto.SucursalId);
+    }
+
+    private void CrearPropia()
+    {
+        _nuevaPropia = true;
+        _ok = "Parte de los valores que la sede hereda. Ajustalos y guarda para crear su politica.";
+    }
+
+    private Task Guardar() => Hacer(async () =>
+    {
+        var (dto, error) = _form!.Armar(SedeSel);
+        if (error is not null) { throw new InvalidOperationException(error); }
+        var antes = _nuevaPropia ? (ProtocoloEstado?)null : _form.Dto.Estado;
+        var guardada = await Svc.SaveAsync(dto);
+        if (guardada.SucursalId is Guid s) { _conFila.Add(s); }
+        await MostrarAsync(guardada);
+        return antes == ProtocoloEstado.Aprobado && guardada.Estado == ProtocoloEstado.Borrador
+            ? "Politica guardada. Como cambio, necesita una aprobacion nueva." : "Politica guardada.";
+    });
+
+    private Task HabilitarAsync(bool habilitar) => Hacer(async () =>
+    {
+        await MostrarAsync(await Svc.HabilitarProduccionAsync(_form!.Dto.Id, habilitar, _perm!.PolicyAprobar));
+        return habilitar ? "Sede habilitada." : "Sede deshabilitada: ya se puede cambiar la politica.";
+    });
+
+    private async Task AprobarAsync(string acta)
+    {
+        // Se aprueba lo guardado: lo que siga sin guardar en pantalla no puede pasar como aprobado.
+        var (dto, error) = _form!.Armar(SedeSel);
+        if (error is not null || (await Svc.ListarAsync()).FirstOrDefault(p => p.Id == dto.Id) is not { } guardada || !HospitalizacionPolicyDto.MismosValores(dto, guardada))
+        {
+            throw new InvalidOperationException("Lo que ves no es lo guardado (hay cambios sin guardar o alguien la cambio): guarda o vuelve a abrir la sede antes de aprobar.");
+        }
+        await MostrarAsync(await Svc.AprobarAsync(_form!.Dto.Id, acta));   // InvalidOperationException la muestra el modal
+        (_error, _ok) = (null, "Politica aprobada.");
+    }
+
+    private async Task Hacer(Func<Task<string>> accion)
+    {
+        _busy = true;
+        _error = _ok = null;
+        try { _ok = await accion(); }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+        finally { _busy = false; }
+    }
+}

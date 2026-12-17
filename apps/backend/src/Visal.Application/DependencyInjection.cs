@@ -223,6 +223,12 @@ public static class DependencyInjection
         services.AddSingleton<GobiernoClinico.IAmbitoAprobacionRegistry, GobiernoClinico.AmbitoAprobacionRegistry>();
         services.AddAprobacionAmbito(GobiernoClinico.AmbitosAprobacion.TriajeProtocolo, db => db.ProtocolosTriajeVersion);
         services.AddAprobacionAmbito(GobiernoClinico.AmbitosAprobacion.UrgenciasPolicy, db => db.UrgenciasPolicies);
+        // Capa 9. formulario.clinico solo se registra para poder nombrar aprobadores: lo aprueba la politica de hospitalizacion.
+        services.AddAprobacionAmbito(GobiernoClinico.AmbitosAprobacion.HospitalizacionPolicy, db => db.HospitalizacionPolicies);
+        services.AddAprobacionAmbito(GobiernoClinico.AmbitosAprobacion.HospitalizacionChecklistEgreso, db => db.EgresoChecklistVersiones);
+        services.AddSingleton(new GobiernoClinico.AmbitoAprobacion(GobiernoClinico.AmbitosAprobacion.FormularioClinico,
+            (_, _, _) => Task.FromResult<Visal.Domain.GobiernoClinico.IVersionClinicaAprobable?>(null)));
+        services.AddScoped<Hospitalizacion.IHospitalizacionPolicyService, Hospitalizacion.HospitalizacionPolicyService>();
         services.AddScoped<GobiernoClinico.IUsuarioTenantActual, GobiernoClinico.UsuarioTenantActual>();
         services.AddScoped<GobiernoClinico.IAprobacionClinicaService, GobiernoClinico.AprobacionClinicaService>();
         services.AddScoped<GobiernoClinico.IAprobadorClinicoService, GobiernoClinico.AprobadorClinicoService>();

@@ -1,9 +1,8 @@
 namespace Visal.Domain.Hospitalizacion;
 
 /// <summary>
-/// Plazos que el doc 3 todavia no tiene como columna de <c>HospitalizacionPolicy</c> (decision 5 del plan de trabajo,
-/// propuesta aplicada y confirmable). Son los valores por defecto; editarlos por sede necesita una columna por plazo,
-/// que entra en la migracion aparte cuando el usuario la confirme.
+/// Valores por defecto de los cuatro plazos de la decision 5 (aprobada por el usuario el 2026-12-16). El valor que rige es
+/// el de <c>HospitalizacionPolicy</c>, editable por sede.
 /// </summary>
 public static class HospitalizacionPlazos
 {

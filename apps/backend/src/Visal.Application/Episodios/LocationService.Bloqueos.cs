@@ -11,6 +11,8 @@ namespace Visal.Application.Episodios;
 /// </summary>
 public sealed partial class LocationService
 {
+    public const string MsgBloqueoRepetido = "Otro usuario acaba de registrar ese mismo bloqueo. Actualiza la pantalla.";
+
     public async Task<IReadOnlyList<LocationBloqueoDto>> ListarBloqueosAsync(Guid locationId, bool soloVigentes = true, CancellationToken ct = default)
     {
         using var db = dbFactory.Create();
@@ -54,7 +56,7 @@ public sealed partial class LocationService
         var fila = NuevoBloqueo(tenantId, l.Id, cmd.Tipo, cmd.Motivo, cmd.OrigenLocationId, cmd.EpisodioOrigenId, limpieza, cmd.VenceEn);
         db.LocationBloqueos.Add(fila);
         Auditar(db, "location.bloquear", l, anterior, origenSistema, fila.Tipo, cmd.Motivo, tenantId);
-        await EpisodiosDb.GuardarAsync(db, ct);
+        await EpisodiosDb.GuardarAsync(db, ct, MsgBloqueoRepetido);
         return ToDto(fila);
     }
 
@@ -104,16 +106,23 @@ public sealed partial class LocationService
     private (LocationEstado Estado, string? Motivo) Levantar(List<LocationBloqueo> vigentes, IReadOnlyCollection<LocationBloqueo> cerrar,
         bool exigeLimpieza, string? motivo)
     {
-        var limpieza = exigeLimpieza || cerrar.Any(b => b.RequiereLimpieza);
+        var limpieza = Cerrar(cerrar, motivo) || exigeLimpieza;
+        var quedan = vigentes.Except(cerrar).ToList();
+        // La hereda la causa mas reciente, que es la que muestra la pantalla.
+        if (limpieza && quedan.MaxBy(b => b.Desde) is { } reciente) reciente.RequiereLimpieza = true;
+        return LocationBloqueoRegla.AlLevantar(quedan, limpieza);
+    }
+
+    /// <summary>Cierra las causas y dice si alguna dejaba una limpieza pendiente.</summary>
+    private bool Cerrar(IReadOnlyCollection<LocationBloqueo> cerrar, string? motivo)
+    {
         foreach (var b in cerrar)
         {
             b.Hasta = clock.GetUtcNow();
             b.LevantadoPorUsuarioId = tenant.UserId;
             b.LevantadoMotivo = string.IsNullOrWhiteSpace(motivo) ? null : motivo.Trim();
         }
-        var quedan = vigentes.Except(cerrar).ToList();
-        if (limpieza && quedan.Count > 0) quedan[0].RequiereLimpieza = true;
-        return LocationBloqueoRegla.AlLevantar(quedan, limpieza);
+        return cerrar.Any(b => b.RequiereLimpieza);
     }
 
     /// <summary>
@@ -128,9 +137,10 @@ public sealed partial class LocationService
             var tipo = cmd.NuevoEstado == LocationEstado.Mantenimiento ? LocationBloqueoTipo.Mantenimiento : LocationBloqueoTipo.Manual;
             var abiertos = await VigentesAsync(db, l.Id, ct);
             // Pasar de bloqueado a mantenimiento (o al reves) reemplaza la causa del usuario, como siempre.
-            Levantar(abiertos, abiertos.Where(b => b.Tipo is LocationBloqueoTipo.Manual or LocationBloqueoTipo.Mantenimiento).ToList(), false, cmd.Motivo);
+            // La limpieza que debia la causa reemplazada la hereda la nueva.
+            var debeLimpieza = Cerrar(abiertos.Where(b => b.Tipo is LocationBloqueoTipo.Manual or LocationBloqueoTipo.Mantenimiento).ToList(), cmd.Motivo);
             db.LocationBloqueos.Add(NuevoBloqueo(tenantId, l.Id, tipo, cmd.Motivo!, null, null,
-                LocationTransicionValidator.EsOcupable(l.Nivel) && abiertos.Any(b => b.Hasta != null && b.RequiereLimpieza), null));
+                debeLimpieza && LocationTransicionValidator.EsOcupable(l.Nivel), null));
             return (cmd.NuevoEstado, cmd.Motivo);
         }
         if (anterior is not (LocationEstado.Bloqueada or LocationEstado.Mantenimiento)) return (cmd.NuevoEstado, cmd.Motivo);
@@ -141,7 +151,7 @@ public sealed partial class LocationService
         var cerrar = vigentes.Where(b => LocationBloqueoRegla.EsDeSistema(b.Tipo) == aLimpieza).ToList();
         // Ni el usuario quita una causa del sistema ni el sistema quita la de un usuario.
         if (cerrar.Count == 0)
-            throw new InvalidOperationException("El recurso sigue bloqueado: " + vigentes.MaxBy(b => b.Desde)!.Motivo);
+            throw new InvalidOperationException(LocationBloqueoRegla.MensajeSigueBloqueado(vigentes));
         var (estado, motivo) = Levantar(vigentes, cerrar, aLimpieza, cmd.Motivo);
         return (estado, motivo ?? cmd.Motivo);
     }

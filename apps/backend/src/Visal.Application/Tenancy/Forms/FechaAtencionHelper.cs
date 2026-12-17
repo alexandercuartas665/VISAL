@@ -50,7 +50,7 @@ public static class FechaAtencionHelper
                 if (TryParseHeaderFecha(raw!, out var dt))
                 {
                     // Guardia: descarta anios imposibles y fechas futuras (ver abajo).
-                    if (!EnRangoAtencion(dt)) { continue; }
+                    if (!EnRangoAtencion(dt, c.PermiteFechaFutura)) { continue; }
                     // Mas temprana = inicio de la atencion (ver doc del tipo).
                     if (mayor is null || dt < mayor) { mayor = dt; }
                 }
@@ -101,9 +101,9 @@ public static class FechaAtencionHelper
                     // SaveChangesAsync tire InvalidCastException. Normalizamos.
                     if (dt.Offset != TimeSpan.Zero) { dt = dt.ToUniversalTime(); }
                     // Guardia SOLO para la fecha de atencion: descarta anios imposibles
-                    // (typos tipo 0006/2626) y fechas futuras (una atencion no puede ser
-                    // futura). No afecta otros campos de fecha (nacimiento, proxima cita).
-                    if (!EnRangoAtencion(dt)) { continue; }
+                    // (typos tipo 0006/2626) y fechas futuras, salvo que el campo las
+                    // permita (PermiteFechaFutura). No afecta otros campos de fecha (nacimiento, proxima cita).
+                    if (!EnRangoAtencion(dt, n.PermiteFechaFutura)) { continue; }
                     // Mas temprana = inicio de la atencion: en formatos de turno evita
                     // agarrar la entrega (fin) en vez de la recepcion (inicio).
                     if (mayor is null || dt < mayor) { mayor = dt; }
@@ -129,15 +129,25 @@ public static class FechaAtencionHelper
     /// <summary>
     /// Rango valido para una FECHA DE ATENCION: anio >= 1900 (descarta typos imposibles
     /// como 0006/0226/2626) y la fecha no puede ser FUTURA (una atencion no ocurre
-    /// manana). Se evalua en fecha de pared de Bogota. Solo se aplica aqui — a la fecha
+    /// manana) salvo que el campo lo permita. Se evalua en fecha de pared de Bogota. Solo se aplica aqui — a la fecha
     /// de atencion — no a otros campos (nacimiento, proxima cita, vigencias) que pueden
     /// ser muy antiguos o futuros legitimamente.
     /// </summary>
-    private static bool EnRangoAtencion(DateTimeOffset dt)
+    private static bool EnRangoAtencion(DateTimeOffset dt, bool permiteFutura)
     {
         var bog = dt.ToOffset(BogotaOffset);
+        return bog.Year >= 1900 && bog.Date <= FechaMaxima(permiteFutura);
+    }
+
+    /// <summary>
+    /// Ultimo dia valido para una fecha de atencion: hoy en Bogota o, si el campo permite
+    /// fechas futuras, un anio adelante (sigue atajando errores de tecleo como 2626).
+    /// Lo usan el calendario del formulario y el calculo, para que no se contradigan.
+    /// </summary>
+    public static DateTime FechaMaxima(bool permiteFutura)
+    {
         var hoy = DateTimeOffset.UtcNow.ToOffset(BogotaOffset).Date;
-        return bog.Year >= 1900 && bog.Date <= hoy;
+        return permiteFutura ? hoy.AddYears(1) : hoy;
     }
 
     /// <summary>

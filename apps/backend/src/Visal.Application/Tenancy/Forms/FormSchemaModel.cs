@@ -262,6 +262,13 @@ public sealed class FormNode
     public bool IsFechaAtencion { get; set; }
 
     /// <summary>
+    /// Solo con <see cref="IsFechaAtencion"/>: permite una fecha posterior a hoy (tope en
+    /// <see cref="FechaAtencionHelper.FechaMaxima"/>). Default false: maximo hoy. IMP-128.
+    /// </summary>
+    [JsonPropertyName("permiteFechaFutura")]
+    public bool PermiteFechaFutura { get; set; }
+
+    /// <summary>
     /// Si true, el nodo (seccion, campo o bloque de texto) NUNCA aparece en la
     /// impresion — ni en HistoriaDoc, ImprimirPaquete, ImprimirHcsPaciente,
     /// DocumentoImprimible ni ImprimirOrdenesFiltradas. En captura sigue visible
@@ -399,6 +406,24 @@ public sealed class FormHeaderField
     /// </summary>
     [JsonPropertyName("tipo")]
     public string? Tipo { get; set; }
+
+    /// <summary>Permite una fecha posterior a hoy en este campo. Default false: maximo hoy. IMP-128.</summary>
+    [JsonPropertyName("permiteFechaFutura")]
+    public bool PermiteFechaFutura { get; set; }
+
+    /// <summary>Es un campo de fecha del encabezado con tope (todos menos el de nacimiento).</summary>
+    [JsonIgnore]
+    public bool TieneTopeDeFecha
+    {
+        get
+        {
+            var label = Label ?? "";
+            if (label.Contains("nacimiento", StringComparison.OrdinalIgnoreCase)) { return false; }
+            return string.IsNullOrWhiteSpace(Tipo)
+                ? label.Contains("fecha", StringComparison.OrdinalIgnoreCase)
+                : Tipo.Trim() is "fecha" or "fechaHora";
+        }
+    }
 }
 
 /// <summary>Columna de una tabla repetible.</summary>

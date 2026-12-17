@@ -291,6 +291,10 @@
                         </select>
                         <button class="fb-mini fb-mini-danger" title="Quitar" @onclick="() => RemoveHeaderField(c)">&times;</button>
                     </div>
+                    @if (c.TieneTopeDeFecha)
+                    {
+                        <label class="fb-check" title="Apagado: no deja elegir una fecha posterior a hoy. Encendido: deja elegir hasta un a&ntilde;o adelante, y esa fecha puede quedar como fecha de atenci&oacute;n."><input type="checkbox" @bind="c.PermiteFechaFutura" /> Permitir fechas futuras</label>
+                    }
                 }
                 <button class="fb-btn" @onclick="AddHeaderField">+ Campo</button>
 
@@ -617,6 +621,10 @@
                     @if (_selected.FieldType is "date" or "datetime")
                     {
                         <label class="fb-check" title="Al guardar/cerrar la HC, el valor de este campo se copia a HistoriaClinica.FechaAtencion. Se puede marcar en varios campos: el mayor valor no vacio gana."><input type="checkbox" @bind="_selected.IsFechaAtencion" /> &#128197; Es fecha de atencion</label>
+                        @if (_selected.IsFechaAtencion)
+                        {
+                            <label class="fb-check" title="Apagado: no deja elegir una fecha posterior a hoy. Encendido: deja elegir hasta un a&ntilde;o adelante, y esa fecha puede quedar como fecha de atenci&oacute;n."><input type="checkbox" @bind="_selected.PermiteFechaFutura" /> Permitir fechas futuras</label>
+                        }
                     }
 
                     @* Dictado por voz: solo tiene sentido en areas de texto largas.

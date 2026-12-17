@@ -15,7 +15,8 @@ public sealed record HospitalizacionPermisos(bool EsAdmin, bool Configurar, bool
     bool AtenderUrgencias = false, bool VerUrgencias = false,
     bool OperarUbicaciones = false, bool BloquearUbicaciones = false, bool SaltarLimpieza = false,
     bool Trasladar = false, bool CambiarTratante = false, bool PlanCuidado = false, bool Interconsulta = false, bool ResponderInterconsulta = false,
-    bool PermisoSalida = false, bool Alertas = false, bool LevantarAislamiento = false, bool Historias = false)
+    bool PermisoSalida = false, bool Alertas = false, bool LevantarAislamiento = false, bool Historias = false,
+    bool Limpieza = false, bool ConteoFisico = false, bool Codigos = false)
 {
     public const string PermConfigurar = "cfg-hospitalizacion";
     public const string PermPolicyAprobar = "hospitalizacion.policy_aprobar";
@@ -31,6 +32,9 @@ public sealed record HospitalizacionPermisos(bool EsAdmin, bool Configurar, bool
     public const string PermPermisoSalida = "hospitalizacion.permiso_salida";
     public const string PermAlertas = "hospitalizacion.alertas";
     public const string PermLevantarAislamiento = "hospitalizacion.levantar_aislamiento";
+    public const string PermLimpieza = "hospitalizacion.limpieza";
+    public const string PermConteoFisico = "hospitalizacion.conteo_fisico";
+    public const string PermCodigos = "hospitalizacion.codigos";
 
     public static HospitalizacionPermisos Desde(ClaimsPrincipal user)
     {
@@ -50,8 +54,12 @@ public sealed record HospitalizacionPermisos(bool EsAdmin, bool Configurar, bool
             SaltarLimpieza: urgencias.SaltarLimpieza,
             Trasladar: Tiene(PermTrasladar), CambiarTratante: Tiene(PermCambiarTratante), PlanCuidado: Tiene(PermPlanCuidado),
             Interconsulta: Tiene(PermInterconsulta), ResponderInterconsulta: Tiene(PermResponderInterconsulta),
-            PermisoSalida: Tiene(PermPermisoSalida), Alertas: Tiene(PermAlertas), LevantarAislamiento: Tiene(PermLevantarAislamiento), Historias: Tiene("historias"));
+            PermisoSalida: Tiene(PermPermisoSalida), Alertas: Tiene(PermAlertas), LevantarAislamiento: Tiene(PermLevantarAislamiento), Historias: Tiene("historias"),
+            Limpieza: Tiene(PermLimpieza), ConteoFisico: Tiene(PermConteoFisico), Codigos: Tiene(PermCodigos));
     }
+
+    /// <summary>Verifica la limpieza terminada (enfermeria): quien recibe pacientes u opera las ubicaciones.</summary>
+    public bool VerificarLimpieza => Ingresar || OperarUbicaciones;
 
     internal static void Exigir(bool permiso, string accion, string clave)
     {

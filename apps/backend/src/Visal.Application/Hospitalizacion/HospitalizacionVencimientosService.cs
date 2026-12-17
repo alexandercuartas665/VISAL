@@ -16,7 +16,11 @@ namespace Visal.Application.Hospitalizacion;
 /// </summary>
 public interface IHospitalizacionVencimientosService
 {
-    Task<IReadOnlyList<Guid>> ListarUnidadesAsync(CancellationToken ct = default);
+    /// <summary>
+    /// Unidades activas de hospitalizacion de las sedes habilitadas para produccion en su politica. Las sedes en piloto solo
+    /// entran con <paramref name="incluirSedesPiloto"/> (Hospitalizacion:Worker:IncluirSedesPiloto, solo en desarrollo).
+    /// </summary>
+    Task<IReadOnlyList<Guid>> ListarUnidadesAsync(bool incluirSedesPiloto = false, CancellationToken ct = default);
     Task<HospitalizacionVencimientosResultado> ProcesarUnidadAsync(Guid unidadLocationId, CancellationToken ct = default);
 }
 
@@ -36,11 +40,22 @@ public sealed class HospitalizacionVencimientosService(
 {
     private sealed record Contexto(Guid UnidadId, Guid SedeId, bool PrimeraDeLaSede, HospitalizacionPolicyDto Politica, DateTimeOffset Ahora);
 
-    public async Task<IReadOnlyList<Guid>> ListarUnidadesAsync(CancellationToken ct = default)
+    public async Task<IReadOnlyList<Guid>> ListarUnidadesAsync(bool incluirSedesPiloto = false, CancellationToken ct = default)
     {
         using var db = dbFactory.Create();
-        return await db.Locations.AsNoTracking().Where(l => l.Activo && l.Nivel == LocationNivel.Unidad && l.Servicio == LocationServicio.Hospitalizacion)
-            .OrderBy(l => l.Id).Select(l => l.Id).ToListAsync(ct);
+        var unidades = await db.Locations.AsNoTracking().Where(l => l.Activo && l.Nivel == LocationNivel.Unidad && l.Servicio == LocationServicio.Hospitalizacion)
+            .OrderBy(l => l.Id).ToListAsync(ct);
+        if (incluirSedesPiloto) return unidades.Select(u => u.Id).ToList();
+        // O1 (ola 4): una sede en piloto o sin aprobar no recibe avisos ni liberaciones automaticas.
+        var habilitada = new Dictionary<Guid, bool>();
+        var r = new List<Guid>();
+        foreach (var u in unidades)
+        {
+            if (await UrgenciasEpisodioService.SedeDeAsync(db, u, ct) is not Guid sede) continue;
+            if (!habilitada.TryGetValue(sede, out var si)) habilitada[sede] = si = (await politicas.GetAsync(sede, ct)).HabilitadoProduccion;
+            if (si) r.Add(u.Id);
+        }
+        return r;
     }
 
     public async Task<HospitalizacionVencimientosResultado> ProcesarUnidadAsync(Guid unidadLocationId, CancellationToken ct = default)
@@ -87,6 +102,14 @@ public sealed class HospitalizacionVencimientosService(
         creadas += await Paso("contingencia", db => ContingenciaAsync(db, c, ct));
         creadas += await Paso("plan_cuidado", db => PlanCuidadoAsync(db, c, ct));
         creadas += await Paso("traslado", db => TrasladoAsync(db, c, ct));
+        // Limpieza (pasos 4 y 5): la cola es de la sede (camas y boxes), la vigila su primera unidad para no repetir.
+        if (c.PrimeraDeLaSede)
+        {
+            await Paso("limpieza_sin_tarea", db => TareaLimpiezaService.SincronizarAsync(db, tenant, c.SedeId, ct));
+            creadas += await Paso("limpieza_demorada", db => TareaLimpiezaService.DemoradasAsync(db, alertas, c.SedeId, c.Politica.LimpiezaAlertaMin, c.Ahora, ct));
+        }
+        creadas += await Paso("conteo_fisico", async db => await ConteoFisicoService.PendientesAsync(db, alertas,
+            await db.Locations.AsNoTracking().FirstAsync(l => l.Id == c.UnidadId, ct), c.Politica, c.Ahora, ct));
         var escaladas = await Paso("escalamiento", db => EscalarAsync(db, c, ct));
         return new HospitalizacionVencimientosResultado(creadas, liberadas, escaladas, errores, c.Politica.WorkerIntervaloSeg);
     }
@@ -325,6 +348,8 @@ public sealed class HospitalizacionVencimientosService(
                               join e in EnUnidad(db, c, EpisodioEstado.InProgress) on p.EpisodioId equals e.Id
                               where p.Vigente && !p.Anulado && p.OcurridoEn < limite
                               select new { p.Id, e }).ToListAsync(ct);
+        // O3 (ola 4): de permiso no hay valoracion que hacer; el aviso se cierra y vuelve si regresa sin plan nuevo.
+        await CerrarLosQueYaNoAsync(db, c, HospitalizacionAlertaTipos.PlanCuidadoVencido, vencidos.Select(x => x.e.Id), "Ya no aplica", ct);
         var n = 0;
         foreach (var x in vencidos)
         {

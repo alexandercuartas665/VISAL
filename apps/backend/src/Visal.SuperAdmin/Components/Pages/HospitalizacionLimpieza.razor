@@ -1,0 +1,72 @@
+@page "/hospitalizacion/limpieza"
+@attribute [Authorize]
+@attribute [ModuloUrgencias(SoloHospitalizacion = true)]
+@attribute [PermisoMenu("hospitalizacion.limpieza")]
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@using Visal.Application.Hospitalizacion
+@using Visal.Application.Tenancy
+@using Visal.SuperAdmin.Components.Hospitalizacion
+@using Visal.SuperAdmin.Components.Urgencias
+@inject ISucursalService Sucursales
+@inject ITenantContext Tenant
+
+@*
+    Capa 9 ola 5 (doc 4 seccion 5.5, maqueta hospitalizacion-limpieza.html): cola de limpieza de servicios generales.
+    Solo con hospitalizacion.limpieza; muestra camas de hospitalizacion y boxes de Urgencias y Observacion (decision del
+    usuario 2026-12-17). Sin datos del paciente.
+*@
+
+<PageTitle>Limpieza de camas - Visal</PageTitle>
+<UrgenciasEstilos />
+<HospitalizacionEstilos />
+
+<div class="ase-head urg-head">
+    <div>
+        <div class="ase-eyebrow">Operacion Hospitalaria</div>
+        <h1 class="ase-title">Limpieza de camas</h1>
+    </div>
+    @if (_perm is not null && _sedes.Count > 1)
+    {
+        <div class="urg-head-acc">
+            <label class="urg-lbl">Sede
+                <select class="form-select form-select-sm" value="@_sedeId" @onchange="e => _sedeId = Guid.TryParse(e.Value?.ToString(), out var g) ? g : null" data-testid="hos-limp-sede">
+                    @foreach (var s in _sedes) { <option value="@s.Id">@s.Nombre</option> }
+                </select>
+            </label>
+        </div>
+    }
+</div>
+
+@if (_cargando) { <div class="ase-card"><div class="ase-empty">Cargando...</div></div> }
+else if (_perm is null || !(_perm.Limpieza || _perm.VerificarLimpieza))
+{
+    <div class="ase-card"><div class="ase-empty" data-testid="hos-limp-sin-permiso">No tienes el permiso "Hospitalizacion - Limpieza" (hospitalizacion.limpieza). Pidelo al administrador de la entidad.</div></div>
+}
+else if (_sedeId is Guid sede)
+{
+    <div class="ase-card" style="padding:12px">
+        <LimpiezaCola SucursalId="sede" Permisos="_perm" YoId="Tenant.UserId" />
+    </div>
+}
+else { <div class="ase-card"><div class="ase-empty">No hay sedes activas.</div></div> }
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState>? AuthState { get; set; }
+
+    private bool _cargando = true;
+    private HospitalizacionPermisos? _perm;
+    private List<SucursalDto> _sedes = [];
+    private Guid? _sedeId;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            if (AuthState is null) { return; }
+            _perm = HospitalizacionPermisos.Desde((await AuthState).User);
+            _sedes = (await Sucursales.ListAsync(soloActivas: true)).OrderBy(s => s.Nombre, StringComparer.OrdinalIgnoreCase).ToList();
+            _sedeId = _sedes.FirstOrDefault(s => s.Id == Tenant.SucursalId)?.Id ?? _sedes.FirstOrDefault()?.Id;
+        }
+        finally { _cargando = false; }
+    }
+}

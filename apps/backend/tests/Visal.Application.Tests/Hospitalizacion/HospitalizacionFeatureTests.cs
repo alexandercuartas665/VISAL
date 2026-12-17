@@ -51,6 +51,8 @@ public sealed class HospitalizacionFeatureTests
     [InlineData("cfg-aprobadores-clinicos", false, false, false)]
     [InlineData("pacientes", false, false, true)]
     [InlineData("hospitalizacionx", false, false, true)]
+    [InlineData("hospitalizacion-limpieza", true, false, false)]
+    [InlineData("hospitalizacion-limpieza", false, true, true)]
     [InlineData(null, false, false, true)]
     public void Que_claves_se_muestran(string? clave, bool urgencias, bool hospitalizacion, bool esperado) =>
         Assert.Equal(esperado, ModulosHospitalarios.Muestra(new UrgenciasFeature(urgencias), new HospitalizacionFeature(hospitalizacion), clave));

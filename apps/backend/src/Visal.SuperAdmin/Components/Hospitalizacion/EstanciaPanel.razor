@@ -72,7 +72,7 @@
                         <select class="form-select form-select-sm" @bind="_texto" data-testid="hos-est-medico"><option value="">Elige...</option>@foreach (var p in _profesionales.Where(p => p.Id != D.MedicoTratanteProfesionalId)) { <option value="@p.Id">@p.Nombre</option> }</select></label></div>
                     break;
                 case Forma.Servicio:
-                    <div class="urg-grid"><label><span class="urg-req">Servicio tratante</span><input class="form-control form-control-sm" @bind="_texto" maxlength="200" data-testid="hos-est-servicio" /></label></div>
+                    <div class="urg-grid"><label><span class="urg-req">Servicio tratante</span><input class="form-control form-control-sm" @bind="_texto" maxlength="200" data-testid="hos-est-servicio-nombre" /></label></div>
                     break;
                 case Forma.AltaPrevista:
                     <div class="urg-grid"><label>Fecha y hora (vacia = quitarla)<input type="datetime-local" class="form-control form-control-sm" value="@_hora" @onchange="e => _hora = e.Value?.ToString()" data-testid="hos-est-hora" /></label></div>

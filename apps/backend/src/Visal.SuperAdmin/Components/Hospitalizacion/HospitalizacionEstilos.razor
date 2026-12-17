@@ -25,4 +25,19 @@
     .hos-espera { font-variant-numeric: tabular-nums; white-space: nowrap; }
     .hos-acc { display: flex; gap: 5px; flex-wrap: wrap; justify-content: flex-end; }
     .hos-acc .btn { white-space: nowrap; }
+    /* Ola 5: codigo azul (borde que parpadea hasta cerrarlo), cola de limpieza y conteo fisico. */
+    .hos-codigo { border-color: #2563eb; animation: hos-parpadeo 1.2s ease-in-out infinite; }
+    @@keyframes hos-parpadeo { 0%, 100% { box-shadow: 0 0 0 0 rgba(37, 99, 235, .0); } 50% { box-shadow: 0 0 0 3px rgba(37, 99, 235, .55); } }
+    @@media (prefers-reduced-motion: reduce) { .hos-codigo { animation: none; box-shadow: 0 0 0 3px rgba(37, 99, 235, .55); } }
+    .hos-codigo-sel { width: auto; max-width: 220px; }
+    .hos-limp-kpis { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+    .hos-limp-filtros { display: flex; gap: 10px; flex-wrap: wrap; align-items: end; margin-bottom: 10px; }
+    .hos-limp-lista { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 8px; }
+    .hos-limp-fila { background: #fff; border: 1px solid #e2e8f0; border-left: 4px solid #f59e0b; border-radius: 8px; padding: 8px 10px; font-size: 13px; display: flex; flex-direction: column; gap: 3px; }
+    .hos-limp-fila[data-estado="Terminada"], .hos-limp-fila[data-estado="Verificada"] { border-left-color: #22c55e; }
+    .hos-limp-roja { border-left-color: #dc2626; background: #fef2f2; }
+    .hos-limp-h { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    .hos-limp-check { display: flex; flex-direction: column; gap: 4px; border-top: 1px dashed #cbd5e1; padding-top: 6px; margin-top: 4px; }
+    .hos-limp-fila .btn { min-height: 34px; }
+    .hos-conteo-disc { background: #fef2f2; }
 </style>

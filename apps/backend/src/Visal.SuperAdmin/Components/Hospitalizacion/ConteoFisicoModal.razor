@@ -1,0 +1,190 @@
+@using Visal.Application.Hospitalizacion
+@using Visal.SuperAdmin.Components.Urgencias
+@inject IConteoFisicoService Svc
+
+@*
+    Capa 9 ola 5 (doc 4 seccion 5.8, D13, D31): conteo fisico del turno. Enfermeria marca cama por cama lo que ve; al cerrar
+    salen las discrepancias. Se resuelven con la correccion de ubicacion hecha en la ficha del episodio o con una
+    justificacion; "Registrar salida fisica" llega en la ola 6. Solo iniciales del paciente.
+*@
+
+<div class="urg-backdrop" @onclick="() => OnCerrar.InvokeAsync()"></div>
+<div class="urg-modal urg-modal-lg" role="dialog" aria-label="Conteo fisico" data-testid="hos-conteo">
+    <div class="urg-mh">
+        <div><h3>Conteo fisico de camas</h3><small>@UnidadNombre@(_c is null ? "" : " - turno " + _c.Turno + " del " + _c.Fecha.ToString("dd/MM/yyyy"))</small></div>
+        <button class="urg-x" @onclick="() => OnCerrar.InvokeAsync()" aria-label="Cerrar">&times;</button>
+    </div>
+    <div class="urg-mb">
+        @if (_error is not null) { <div class="urg-err" data-testid="hos-conteo-error">@_error</div> }
+        @if (_ok is not null) { <div class="urg-ok" data-testid="hos-conteo-ok">@_ok</div> }
+        @if (_c is null)
+        {
+            @if (_r is null) { <div class="text-muted">Cargando...</div> }
+            else
+            {
+                <div class="urg-grid">
+                    <label>Turno
+                        <select class="form-select form-select-sm" @bind="_turno" data-testid="hos-conteo-turno">
+                            @foreach (var t in _r.Turnos) { <option value="@t">@t@(t == _r.TurnoActual ? " (actual)" : "")@(Hecho(t) ? " - hecho" : "")</option> }
+                        </select>
+                    </label>
+                </div>
+                <div class="hos-acc" style="margin-top:8px"><button class="btn btn-primary btn-sm" disabled="@(_ocupado || string.IsNullOrEmpty(_turno))" @onclick="IniciarAsync" data-testid="hos-conteo-iniciar">Iniciar conteo</button></div>
+                @if (_r.Recientes.Count > 0)
+                {
+                    <div class="urg-sec">
+                        <div class="urg-sec-t">Conteos recientes</div>
+                        @foreach (var x in _r.Recientes)
+                        {
+                            <div class="hos-acc" style="justify-content:space-between" data-testid="hos-conteo-reciente">
+                                <span>@x.Fecha.ToString("dd/MM") turno @x.Turno - @(x.Cerrado ? (x.Discrepancias == 0 ? "sin discrepancias" : $"{x.Discrepancias} discrepancia(s){(x.Resuelto ? ", resueltas" : "")}") : "abierto")</span>
+                                <button class="btn btn-light btn-sm py-0" @onclick="() => _c = x">Ver</button>
+                            </div>
+                        }
+                    </div>
+                }
+            }
+        }
+        else
+        {
+            <div class="text-muted" style="font-size:12px">@(_c.Cerrado ? $"Cerrado {UrgenciasUi.Hora(_c.CerradoEn!.Value)}{(_c.RealizadoPor is null ? "" : " por " + _c.RealizadoPor)}." : $"Marcadas {_c.Items.Count(i => i.Fisico is not null)} de {_c.TotalCamas} camas.")</div>
+            <div style="overflow-x:auto">
+                <table class="table table-sm urg-tbl" data-testid="hos-conteo-tabla">
+                    <thead><tr><th>Cama</th><th>Sistema</th><th>Fisico</th><th>Nota</th>@if (_c.Cerrado) { <th></th> }</tr></thead>
+                    <tbody>
+                        @foreach (var i in _c.Items)
+                        {
+                            <tr class="@(i.Discrepancia && i.Resolucion is null ? "hos-conteo-disc" : "")" data-testid="hos-conteo-item" data-cama="@i.Codigo">
+                                <td><b>@i.Codigo</b>@if (i.Habitacion is not null) { <div class="text-muted" style="font-size:11px">@i.Habitacion</div> }</td>
+                                <td>@(i.EpisodioNumero is null ? "vacia" : $"{i.Paciente} - {i.EpisodioNumero}")</td>
+                                <td>
+                                    @if (_c.Cerrado) { <span>@Texto(i.Fisico)</span> }
+                                    else
+                                    {
+                                        <select class="form-select form-select-sm" value="@(i.Fisico?.ToString() ?? "")" @onchange="e => MarcarAsync(i, e.Value?.ToString(), NotaDe(i))" disabled="@_ocupado" data-testid="hos-conteo-marca">
+                                            <option value="">Sin marcar</option>
+                                            @foreach (var m in Enum.GetValues<ConteoFisicoMarca>()) { <option value="@m">@Texto(m, i.EpisodioNumero is not null)</option> }
+                                        </select>
+                                    }
+                                </td>
+                                <td>
+                                    @if (_c.Cerrado) { <span>@i.Nota</span> }
+                                    else
+                                    {
+                                        <input class="form-control form-control-sm" value="@NotaDe(i)" maxlength="300" disabled="@_ocupado"
+                                               @onchange="e => { _notas[i.LocationId] = e.Value?.ToString(); return i.Fisico is { } f ? MarcarAsync(i, f.ToString(), e.Value?.ToString()) : Task.CompletedTask; }" data-testid="hos-conteo-nota" />
+                                    }
+                                </td>
+                                @if (_c.Cerrado)
+                                {
+                                    <td>
+                                        @if (i.Discrepancia && i.Resolucion is null)
+                                        {
+                                            <div class="hos-acc" style="justify-content:flex-start">
+                                                <button class="btn btn-outline-primary btn-sm py-0" disabled="@_ocupado" @onclick="() => ResolverAsync(i, ConteoFisicoAccion.Correccion)" data-testid="hos-conteo-correccion"
+                                                        title="Primero corrige la ubicacion en la ficha del episodio">Ya se corrigio</button>
+                                                <button class="btn btn-outline-secondary btn-sm py-0" disabled title="Llega en la ola 6">Registrar salida fisica</button>
+                                                <button class="btn btn-outline-secondary btn-sm py-0" disabled="@_ocupado" @onclick="() => _justificando = i.LocationId" data-testid="hos-conteo-justificar">Justificar</button>
+                                            </div>
+                                            @if (_justificando == i.LocationId)
+                                            {
+                                                <div class="hos-acc" style="justify-content:flex-start; margin-top:4px">
+                                                    <input class="form-control form-control-sm" style="max-width:260px" @bind="_justificacion" maxlength="500" placeholder="Que paso con esta cama" data-testid="hos-conteo-justificacion" />
+                                                    <button class="btn btn-primary btn-sm py-0" disabled="@_ocupado" @onclick="() => ResolverAsync(i, ConteoFisicoAccion.Justificar)" data-testid="hos-conteo-confirmar-justificacion">Guardar</button>
+                                                </div>
+                                            }
+                                        }
+                                        else if (i.Resolucion is not null) { <span class="text-muted" data-testid="hos-conteo-resuelta">@i.Resolucion</span> }
+                                        else if (i.Discrepancia is false) { <span class="text-muted">coincide</span> }
+                                    </td>
+                                }
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            @if (_c.Cerrado && _c.Discrepancias > 0)
+            {
+                <div class="@(_c.Resuelto ? "urg-ok" : "urg-aviso")" data-testid="hos-conteo-resumen">@(_c.Resuelto ? "Todas las discrepancias quedaron resueltas." : $"{_c.Discrepancias} discrepancia(s). Para corregir una ubicacion abre la ficha del paciente (pestana Ubicacion) y vuelve a \"Ya se corrigio\".")</div>
+            }
+        }
+    </div>
+    <div class="urg-mf">
+        @if (_c is not null && !_c.Cerrado)
+        {
+            <button class="btn btn-light btn-sm" @onclick="() => OnCerrar.InvokeAsync()">Seguir despues</button>
+            <button class="btn btn-primary btn-sm" disabled="@(_ocupado || _c.Items.Any(i => i.Fisico is null))" @onclick="CerrarConteoAsync" data-testid="hos-conteo-cerrar">Cerrar conteo</button>
+        }
+        else { <button class="btn btn-light btn-sm" @onclick="() => OnCerrar.InvokeAsync()" data-testid="hos-conteo-salir">Cerrar</button> }
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Guid UnidadId { get; set; }
+    [Parameter] public string? UnidadNombre { get; set; }
+    [Parameter, EditorRequired] public HospitalizacionPermisos Permisos { get; set; } = default!;
+    [Parameter] public EventCallback OnCerrar { get; set; }
+    [Parameter] public EventCallback OnCambio { get; set; }
+
+    private ConteoFisicoResumenDto? _r;
+    private ConteoFisicoDto? _c;
+    private string? _turno, _error, _ok, _justificacion;
+    private Guid? _justificando;
+    private bool _ocupado;
+    private readonly Dictionary<Guid, string?> _notas = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _r = await Svc.ResumenAsync(UnidadId, Permisos);
+            _turno = _r.TurnoActual ?? _r.Turnos.FirstOrDefault();
+            // Si el turno actual ya tiene un conteo abierto, se retoma.
+            _c = _r.Recientes.FirstOrDefault(x => x.Fecha == _r.Hoy && x.Turno == _r.TurnoActual && !x.Cerrado);
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+    }
+
+    private bool Hecho(string turno) => _r!.Recientes.Any(x => x.Fecha == _r.Hoy && x.Turno == turno && x.Cerrado);
+
+    private string? NotaDe(ConteoFisicoItemDto i) => _notas.TryGetValue(i.LocationId, out var n) ? n : i.Nota;
+
+    private static string Texto(ConteoFisicoMarca? m, bool ocupadaEnSistema = true) => m switch
+    {
+        ConteoFisicoMarca.Ocupada => ocupadaEnSistema ? "Ocupada por este paciente" : "Ocupada",
+        ConteoFisicoMarca.Vacia => "Vacia",
+        ConteoFisicoMarca.OtroPaciente => "Otro paciente",
+        ConteoFisicoMarca.Desconocido => "No se pudo verificar",
+        _ => "-",
+    };
+
+    private async Task Ejecutar(Func<Task<ConteoFisicoDto>> accion, string? ok)
+    {
+        (_ocupado, _error, _ok) = (true, null, null);
+        try
+        {
+            _c = await accion();
+            _ok = ok;
+            if (ok is not null) { await OnCambio.InvokeAsync(); }
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+        finally { _ocupado = false; }
+    }
+
+    private Task IniciarAsync() => Ejecutar(() => Svc.IniciarAsync(UnidadId, _turno!, Permisos), null);
+
+    private Task MarcarAsync(ConteoFisicoItemDto i, string? valor, string? nota)
+    {
+        if (!Enum.TryParse<ConteoFisicoMarca>(valor, out var m)) { return Task.CompletedTask; }
+        return Ejecutar(() => Svc.RegistrarItemAsync(_c!.Id, i.LocationId, m, UrgenciasUi.Vacio(nota), Permisos), null);
+    }
+
+    private Task CerrarConteoAsync() => Ejecutar(() => Svc.CerrarAsync(_c!.Id, Permisos), "Conteo cerrado.");
+
+    private async Task ResolverAsync(ConteoFisicoItemDto i, ConteoFisicoAccion accion)
+    {
+        await Ejecutar(() => Svc.ResolverDiscrepanciaAsync(new ResolverDiscrepanciaCmd(_c!.Id, i.LocationId, accion, accion == ConteoFisicoAccion.Justificar ? _justificacion : null), Permisos),
+            $"{i.Codigo}: discrepancia resuelta.");
+        if (_error is null) { (_justificando, _justificacion) = (null, null); }
+    }
+}

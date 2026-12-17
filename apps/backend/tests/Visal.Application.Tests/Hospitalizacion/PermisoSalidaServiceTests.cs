@@ -112,7 +112,7 @@ public sealed class PermisoSalidaServiceTests
     {
         var h = await H.CrearAsync(p => p.PermisoSalidaExigeConsentimiento = false);
         var ep = await h.IngresadoAsync("7001", "101A");
-        var p = await h.Permisos.RegistrarSalidaAsync(Cmd(h, ep) with { SalidaEn = h.K.Clock.GetUtcNow().AddHours(1) }, H.Todo);
+        var p = await h.Permisos.RegistrarSalidaAsync(Cmd(h, ep) with { SalidaEn = h.K.Clock.GetUtcNow().AddMinutes(10) }, H.Todo);
 
         Assert.Contains("todavia no ha salido", await ErrorAsync(() => h.Permisos.RegistrarRetornoAsync(new(p.Id), H.Todo)));
         Assert.Equal(PermisoSalidaEstado.Cancelado, (await h.Permisos.CancelarAsync(p.Id, "Ya no va a salir", H.Todo)).Estado);

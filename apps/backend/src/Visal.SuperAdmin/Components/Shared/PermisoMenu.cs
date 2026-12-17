@@ -44,7 +44,7 @@ public static class PermisoMenu
 
     /// <summary>IMP-134: opciones que, ademas de Atencion, puede ver en su menu reducido quien esta vinculado a un profesional.
     /// El permiso del rol se revisa aparte, con la misma regla del menu completo.</summary>
-    public static bool EnMenuProfesional(NavMenuItemDto item) => !item.External && (item.Key is "urgencias" or "hospitalizacion");
+    public static bool EnMenuProfesional(NavMenuItemDto item) => !item.External && (item.Key is "urgencias" or "hospitalizacion" or "hospitalizacion-limpieza");
 
     /// <summary>Clave del catalogo del menu para una ruta (sin "/" inicial ni query); null si la ruta no esta en el menu
     /// o su opcion no se gatea por permiso.</summary>

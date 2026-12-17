@@ -44,18 +44,39 @@ public sealed class HospitalizacionTableroService(
             politica.SolicitudSinCamaAlertaMin, ahora, ct);
         var reservas = cola.Where(s => s.Estado == SolicitudEstado.CamaAsignada && s.CamaAsignadaId != null).ToDictionary(s => s.CamaAsignadaId!.Value);
 
-        var mapa = camas.Select(c =>
+        // Ola 5: tarea de limpieza de cada cama en limpieza y codigos activos de los ocupantes.
+        var inicioDia = HospitalizacionCamas.InicioDelDia(ahora);
+        var tareas = await db.TareasLimpieza.AsNoTracking().Where(t => camaIds.Contains(t.LocationId)
+            && (t.Estado == TareaLimpiezaEstado.Pendiente || t.Estado == TareaLimpiezaEstado.EnCurso || t.Estado == TareaLimpiezaEstado.Terminada
+                || (t.Estado == TareaLimpiezaEstado.Verificada && t.TerminadaEn >= inicioDia))).ToListAsync(ct);
+        var operarios = await UrgenciasNombres.UsuariosAsync(db, tareas.Select(t => t.AsignadaAUsuarioId), ct);
+        var ocupantes = enCama.Select(x => x.Episodio.Id).ToList();
+        var conCodigo = (await db.CodigosActivacion.AsNoTracking().Where(k => k.EpisodioId != null && k.CanceladoEn == null && k.CerradoEn == null
+            && ocupantes.Contains(k.EpisodioId!.Value)).Select(k => k.EpisodioId!.Value).ToListAsync(ct)).ToHashSet();
+        var mapa = new List<(Location? Habitacion, CamaMapaDto Cama)>();
+        foreach (var c in camas)
         {
             var ocupante = porCama.GetValueOrDefault(c.Cama.Id);
-            return (c.Habitacion, Cama: new CamaMapaDto(EpisodiosDb.ToDto(c.Cama), ocupante, reservas.GetValueOrDefault(c.Cama.Id),
-                CamaCompatibilidad.TieneMonitor(c.Cama.AtributosJson), Realce(c.Cama, ocupante), llegan.GetValueOrDefault(c.Cama.Id)));
-        }).ToList();
+            CamaLimpiezaDto? limpieza = null;
+            if (c.Cama.Estado == LocationEstado.Limpieza)
+            {
+                var t = tareas.FirstOrDefault(x => x.LocationId == c.Cama.Id && TareaLimpiezaReglas.EstaAbierta(x.Estado))
+                    ?? TareaLimpiezaService.EsperandoVerificacion(tareas, c.Cama);
+                limpieza = t is null
+                    ? new CamaLimpiezaDto(await TareaLimpiezaService.TipoDeAsync(db, c.Cama, ct), null, null, false)
+                    : new CamaLimpiezaDto(t.Tipo, t.Estado, t.AsignadaAUsuarioId is Guid a ? operarios.GetValueOrDefault(a) : null, t.Estado == TareaLimpiezaEstado.Terminada);
+            }
+            mapa.Add((c.Habitacion, new CamaMapaDto(EpisodiosDb.ToDto(c.Cama), ocupante, reservas.GetValueOrDefault(c.Cama.Id),
+                CamaCompatibilidad.TieneMonitor(c.Cama.AtributosJson), Realce(c.Cama, ocupante), llegan.GetValueOrDefault(c.Cama.Id), limpieza,
+                ocupante is not null && conCodigo.Contains(ocupante.Episodio.Id))));
+        }
+        var p75 = TareaLimpiezaReglas.P75(tareas.Where(t => t.TerminadaEn >= inicioDia).Select(t => (t.TerminadaEn!.Value - t.SolicitadaEn).TotalMinutes));
         var habitaciones = mapa.GroupBy(x => x.Habitacion?.Id)
             .Select(g => new HabitacionMapaDto(g.First().Habitacion is { } h ? EpisodiosDb.ToDto(h) : null, g.Select(x => x.Cama).ToList())).ToList();
 
         var pendientes = cola.Where(s => s.Estado == SolicitudEstado.Pendiente).ToList();
         return new MapaCamasDto(unidad.Id, unidad.Nombre, unidad.Codigo, sedeId, ahora, habitaciones,
-            Contar(mapa.Select(x => x.Cama).ToList(), politica.PermitirContingencia ? politica.MaxContingenciaPorUnidad : 0, pendientes.Count), pendientes,
+            Contar(mapa.Select(x => x.Cama).ToList(), politica.PermitirContingencia ? politica.MaxContingenciaPorUnidad : 0, pendientes.Count) with { LimpiezaP75MinHoy = p75 }, pendientes,
             politica.HabilitadoProduccion, politica.TableroRefrescoSeg, permisos.VerNombre);
     }
 

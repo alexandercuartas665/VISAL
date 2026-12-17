@@ -13,6 +13,8 @@ public static class HospitalizacionAlertaTipos
     public const string DiscrepanciaFisica = "hos.discrepancia_fisica";
     public const string SinEvolucion24h = "hos.sin_evolucion_24h";
     public const string InterconsultaSinRespuesta = "hos.interconsulta_sin_respuesta";
+    /// <summary>Decision del usuario 2026-12-17: aviso a quienes responden interconsultas, al pedirla.</summary>
+    public const string InterconsultaSolicitada = "hos.interconsulta_solicitada";
     public const string AltaPrevistaVencida = "hos.alta_prevista_vencida";
     public const string EpicrisisPendiente = "hos.epicrisis_pendiente";
     public const string ContingenciaActiva = "hos.contingencia_activa";

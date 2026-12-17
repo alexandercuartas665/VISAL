@@ -33,6 +33,24 @@ public static class HospitalizacionHora
             : (fecha.AddDays(-1), turnos[^1].Nombre);
     }
 
+    /// <summary>Turnos de la politica en orden de hora; vacio si el JSON no es valido.</summary>
+    public static IReadOnlyList<(string Nombre, TimeOnly Inicio)> Turnos(string? turnosJson)
+    {
+        if (HospitalizacionPolicyValidator.ValidarTurnos(turnosJson).Count > 0) return [];
+        using var doc = JsonDocument.Parse(turnosJson!);
+        return doc.RootElement.EnumerateArray()
+            .Select(t => (Nombre: t.GetProperty("nombre").GetString()!.Trim(),
+                Inicio: TimeOnly.ParseExact(t.GetProperty("inicio").GetString()!, "HH:mm", CultureInfo.InvariantCulture)))
+            .OrderBy(t => t.Inicio).ToList();
+    }
+
+    /// <summary>Instante (UTC) en que empieza el turno de esa fecha local.</summary>
+    public static DateTimeOffset InicioTurno(DateOnly fecha, TimeOnly inicio)
+    {
+        var local = fecha.ToDateTime(inicio);
+        return new DateTimeOffset(local, Bogota.GetUtcOffset(local)).ToUniversalTime();
+    }
+
     private static TimeZoneInfo Zona()
     {
         try { return TimeZoneInfo.FindSystemTimeZoneById("America/Bogota"); }

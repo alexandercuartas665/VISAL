@@ -37,6 +37,8 @@ internal sealed class HospitalizacionOperacionKit
     public InterconsultaService Interconsultas { get; }
     public PermisoSalidaService Permisos { get; }
     public HospitalizacionVencimientosService Vencimientos { get; }
+    public TareaLimpiezaService Limpieza { get; }
+    public ConteoFisicoService Conteo { get; }
     /// <summary>Urgencias con el gancho de la Capa 9 registrado, como en la aplicacion.</summary>
     public UrgenciasEpisodioService Urgencias { get; }
     public Guid Medico { get; }
@@ -67,6 +69,8 @@ internal sealed class HospitalizacionOperacionKit
         Planes = new PlanCuidadoService(K.Factory, K.Tenant, audit, K.Clock, K.Alertas, Politicas);
         Interconsultas = new InterconsultaService(K.Factory, K.Tenant, audit, K.Clock, K.Episodios, K.Alertas, Politicas);
         Permisos = new PermisoSalidaService(K.Factory, K.Tenant, audit, K.Clock, K.Episodios, K.Ubicaciones, K.Locations, K.Alertas, Politicas);
+        Limpieza = new TareaLimpiezaService(K.Factory, K.Tenant, audit, K.Clock, K.Locations, K.Alertas, Politicas);
+        Conteo = new ConteoFisicoService(K.Factory, K.Tenant, audit, K.Clock, K.Alertas, Politicas);
         Vencimientos = new HospitalizacionVencimientosService(K.Factory, K.Tenant, audit, K.Clock, K.Ubicaciones, K.Locations, K.Alertas, Politicas,
             NullLogger<HospitalizacionVencimientosService>.Instance);
     }
@@ -199,4 +203,11 @@ internal sealed class HospitalizacionOperacionKit
     public void Avanzar(TimeSpan cuanto) => K.Clock.Now += cuanto;
 
     public LocationEstado Estado(string cama) => K.Location(Camas[cama]).Estado;
+
+    /// <summary>Ola 5: la cama queda en limpieza como si su paciente acabara de salir.</summary>
+    public void EnLimpieza(params string[] camas) => Editar(db => db.Locations.Where(l => camas.Contains(l.Codigo)).ToList()
+        .ForEach(l => (l.Estado, l.EstadoDesde) = (LocationEstado.Limpieza, K.Clock.GetUtcNow())));
+
+    /// <summary>Otra persona en la sesion (la verificacion y la concurrencia lo necesitan).</summary>
+    public void ComoUsuario(Guid usuario) => K.Tenant.UserId = usuario;
 }

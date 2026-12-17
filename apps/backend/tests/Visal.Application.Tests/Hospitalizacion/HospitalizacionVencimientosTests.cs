@@ -261,7 +261,8 @@ public sealed class HospitalizacionVencimientosTests
     public async Task Una_alerta_sin_acuse_se_escala_al_rol_de_la_politica()
     {
         var rol = Guid.NewGuid();
-        var h = await H.CrearAsync(p => p.EscalarAlertaARolId = rol);
+        // Sin conteo por turno: su aviso pendiente tambien se escalaria y aqui se cuenta solo el de la solicitud.
+        var h = await H.CrearAsync(p => (p.EscalarAlertaARolId, p.ConteoFisicoPorTurno) = (rol, false));
         h.Editar(db => db.Roles.Add(new Rol { Id = rol, TenantId = h.K.Tenant.TenantId!.Value, Nombre = "Coordinacion", Activo = true }));
         await h.PedirAsync("8001");
         h.Avanzar(TimeSpan.FromMinutes(121));
@@ -285,7 +286,7 @@ public sealed class HospitalizacionVencimientosTests
 
     private sealed class ProcesadorFalso(Guid tenantMalo, List<Guid> procesados) : IHospitalizacionVencimientosService
     {
-        public Task<IReadOnlyList<Guid>> ListarUnidadesAsync(CancellationToken ct = default) => TenantAmbient.TenantId == tenantMalo
+        public Task<IReadOnlyList<Guid>> ListarUnidadesAsync(bool incluirSedesPiloto = false, CancellationToken ct = default) => TenantAmbient.TenantId == tenantMalo
             ? throw new InvalidOperationException("falla simulada") : Task.FromResult<IReadOnlyList<Guid>>([TenantAmbient.TenantId!.Value]);
 
         public Task<HospitalizacionVencimientosResultado> ProcesarUnidadAsync(Guid unidadLocationId, CancellationToken ct = default)

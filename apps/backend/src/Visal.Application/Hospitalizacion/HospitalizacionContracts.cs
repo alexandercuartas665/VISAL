@@ -76,10 +76,15 @@ public sealed record HabitacionMapaDto(LocationDto? Habitacion, IReadOnlyList<Ca
 /// <param name="Reserva">Solicitud que tiene reservada la cama.</param>
 /// <param name="Llega">Paciente que viene en traslado a esta cama; sigue en la suya hasta que lo reciban.</param>
 /// <param name="NivelRealce">1 aislamiento, 2 estancia prolongada o riesgo, 4 contingencia ocupada, 0 ninguno. El 3 (alta medica) llega con el egreso.</param>
+/// <param name="Limpieza">Ola 5: la tarea de la cama en limpieza (sin datos del paciente).</param>
+/// <param name="CodigoAzul">Ola 5: el ocupante tiene un codigo activo (la cama parpadea).</param>
 public sealed record CamaMapaDto(LocationDto Cama, HospitalizacionEpisodioDto? Ocupante, SolicitudIngresoDto? Reserva, bool TieneMonitor, int NivelRealce,
-    HospitalizacionEpisodioDto? Llega = null);
+    HospitalizacionEpisodioDto? Llega = null, CamaLimpiezaDto? Limpieza = null, bool CodigoAzul = false);
+
+/// <param name="Estado">null = en limpieza y nadie la ha tomado.</param>
+public sealed record CamaLimpiezaDto(TareaLimpiezaTipo Tipo, TareaLimpiezaEstado? Estado, string? Operario, bool EsperaVerificacion);
 
 public sealed record MapaCamasContadoresDto(int Disponibles, int Ocupadas, int Reservadas, int Limpieza, int Aislamiento, int Bloqueadas, int Mantenimiento,
-    int ContingenciaEnUso, int ContingenciaMax, int SolicitudesPendientes, int CapacidadActiva, decimal OcupacionPct);
+    int ContingenciaEnUso, int ContingenciaMax, int SolicitudesPendientes, int CapacidadActiva, decimal OcupacionPct, int? LimpiezaP75MinHoy = null);
 
 public sealed record UnidadResumenDto(Guid UnidadLocationId, string Nombre, string? Codigo, int Ocupadas, int CapacidadActiva, int Disponibles, int SolicitudesPendientes);

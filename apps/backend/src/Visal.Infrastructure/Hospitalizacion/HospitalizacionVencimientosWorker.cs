@@ -25,6 +25,8 @@ public sealed class HospitalizacionVencimientosWorker(
 {
     public const string ClaveHabilitado = "Hospitalizacion:Worker:Habilitado";
     public const string ClaveCicloSeg = "Hospitalizacion:Worker:CicloSeg";
+    /// <summary>Procesa tambien las sedes en piloto (sin HabilitadoProduccion). Solo en desarrollo.</summary>
+    public const string ClaveIncluirSedesPiloto = "Hospitalizacion:Worker:IncluirSedesPiloto";
 
     private readonly SemaphoreSlim _tick = new(1, 1);
     private readonly Dictionary<Guid, DateTimeOffset> _proxima = new();
@@ -89,7 +91,7 @@ public sealed class HospitalizacionVencimientosWorker(
         using var _ = TenantAmbient.Scope(tenantId, null, null);
         IReadOnlyList<Guid> unidades;
         using (var scope = scopeFactory.CreateScope())
-            unidades = await scope.ServiceProvider.GetRequiredService<IHospitalizacionVencimientosService>().ListarUnidadesAsync(ct);
+            unidades = await scope.ServiceProvider.GetRequiredService<IHospitalizacionVencimientosService>().ListarUnidadesAsync(config.GetValue(ClaveIncluirSedesPiloto, false), ct);
         var ahora = clock.GetUtcNow();
         var n = 0;
         foreach (var unidad in unidades)

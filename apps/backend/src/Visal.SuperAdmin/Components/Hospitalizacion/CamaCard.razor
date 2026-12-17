@@ -1,11 +1,12 @@
 @using Visal.Application.Hospitalizacion
 @using Visal.Domain.Entities
 @using Visal.Domain.Episodios
+@using Visal.Domain.Hospitalizacion
 @using Visal.SuperAdmin.Components.Urgencias
 
 @* Capa 9 Ola 3 (wireframe C0): una cama. No llama servicios: todo llega del padre. *@
 
-<button type="button" class="hos-cama @Clase" @onclick="() => OnClick.InvokeAsync(Cama)" title="@Cama.Cama.EstadoMotivo" data-testid="hos-cama" data-cama="@Cama.Cama.Codigo"
+<button type="button" class="hos-cama @Clase" @onclick="() => OnClick.InvokeAsync(Cama)" title="@Cama.Cama.EstadoMotivo" data-testid="hos-cama" data-cama="@Cama.Cama.Codigo" data-codigo="@(Cama.CodigoAzul ? "azul" : null)"
         data-estado="@Cama.Cama.Estado">
     <span class="hos-cama-h">
         <span>@HospitalizacionUi.Cama(Cama.Cama) @HospitalizacionUi.Simbolo(Cama.Cama.Estado)</span>
@@ -48,6 +49,11 @@
         </span>
         @if (o.Plan?.Resumen is { } res) { <span class="text-muted" data-testid="hos-cama-plan">@res</span> }
     }
+    else if (Cama.Limpieza is { } l)
+    {
+        <span data-testid="hos-cama-limpieza">@TareaLimpiezaReglas.Texto(l.Tipo)</span>
+        <span class="text-muted">@(l.EsperaVerificacion ? "terminada, falta verificar" : l.Estado is { } st ? TareaLimpiezaReglas.Texto(st).ToLowerInvariant() : "sin tomar")@(l.Operario is null ? "" : " - " + l.Operario) - hace @UrgenciasUi.Transcurrido(Cama.Cama.EstadoDesde, Ahora)</span>
+    }
     else if (Cama.Cama.Estado != LocationEstado.Disponible)
     {
         <span class="text-muted">hace @UrgenciasUi.Transcurrido(Cama.Cama.EstadoDesde, Ahora)@(string.IsNullOrWhiteSpace(Cama.Cama.EstadoMotivo) ? "" : " - " + Cama.Cama.EstadoMotivo)</span>
@@ -67,5 +73,6 @@
     [Parameter] public DateTimeOffset Ahora { get; set; }
     [Parameter] public EventCallback<CamaMapaDto> OnClick { get; set; }
 
-    private string Clase => Cama.NivelRealce > 0 ? "hos-n" + Cama.NivelRealce : Cama.Cama.Estado == LocationEstado.Disponible ? "hos-libre" : "";
+    private string Clase => (Cama.CodigoAzul ? "hos-codigo " : "") + ClaseNivel;
+    private string ClaseNivel => Cama.NivelRealce > 0 ? "hos-n" + Cama.NivelRealce : Cama.Cama.Estado == LocationEstado.Disponible ? "hos-libre" : "";
 }

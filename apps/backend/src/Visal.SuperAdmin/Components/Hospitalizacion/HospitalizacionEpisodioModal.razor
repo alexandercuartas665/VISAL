@@ -48,6 +48,10 @@
             <button class="urg-tab @(_tab == "permisos" ? "sel" : "")" @onclick='() => Ir("permisos")' data-testid="hos-ep-tab-permisos">Permisos de salida</button>
             <button class="urg-tab @(_tab == "alertas" ? "sel" : "")" @onclick='() => Ir("alertas")' data-testid="hos-ep-tab-alertas">Alertas @if (_d.AlertasAbiertas > 0) { <span class="urg-badge">@_d.AlertasAbiertas</span> }</button>
         }
+        @if (_d?.Ingreso is not null && Permisos.Codigos)
+        {
+            <button class="urg-tab @(_tab == TabCodigo ? "sel" : "")" @onclick="() => _tab = TabCodigo" data-testid="hos-ep-tab-codigo">Codigo azul</button>
+        }
     </div>
     <div class="urg-mb">
         @if (_error is not null) { <div class="ase-alert" data-testid="hos-ep-error">@_error</div> }
@@ -57,6 +61,7 @@
         else if (_tab == "historia") { <HistoriaPanel D="_d" Permisos="Permisos" OnAbrir="h => _hc = h" /> }
         else if (_tab == "interconsultas") { <InterconsultasPanel D="_d" Permisos="Permisos" ProfesionalId="ProfesionalId" OnHecho="HijoAsync" /> }
         else if (_tab == "permisos") { <PermisosSalidaPanel D="_d" Permisos="Permisos" ProfesionalId="ProfesionalId" OnHecho="HijoAsync" /> }
+        else if (_tab == TabCodigo && _d.Ingreso is not null) { <CodigoAzulPanel D="_d" Permisos="Permisos" OnHecho="HijoAsync" /> }
         else if (_tab == "alertas") { <UrgenciasAlertasEpisodio EpisodioId="_d.Episodio.Id" Permisos="HospitalizacionUi.DeAlertas(Permisos)" OnCambio="@(() => HijoAsync("Alerta acusada."))" /> }
         else if (_tab == "ubicacion")
         {
@@ -185,6 +190,9 @@
     [Parameter, EditorRequired] public HospitalizacionPermisos Permisos { get; set; } = default!;
     [Parameter] public Guid? ProfesionalId { get; set; }
     [Parameter] public EventCallback OnCerrar { get; set; }
+    /// <summary>Ola 5: pestana con la que abre (el selector de codigo azul del mapa abre en TabCodigo).</summary>
+    [Parameter] public string? TabInicial { get; set; }
+    public const string TabCodigo = "codigo";
     [Parameter] public EventCallback OnCambio { get; set; }
     /// <summary>El ingreso se anulo; trae el mensaje para la pagina.</summary>
     [Parameter] public EventCallback<string> OnAnulado { get; set; }
@@ -211,7 +219,7 @@
     {
         if (_cargado == EpisodioId) { return; }
         _cargado = EpisodioId;
-        (_tab, _datos, _error, _ok, _hc) = ("resumen", null, null, null, null);
+        (_tab, _datos, _error, _ok, _hc) = (TabInicial == TabCodigo && Permisos.Codigos ? TabCodigo : "resumen", null, null, null, null);
         try
         {
             _d = await Svc.GetAsync(EpisodioId, Permisos);

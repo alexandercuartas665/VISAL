@@ -49,6 +49,7 @@ public sealed class PermisoSalidaService(IApplicationDbContextFactory dbFactory,
     IHospitalizacionPolicyService politicas) : IPermisoSalidaService
 {
     public const string MsgEvaluacionPendiente = "Falta la evaluacion de Psiquiatria; mientras este pendiente no se autoriza el permiso de salida.";
+    public const int MinutosAntesDeSalir = 15;
     private const string MsgElegirCama = "La cama se libero durante el permiso: elige la cama a la que regresa.";
 
     public async Task<PermisoSalidaDto> RegistrarSalidaAsync(RegistrarPermisoCmd cmd, HospitalizacionPermisos permisos, CancellationToken ct = default)
@@ -73,7 +74,9 @@ public sealed class PermisoSalidaService(IApplicationDbContextFactory dbFactory,
         var salida = cmd.SalidaEn?.ToUniversalTime() ?? ahora;
         var regreso = cmd.RetornoEsperadoEn.ToUniversalTime();
         if (salida < await EstanciaDb.IngresoEnAsync(db, e, ct)) throw new InvalidOperationException("La salida no puede ser anterior al ingreso.");
-        if (salida > ahora.AddHours(politica.PermisoSalidaMaxHoras)) throw new InvalidOperationException("Registra el permiso cuando falte menos para la salida.");
+        // O6 (ola 4): el permiso pone al paciente de permiso de inmediato; se registra cuando va a salir, no antes.
+        if (salida > ahora.AddMinutes(MinutosAntesDeSalir))
+            throw new InvalidOperationException($"Registra el permiso cuando el paciente vaya a salir (maximo {MinutosAntesDeSalir} minutos antes).");
         if (regreso <= salida || regreso <= ahora) throw new InvalidOperationException("La hora de regreso debe ser posterior a la salida y a la hora actual.");
         if (regreso > salida.AddHours(politica.PermisoSalidaMaxHoras))
             throw new InvalidOperationException($"El permiso admite maximo {politica.PermisoSalidaMaxHoras} horas.");

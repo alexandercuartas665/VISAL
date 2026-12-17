@@ -1,0 +1,260 @@
+@using Visal.Application.Hospitalizacion
+@using Visal.Domain.Entities
+@using Visal.Domain.Hospitalizacion
+@using Visal.SuperAdmin.Components.Urgencias
+@implements IDisposable
+@inject ITareaLimpiezaService Svc
+
+@*
+    Capa 9 ola 5 (doc 4 seccion 5.5, maqueta hospitalizacion-limpieza.html): cola de limpieza por cama. La misma vista en la
+    pagina /hospitalizacion/limpieza (todas las unidades, selector propio, pensada para celular) y en la pestana Limpieza del
+    mapa (solo la unidad elegida). Nunca muestra paciente, numero de episodio ni diagnostico. Se relee cada 30 segundos.
+*@
+
+<div data-testid="hos-limp">
+    @if (_cola is { } k)
+    {
+        <div class="hos-limp-kpis">
+            <span class="hos-kpi" data-testid="hos-limp-p75"><b>@(k.P75HoyMin is int p ? p + " min" : "-")</b>p75 de limpieza hoy (objetivo @k.ObjetivoMin)</span>
+            <span class="hos-kpi" data-testid="hos-limp-pendientes"><b>@k.Pendientes</b>pendientes@(k.Vencidas > 0 ? $" ({k.Vencidas} vencida{(k.Vencidas == 1 ? "" : "s")})" : "")</span>
+            <span class="hos-kpi"><b>@k.EnCurso</b>en curso</span>
+            <span class="hos-kpi"><b>@k.TerminadasHoy</b>terminadas hoy</span>
+        </div>
+    }
+    <div class="hos-limp-filtros">
+        @if (UnidadId is null && _unidades.Count > 1)
+        {
+            <label class="urg-lbl">Unidad
+                <select class="form-select form-select-sm" value="@(_unidad?.ToString() ?? "")" @onchange="CambiarUnidadAsync" data-testid="hos-limp-unidad">
+                    <option value="">Todas</option>
+                    @foreach (var u in _unidades) { <option value="@u.Id">@u.Nombre</option> }
+                </select>
+            </label>
+        }
+        <label class="urg-check"><input type="checkbox" checked="@_terminadas" @onchange="CambiarTerminadasAsync" data-testid="hos-limp-terminadas" /> Ver las terminadas hoy</label>
+        <button class="btn btn-outline-secondary btn-sm" @onclick="CargarAsync" data-testid="hos-limp-actualizar">Actualizar</button>
+    </div>
+    @if (_error is not null) { <div class="urg-err" data-testid="hos-limp-error">@_error</div> }
+    @if (_ok is not null) { <div class="urg-ok" data-testid="hos-limp-ok">@_ok</div> }
+
+    @if (_cola is null) { <div class="text-muted">Cargando...</div> }
+    else if (_cola.Filas.Count == 0) { <div class="ase-empty" data-testid="hos-limp-vacia">No hay camas en limpieza.</div> }
+    else
+    {
+        <div class="hos-limp-lista">
+            @foreach (var f in _cola.Filas)
+            {
+                var min = (int)(_cola.GeneradoEn - f.SolicitadaEn).TotalMinutes;
+                var abierta = TareaLimpiezaReglas.EstaAbierta(f.Estado);
+                var vencida = abierta && min > _cola.ObjetivoMin;
+                <div class="hos-limp-fila @(abierta && min > _cola.AlertaMin ? "hos-limp-roja" : "")" data-testid="hos-limp-fila" data-cama="@f.Cama" data-estado="@f.Estado">
+                    <div class="hos-limp-h">
+                        <b>@f.Cama</b>
+                        <span class="urg-chip" data-testid="hos-limp-estado">@TareaLimpiezaReglas.Texto(f.Estado)</span>
+                        @if (vencida) { <span class="urg-chip urg-chip-alerta" data-testid="hos-limp-vencida">Vencida</span> }
+                    </div>
+                    <div class="text-muted">@(f.Habitacion is null ? "" : f.Habitacion + " - ")@f.Unidad</div>
+                    <div>@TareaLimpiezaReglas.Texto(f.Tipo)</div>
+                    <div class="text-muted" style="font-size:12px">
+                        @if (abierta) { <span>solicitada hace @UrgenciasUi.Transcurrido(f.SolicitadaEn, _cola.GeneradoEn)</span> }
+                        else if (f.TerminadaEn is { } t) { <span>terminada @UrgenciasUi.Hora(t)@(f.TerminadaPor is null ? "" : " por " + f.TerminadaPor)</span> }
+                        @if (f.EsperaVerificacion) { <span> - pendiente de verificacion de enfermeria</span> }
+                        <span> - operario: @(f.Operario ?? "-")</span>
+                    </div>
+                    @if (_terminando == f.LocationId)
+                    {
+                        <div class="hos-limp-check" data-testid="hos-limp-checklist">
+                            @foreach (var i in f.Lista)
+                            {
+                                <label class="urg-check"><input type="checkbox" checked="@_marcadas.Contains(i.Clave)" @onchange="e => Marcar(i.Clave, e)" data-testid="hos-limp-item" data-clave="@i.Clave" />
+                                    @i.Etiqueta @if (i.Obligatorio) { <span class="urg-req"></span> }</label>
+                            }
+                            <label class="urg-campo">Observacion
+                                <input class="form-control form-control-sm" @bind="_observacion" maxlength="2000" data-testid="hos-limp-obs" /></label>
+                            <label class="urg-check"><input type="checkbox" @bind="_tarde" data-testid="hos-limp-tarde" /> Termino antes y lo registro tarde</label>
+                            @if (_tarde)
+                            {
+                                <div class="urg-grid">
+                                    <label>Hora en que termino
+                                        <input type="datetime-local" class="form-control form-control-sm" value="@_horaReal" @onchange="e => _horaReal = e.Value?.ToString()" data-testid="hos-limp-hora" /></label>
+                                    <label>Por que se registra tarde
+                                        <input class="form-control form-control-sm" @bind="_motivoTarde" maxlength="500" data-testid="hos-limp-motivo-tarde" /></label>
+                                </div>
+                            }
+                            <div class="hos-acc">
+                                <button class="btn btn-light btn-sm" @onclick="() => _terminando = null">Cancelar</button>
+                                <button class="btn btn-primary btn-sm" disabled="@_ocupado" @onclick="() => TerminarAsync(f)" data-testid="hos-limp-confirmar">Confirmar</button>
+                            </div>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="hos-acc">
+                            @if (abierta && f.OperarioId is null && Permisos.Limpieza)
+                            {
+                                <button class="btn btn-outline-primary btn-sm" disabled="@_ocupado" @onclick="() => TomarAsync(f)" data-testid="hos-limp-tomar">Tomar</button>
+                            }
+                            @if (f.Estado == TareaLimpiezaEstado.Pendiente && Permisos.Limpieza && (f.OperarioId is null || f.OperarioId == YoId))
+                            {
+                                <button class="btn btn-outline-primary btn-sm" disabled="@_ocupado" @onclick="() => IniciarAsync(f)" data-testid="hos-limp-iniciar">Iniciar</button>
+                            }
+                            @if (abierta && (Permisos.Limpieza || Permisos.OperarUbicaciones) && (f.OperarioId is null || f.OperarioId == YoId))
+                            {
+                                <button class="btn btn-primary btn-sm" disabled="@_ocupado" @onclick="() => AbrirTerminar(f)" data-testid="hos-limp-terminar">Terminar</button>
+                            }
+                            @if (f.EsperaVerificacion && Permisos.VerificarLimpieza && f.Id is Guid id)
+                            {
+                                <button class="btn btn-primary btn-sm" disabled="@_ocupado" @onclick="() => VerificarAsync(f, id)" data-testid="hos-limp-verificar">Verificar (enfermeria)</button>
+                            }
+                            @if (abierta && Permisos.BloquearUbicaciones)
+                            {
+                                <button class="btn btn-outline-secondary btn-sm" disabled="@_ocupado" @onclick="() => AbrirCancelar(f)" data-testid="hos-limp-suspender">Mantenimiento o bloqueo</button>
+                            }
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+    }
+    <div class="text-muted" style="font-size:12px; margin-top:8px">Esta vista nunca muestra paciente, numero de episodio ni diagnostico.</div>
+</div>
+
+@if (_cancelar is { } fc)
+{
+    <div class="urg-backdrop urg-backdrop-sm"></div>
+    <div class="urg-modal urg-modal-sm" role="dialog" data-testid="hos-limp-modal-suspender">
+        <div class="urg-mh"><div><h3>Suspender la limpieza de @fc.Cama</h3><small>La limpieza queda pendiente para cuando la cama se libere.</small></div>
+            <button class="urg-x" @onclick="() => _cancelar = null">&times;</button></div>
+        <div class="urg-mb">
+            <label class="urg-campo">La cama pasa a
+                <select class="form-select form-select-sm" @bind="_pasarA" data-testid="hos-limp-pasar-a">
+                    <option value="@LocationEstado.Mantenimiento">Mantenimiento</option>
+                    <option value="@LocationEstado.Bloqueada">Bloqueada</option>
+                </select></label>
+            <label class="urg-campo"><span class="urg-req">Motivo</span>
+                <input class="form-control form-control-sm" @bind="_motivo" maxlength="500" data-testid="hos-limp-motivo" /></label>
+            @if (_errorModal is not null) { <div class="urg-err">@_errorModal</div> }
+        </div>
+        <div class="urg-mf">
+            <button class="btn btn-light btn-sm" @onclick="() => _cancelar = null">Volver</button>
+            <button class="btn btn-primary btn-sm" disabled="@_ocupado" @onclick="CancelarAsync" data-testid="hos-limp-confirmar-suspender">Confirmar</button>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public Guid SucursalId { get; set; }
+    /// <summary>null = todas las unidades de la sede, con selector propio.</summary>
+    [Parameter] public Guid? UnidadId { get; set; }
+    [Parameter, EditorRequired] public HospitalizacionPermisos Permisos { get; set; } = default!;
+    [Parameter] public Guid? YoId { get; set; }
+    [Parameter] public int Version { get; set; }
+    [Parameter] public EventCallback OnCambio { get; set; }
+
+    private LimpiezaColaDto? _cola;
+    private IReadOnlyList<LimpiezaUnidadDto> _unidades = [];
+    private Guid? _unidad;
+    private bool _terminadas, _ocupado, _tarde;
+    private string? _error, _ok, _errorModal, _observacion, _horaReal, _motivoTarde, _motivo;
+    private Guid? _terminando;
+    private HashSet<string> _marcadas = [];
+    private TareaLimpiezaDto? _cancelar;
+    private LocationEstado _pasarA = LocationEstado.Mantenimiento;
+    private (Guid, Guid?, int) _cargadoDe;
+    private Timer? _timer;
+    private bool _dispuesto;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var marca = (SucursalId, UnidadId, Version);
+        if (marca == _cargadoDe) { return; }
+        if (_cargadoDe.Item1 != SucursalId) { _unidad = null; _unidades = []; }
+        _cargadoDe = marca;
+        try
+        {
+            if (UnidadId is null && _unidades.Count == 0) { _unidades = await Svc.ListarUnidadesAsync(SucursalId, Permisos); }
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+        await CargarAsync();
+        _timer ??= new Timer(_ => _ = InvokeAsync(async () => { if (_dispuesto || _terminando is not null || _cancelar is not null) { return; } await CargarAsync(); StateHasChanged(); }),
+            null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
+    }
+
+    private async Task CargarAsync()
+    {
+        try { _cola = await Svc.ListarColaAsync(SucursalId, UnidadId ?? _unidad, _terminadas, Permisos); }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+    }
+
+    private Task CambiarUnidadAsync(ChangeEventArgs e)
+    {
+        _unidad = Guid.TryParse(e.Value?.ToString(), out var g) ? g : null;
+        return CargarAsync();
+    }
+
+    private Task CambiarTerminadasAsync(ChangeEventArgs e)
+    {
+        _terminadas = e.Value is true || string.Equals(e.Value?.ToString(), "true", StringComparison.OrdinalIgnoreCase);
+        return CargarAsync();
+    }
+
+    private void Marcar(string clave, ChangeEventArgs e)
+    {
+        if (e.Value is true || string.Equals(e.Value?.ToString(), "true", StringComparison.OrdinalIgnoreCase)) { _marcadas.Add(clave); } else { _marcadas.Remove(clave); }
+    }
+
+    private void AbrirTerminar(TareaLimpiezaDto f) =>
+        (_terminando, _marcadas, _observacion, _tarde, _horaReal, _motivoTarde, _error, _ok) = (f.LocationId, [], null, false, null, null, null, null);
+
+    private void AbrirCancelar(TareaLimpiezaDto f) => (_cancelar, _pasarA, _motivo, _errorModal) = (f, LocationEstado.Mantenimiento, null, null);
+
+    private async Task Ejecutar(Func<Task> accion, string? ok)
+    {
+        (_ocupado, _error, _ok) = (true, null, null);
+        try
+        {
+            await accion();
+            _ok = ok ?? _ok;
+            await CargarAsync();
+            await OnCambio.InvokeAsync();
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; await CargarAsync(); }
+        finally { _ocupado = false; }
+    }
+
+    private Task TomarAsync(TareaLimpiezaDto f) => Ejecutar(() => Svc.TomarAsync(f.LocationId, Permisos), $"{f.Cama}: la tomaste.");
+
+    private Task IniciarAsync(TareaLimpiezaDto f) => Ejecutar(() => Svc.IniciarAsync(f.LocationId, Permisos), $"{f.Cama}: limpieza iniciada.");
+
+    private Task VerificarAsync(TareaLimpiezaDto f, Guid id) => Ejecutar(() => Svc.VerificarAsync(id, Permisos), $"{f.Cama}: verificada, la cama quedo disponible.");
+
+    private Task TerminarAsync(TareaLimpiezaDto f) => Ejecutar(async () =>
+    {
+        var hora = _tarde ? UrgenciasUi.DeInput(_horaReal) ?? throw new InvalidOperationException("Indica la hora en que termino.") : (DateTimeOffset?)null;
+        var r = await Svc.TerminarAsync(new TerminarLimpiezaCmd(f.LocationId, _marcadas.ToList(), _observacion, hora, _tarde ? _motivoTarde : null), Permisos);
+        _terminando = null;
+        _ok = r.EsperaVerificacion ? $"{f.Cama}: limpieza terminada; falta la verificacion de enfermeria." : $"{f.Cama}: limpieza terminada, la cama quedo disponible.";
+    }, null);
+
+    private async Task CancelarAsync()
+    {
+        if (_cancelar is not { } f) { return; }
+        (_ocupado, _errorModal) = (true, null);
+        try
+        {
+            await Svc.CancelarAsync(new CancelarLimpiezaCmd(f.LocationId, _pasarA, _motivo ?? ""), Permisos);
+            _ok = $"{f.Cama} paso a {(_pasarA == LocationEstado.Mantenimiento ? "mantenimiento" : "bloqueada")}; la limpieza queda pendiente.";
+            _cancelar = null;
+            await CargarAsync();
+            await OnCambio.InvokeAsync();
+        }
+        catch (InvalidOperationException ex) { _errorModal = ex.Message; }
+        finally { _ocupado = false; }
+    }
+
+    public void Dispose()
+    {
+        _dispuesto = true;
+        _timer?.Dispose();
+    }
+}

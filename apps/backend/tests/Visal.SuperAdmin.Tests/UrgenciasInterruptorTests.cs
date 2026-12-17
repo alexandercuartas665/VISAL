@@ -14,7 +14,8 @@ namespace Visal.SuperAdmin.Tests;
 /// </summary>
 public sealed class UrgenciasInterruptorTests(SuperAdminFactory fx) : IClassFixture<SuperAdminFactory>
 {
-    private static readonly string[] RutasMarcadas = ["/urgencias", "/config/urgencias", "/config/ubicaciones", "/config/aprobadores-clinicos", "/config/hospitalizacion", "/hospitalizacion"];
+    private static readonly string[] RutasMarcadas = ["/urgencias", "/config/urgencias", "/config/ubicaciones", "/config/aprobadores-clinicos", "/config/hospitalizacion", "/hospitalizacion",
+        "/hospitalizacion/limpieza"];
 
     private async Task<int> AuditoriasAsync(Guid tenantId)
     {
@@ -97,6 +98,7 @@ public sealed class UrgenciasInterruptorTests(SuperAdminFactory fx) : IClassFixt
     [Theory]
     [InlineData(typeof(Visal.SuperAdmin.Components.Pages.CfgHospitalizacion))]
     [InlineData(typeof(Visal.SuperAdmin.Components.Pages.Hospitalizacion))]
+    [InlineData(typeof(Visal.SuperAdmin.Components.Pages.HospitalizacionLimpieza))]
     public void Con_urgencias_encendida_hospitalizacion_sigue_cerrada(Type pagina)
     {
         Assert.True(ModuloUrgenciasAttribute.Apagada(pagina, urgencias: true, hospitalizacion: false));

@@ -284,7 +284,10 @@ public sealed class HospitalizacionEstanciaServiceTests
         Assert.DoesNotContain("\"egreso\"", e.DatosExtraJson ?? "");
         Assert.False(h.Leer(db => db.EpisodioUbicaciones.Any(u => u.EpisodioId == urg && u.Hasta == null)));
         Assert.Equal(h.Medico, h.Leer(db => db.EpisodioParticipantes.Single(p => p.EpisodioId == urg && p.Rol == ParticipanteRol.MedicoTratante && p.Hasta == null).ProfesionalId));
-        Assert.Equal(AlertaSeveridad.Critica, Assert.Single(h.Alertas(UrgenciasAlertaTipos.IngresoAnulado)).Severidad);
+        var aviso = Assert.Single(h.Alertas(UrgenciasAlertaTipos.IngresoAnulado));
+        Assert.Equal(AlertaSeveridad.Critica, aviso.Severidad);
+        // O8 (ola 5): el motivo libre no viaja en el aviso; queda en la auditoria.
+        Assert.DoesNotContain("Era otro paciente", aviso.Titulo + aviso.Detalle);
         Assert.Equal(1, h.K.Auditorias("urgencias.reabrir_ingreso_anulado", urg));
 
         // Ubicarlo cierra el aviso, y puede volver a pedir cama.

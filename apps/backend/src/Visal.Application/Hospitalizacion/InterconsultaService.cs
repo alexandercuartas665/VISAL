@@ -78,20 +78,31 @@ public sealed class InterconsultaService(IApplicationDbContextFactory dbFactory,
             VenceEn = ahora.AddHours(InterconsultaTransicionValidator.Horas(politica.InterconsultaObjetivoHorasJson, cmd.Prioridad)),
         };
         db.Interconsultas.Add(i);
+        // Decision del usuario 2026-12-17 (O4 de la ola 4): avisa al pedirla a quienes responden interconsultas en la sede
+        // (bandeja de interconsultas); se cierra al aceptarla o al terminar.
+        await alertas.CrearSiNoExisteAsync(db, HospitalizacionAlertas.Cmd(HospitalizacionAlertaTipos.InterconsultaSolicitada,
+            cmd.Prioridad == InterconsultaPrioridad.Urgente ? AlertaSeveridad.Critica : AlertaSeveridad.Advertencia,
+            $"Interconsulta de {especialidad} - {e.Numero}", $"Prioridad {cmd.Prioridad.ToString().ToLowerInvariant()}. Responder antes de {HospitalizacionHora.Local(i.VenceEn):dd/MM HH:mm}.",
+            e, ReferenciaSolicitada(i.Id), nameof(Interconsulta), new { interconsultaId = i.Id, especialidad, i.VenceEn }), ct);
         audit.Auditar(db, tenant, "hospitalizacion.interconsulta", nameof(Interconsulta), i.Id, null,
             new { i.EpisodioId, i.EspecialidadNombre, Prioridad = i.Prioridad.ToString(), i.VenceEn, Estado = i.Estado.ToString() }, e.TenantId);
         await db.SaveChangesAsync(ct);
-        return await ConfirmarAsync(db, tx, i, ct);
+        return await ConfirmarAsync(db, tx, i, permisos.VerNombre, ct);
     }
 
-    private async Task<InterconsultaDto> ConfirmarAsync(IApplicationDbContext db, IDbContextTransaction tx, Interconsulta i, CancellationToken ct)
+    /// <summary>Id estable del aviso "interconsulta pedida" (distinto del de vencida, que usa el id de la interconsulta).</summary>
+    internal static Guid ReferenciaSolicitada(Guid interconsultaId) =>
+        new(System.Security.Cryptography.MD5.HashData(System.Text.Encoding.UTF8.GetBytes($"ic-solicitada|{interconsultaId:N}")));
+
+    private async Task<InterconsultaDto> ConfirmarAsync(IApplicationDbContext db, IDbContextTransaction tx, Interconsulta i, bool verNombre, CancellationToken ct)
     {
-        var dto = (await DtosAsync(db, [i], ct))[0];
+        var dto = (await DtosAsync(db, [i], verNombre, ct))[0];
         await tx.CommitAsync(ct);
         return dto;
     }
 
-    private async Task<InterconsultaDto> CambiarAsync(Guid id, InterconsultaEstado hacia, string? motivo, Func<IApplicationDbContext, Episodio, Interconsulta, Task> accion, CancellationToken ct)
+    private async Task<InterconsultaDto> CambiarAsync(Guid id, InterconsultaEstado hacia, string? motivo, Func<IApplicationDbContext, Episodio, Interconsulta, Task> accion,
+        bool verNombre, CancellationToken ct)
     {
         using var db = dbFactory.Create();
         await using var tx = await db.Database.BeginTransactionAsync(ct);
@@ -102,12 +113,14 @@ public sealed class InterconsultaService(IApplicationDbContextFactory dbFactory,
         var antes = i.Estado;
         await accion(db, e, i);
         i.Estado = hacia;
-        if (!InterconsultaTransicionValidator.EsperaRespuesta(hacia))
-            await alertas.CerrarPorReferenciaAsync(db, AlertaModulo.Hospitalizacion, [i.Id], $"Interconsulta {InterconsultaTransicionValidator.Nombre(hacia)}", ct);
+        // Aceptada: ya hay quien responde, el aviso de pedida sobra. Terminada: tambien el de vencida.
+        await alertas.CerrarPorReferenciaAsync(db, AlertaModulo.Hospitalizacion,
+            InterconsultaTransicionValidator.EsperaRespuesta(hacia) ? [ReferenciaSolicitada(i.Id)] : [i.Id, ReferenciaSolicitada(i.Id)],
+            $"Interconsulta {InterconsultaTransicionValidator.Nombre(hacia)}", ct);
         audit.Auditar(db, tenant, "hospitalizacion.interconsulta", nameof(Interconsulta), i.Id, new { Estado = antes.ToString() },
             new { Estado = hacia.ToString(), i.InterconsultorProfesionalId, i.RespuestaHistoriaClinicaId, i.RespuestaDocumentoId }, e.TenantId, motivo);
         await db.SaveChangesAsync(ct);
-        return await ConfirmarAsync(db, tx, i, ct);
+        return await ConfirmarAsync(db, tx, i, verNombre, ct);
     }
 
     public Task<InterconsultaDto> AceptarAsync(Guid interconsultaId, Guid interconsultorProfesionalId, HospitalizacionPermisos permisos, CancellationToken ct = default)
@@ -121,7 +134,7 @@ public sealed class InterconsultaService(IApplicationDbContextFactory dbFactory,
             if (!await db.EpisodioParticipantes.AnyAsync(p => p.EpisodioId == e.Id && p.ProfesionalId == interconsultorProfesionalId
                     && p.Rol == ParticipanteRol.MedicoInterconsultor && p.Hasta == null, ct))
                 await episodios.AgregarParticipanteAsync(db, new AgregarParticipanteCmd(e.Id, interconsultorProfesionalId, ParticipanteRol.MedicoInterconsultor, null), ct);
-        }, ct);
+        }, permisos.VerNombre, ct);
     }
 
     public Task<InterconsultaDto> RechazarAsync(Guid interconsultaId, string motivo, HospitalizacionPermisos permisos, CancellationToken ct = default)
@@ -132,7 +145,7 @@ public sealed class InterconsultaService(IApplicationDbContextFactory dbFactory,
         {
             (i.CerradaEn, i.CierreMotivo) = (clock.GetUtcNow(), texto);
             return Task.CompletedTask;
-        }, ct);
+        }, permisos.VerNombre, ct);
     }
 
     public Task<InterconsultaDto> ResponderAsync(ResponderInterconsultaCmd cmd, HospitalizacionPermisos permisos, CancellationToken ct = default)
@@ -158,7 +171,7 @@ public sealed class InterconsultaService(IApplicationDbContextFactory dbFactory,
                 throw new InvalidOperationException("Elige la historia o la evolucion con la respuesta.");
             (i.RespuestaHistoriaClinicaId, i.RespuestaDocumentoId, i.RespuestaResumen, i.RespondidaEn) = (cmd.HistoriaClinicaId, cmd.DocumentoId, resumen, clock.GetUtcNow());
             await SalirAsync(db, i, ct);
-        }, ct);
+        }, permisos.VerNombre, ct);
     }
 
     public Task<InterconsultaDto> CerrarAsync(Guid interconsultaId, string? nota, HospitalizacionPermisos permisos, CancellationToken ct = default)
@@ -170,7 +183,7 @@ public sealed class InterconsultaService(IApplicationDbContextFactory dbFactory,
         {
             (i.CerradaEn, i.CierreMotivo) = (clock.GetUtcNow(), texto);
             return Task.CompletedTask;
-        }, ct);
+        }, permisos.VerNombre, ct);
     }
 
     public Task<InterconsultaDto> CancelarAsync(Guid interconsultaId, string motivo, HospitalizacionPermisos permisos, CancellationToken ct = default)
@@ -182,7 +195,7 @@ public sealed class InterconsultaService(IApplicationDbContextFactory dbFactory,
         {
             (i.CerradaEn, i.CierreMotivo) = (clock.GetUtcNow(), texto);
             await SalirAsync(db, i, ct);
-        }, ct);
+        }, permisos.VerNombre, ct);
     }
 
     private static void ExigirResponder(HospitalizacionPermisos permisos, string accion)
@@ -231,7 +244,8 @@ public sealed class InterconsultaService(IApplicationDbContextFactory dbFactory,
     {
         using var db = dbFactory.Create();
         var e = await EstanciaDb.LeerAsync(db, episodioId, permisos, ct);
-        return await DtosAsync(db, await db.Interconsultas.AsNoTracking().Where(i => i.EpisodioId == e.Id).OrderByDescending(i => i.SolicitadaEn).ToListAsync(ct), ct);
+        return await DtosAsync(db, await db.Interconsultas.AsNoTracking().Where(i => i.EpisodioId == e.Id).OrderByDescending(i => i.SolicitadaEn).ToListAsync(ct),
+            permisos.VerNombre, ct);
     }
 
     public async Task<IReadOnlyList<InterconsultaDto>> ListarBandejaAsync(Guid sucursalId, Guid? profesionalId, HospitalizacionPermisos permisos, CancellationToken ct = default)
@@ -241,10 +255,11 @@ public sealed class InterconsultaService(IApplicationDbContextFactory dbFactory,
         var q = db.Interconsultas.AsNoTracking().Where(i => (i.Estado == InterconsultaEstado.Solicitada || i.Estado == InterconsultaEstado.Aceptada)
             && db.Episodios.Any(e => e.Id == i.EpisodioId && e.SucursalId == sucursalId && (e.Estado == EpisodioEstado.InProgress || e.Estado == EpisodioEstado.OnLeave)));
         if (profesionalId is Guid p) q = q.Where(i => i.InterconsultorProfesionalId == null || i.InterconsultorProfesionalId == p);
-        return await DtosAsync(db, await q.OrderBy(i => i.VenceEn).Take(200).ToListAsync(ct), ct);
+        return await DtosAsync(db, await q.OrderBy(i => i.VenceEn).Take(200).ToListAsync(ct), permisos.VerNombre, ct);
     }
 
-    private async Task<List<InterconsultaDto>> DtosAsync(IApplicationDbContext db, List<Interconsulta> lista, CancellationToken ct)
+    /// <summary>O5 (ola 4): sin permiso de ver el nombre, solo iniciales; la cama es la ocupada, no una reserva.</summary>
+    private async Task<List<InterconsultaDto>> DtosAsync(IApplicationDbContext db, List<Interconsulta> lista, bool verNombre, CancellationToken ct)
     {
         if (lista.Count == 0) return [];
         var ahora = clock.GetUtcNow();
@@ -255,7 +270,7 @@ public sealed class InterconsultaService(IApplicationDbContextFactory dbFactory,
                          select new { e.Id, e.Numero, p.NombreCompleto }).ToDictionaryAsync(x => x.Id, ct);
         var camas = (await (from u in db.EpisodioUbicaciones.AsNoTracking()
                             join l in db.Locations.AsNoTracking() on u.LocationId equals l.Id
-                            where epIds.Contains(u.EpisodioId) && u.Hasta == null
+                            where epIds.Contains(u.EpisodioId) && u.Hasta == null && !u.EsReserva
                             select new { u.EpisodioId, Codigo = l.Codigo ?? l.Nombre }).ToListAsync(ct)).ToLookup(c => c.EpisodioId, c => c.Codigo);
         var profIds = lista.Select(i => i.SolicitadaPorProfesionalId).Concat(lista.Select(i => i.InterconsultorProfesionalId).OfType<Guid>()).Distinct().ToList();
         var profesionales = await db.Profesionales.AsNoTracking().Where(p => profIds.Contains(p.Id)).ToDictionaryAsync(p => p.Id, p => p.NombreCompleto, ct);
@@ -263,7 +278,8 @@ public sealed class InterconsultaService(IApplicationDbContextFactory dbFactory,
         var historias = await db.HistoriasClinicas.AsNoTracking().Where(h => hcIds.Contains(h.Id)).ToDictionaryAsync(h => h.Id, h => h.Consecutivo, ct);
         var docIds = lista.Select(i => i.RespuestaDocumentoId).OfType<Guid>().ToList();
         var documentos = await db.HistoriaClinicaDocumentos.AsNoTracking().Where(d => docIds.Contains(d.Id)).ToDictionaryAsync(d => d.Id, d => d.Consecutivo, ct);
-        return lista.Select(i => new InterconsultaDto(i.Id, i.EpisodioId, eps[i.EpisodioId].Numero, eps[i.EpisodioId].NombreCompleto, camas[i.EpisodioId].FirstOrDefault(),
+        return lista.Select(i => new InterconsultaDto(i.Id, i.EpisodioId, eps[i.EpisodioId].Numero,
+            verNombre ? eps[i.EpisodioId].NombreCompleto : SolicitudesLectura.Iniciales(eps[i.EpisodioId].NombreCompleto), camas[i.EpisodioId].FirstOrDefault(),
             i.EspecialidadCodigo, i.EspecialidadNombre, i.Prioridad, i.Motivo, i.ResumenClinico, profesionales.GetValueOrDefault(i.SolicitadaPorProfesionalId), i.SolicitadaEn,
             i.VenceEn, InterconsultaTransicionValidator.EsperaRespuesta(i.Estado) && i.VenceEn < ahora, i.Estado, i.InterconsultorProfesionalId,
             i.InterconsultorProfesionalId is Guid p ? profesionales.GetValueOrDefault(p) : null, i.AceptadaEn, i.RespondidaEn, i.RespuestaResumen,

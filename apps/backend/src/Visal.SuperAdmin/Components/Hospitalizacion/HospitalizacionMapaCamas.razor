@@ -1,6 +1,7 @@
 @using Visal.Application.Episodios
 @using Visal.Application.Hospitalizacion
 @using Visal.Domain.Entities
+@using Visal.Domain.Hospitalizacion
 @using Visal.SuperAdmin.Components.Urgencias
 @inject ILocationService Locations
 
@@ -25,6 +26,14 @@ else
             <button class="btn btn-sm @(_filtro == clave ? "btn-primary" : "btn-outline-secondary")" aria-pressed="@(_filtro == clave ? "true" : "false")"
                     @onclick="() => _filtro = clave" data-testid="@("hos-filtro-" + clave)">@nombre</button>
         }
+        @if (Permisos.Codigos && Ocupadas.Count > 0)
+        {
+            <select class="form-select form-select-sm hos-codigo-sel" value="" @onchange="CodigoAsync" aria-label="Codigo azul" data-testid="hos-codigo-azul">
+                <option value="">Codigo azul...</option>
+                @foreach (var c in Ocupadas) { <option value="@c.Ocupante!.Episodio.Id">@HospitalizacionUi.Cama(c.Cama) - @c.Ocupante.Episodio.Numero@(c.CodigoAzul ? " (activo)" : "")</option> }
+            </select>
+        }
+        @if (Permisos.ConteoFisico) { <button class="btn btn-outline-secondary btn-sm" @onclick="() => OnConteo.InvokeAsync()" data-testid="hos-btn-conteo">Conteo fisico</button> }
         <span class="hos-ley"># ocupada &nbsp; ~ reservada &nbsp; * limpieza &nbsp; = mantenimiento &nbsp; X bloqueada</span>
     </div>
     var visibles = Mapa.Habitaciones.Select(h => (h.Habitacion, Camas: h.Camas.Where(Pasa).ToList())).Where(h => h.Camas.Count > 0).ToList();
@@ -51,7 +60,7 @@ else
         <span class="hos-kpi"><b>@k.Disponibles</b>disponibles</span>
         <span class="hos-kpi"><b>@k.Ocupadas</b>ocupadas@(k.Aislamiento > 0 ? $" ({k.Aislamiento} en aislamiento)" : "")</span>
         <span class="hos-kpi"><b>@k.Reservadas</b>reservadas</span>
-        <span class="hos-kpi"><b>@k.Limpieza</b>en limpieza</span>
+        <span class="hos-kpi"><b>@k.Limpieza</b>en limpieza@(k.LimpiezaP75MinHoy is int p75 ? $" (p75 hoy {p75} min)" : "")</span>
         <span class="hos-kpi"><b>@(k.Bloqueadas + k.Mantenimiento)</b>bloqueadas o en mantenimiento</span>
         <span class="hos-kpi"><b>@k.ContingenciaEnUso / @k.ContingenciaMax</b>contingencia en uso o reservada</span>
         <span class="hos-kpi"><b>@k.OcupacionPct.ToString("0")%</b>de ocupacion</span>
@@ -84,6 +93,11 @@ else
                     <div><button class="btn btn-primary btn-sm" @onclick="() => Salir(OnAsignar, cama)" data-testid="hos-menu-asignar">Asignar solicitud pendiente</button></div>
                 }
                 else { <div class="text-muted">No hay solicitudes pendientes en la unidad.</div> }
+            }
+            @if (cama.Limpieza is { } lp)
+            {
+                <div class="urg-txt" data-testid="hos-menu-limpieza">@TareaLimpiezaReglas.Texto(lp.Tipo): @(lp.EsperaVerificacion ? "terminada, falta la verificacion de enfermeria" : lp.Estado is { } st ? TareaLimpiezaReglas.Texto(st).ToLowerInvariant() : "nadie la ha tomado")@(lp.Operario is null ? "" : " (" + lp.Operario + ")").
+                    @if (Permisos.Limpieza || Permisos.VerificarLimpieza) { <button class="btn btn-link btn-sm p-0" @onclick="() => Salir(OnLimpieza, cama)" data-testid="hos-menu-ir-limpieza">Ir a la cola de limpieza</button> }</div>
             }
             @if (_acciones.Count > 0)
             {
@@ -119,6 +133,17 @@ else
     [Parameter] public EventCallback<SolicitudIngresoDto> OnRenovar { get; set; }
     [Parameter] public EventCallback<CamaMapaDto> OnAsignar { get; set; }
     [Parameter] public EventCallback OnCambio { get; set; }
+    [Parameter] public EventCallback OnConteo { get; set; }
+    [Parameter] public EventCallback<Guid> OnCodigo { get; set; }
+    [Parameter] public EventCallback<CamaMapaDto> OnLimpieza { get; set; }
+
+    private List<CamaMapaDto> Ocupadas => Mapa is null ? [] : Mapa.Habitaciones.SelectMany(h => h.Camas)
+        .Where(c => c.Ocupante is { CamaEsReserva: false, Ingreso: not null }).ToList();
+
+    private async Task CodigoAsync(ChangeEventArgs e)
+    {
+        if (Guid.TryParse(e.Value?.ToString(), out var id)) { await OnCodigo.InvokeAsync(id); }
+    }
 
     private static readonly (string, string)[] Filtros =
         [("todas", "Todas"), ("disponibles", "Disponibles"), ("aislamiento", "Aislamiento"), ("limpieza", "Pendientes de limpieza"), ("contingencia", "Contingencia")];

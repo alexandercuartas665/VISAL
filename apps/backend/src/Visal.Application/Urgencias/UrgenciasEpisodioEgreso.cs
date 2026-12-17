@@ -355,7 +355,7 @@ public sealed partial class UrgenciasEpisodioService
         if (await db.UrgenciasIngresos.AsNoTracking().FirstOrDefaultAsync(i => i.EpisodioId == e.Id, ct) is { } ingreso)
             await UrgenciasAlertas.SincronizarIngresoAsync(alertas, db, e, ingreso, ct);
         await alertas.CrearSiNoExisteAsync(db, UrgenciasAlertas.Cmd(UrgenciasAlertaTipos.IngresoAnulado, AlertaSeveridad.Critica,
-            $"Paciente sin box por ingreso anulado - {e.Numero}", $"Se anulo su ingreso a hospitalizacion: ubicalo en un box. Motivo: {motivo}", e), ct);
+            $"Paciente sin box por ingreso anulado - {e.Numero}", "Se anulo su ingreso a hospitalizacion: ubicalo en un box. El motivo queda en la auditoria.", e), ct);
         audit.Auditar(db, tenant, "urgencias.reabrir_ingreso_anulado", nameof(Episodio), e.Id, new { Estado = nameof(EpisodioEstado.Finished) },
             new { Estado = nameof(EpisodioEstado.InProgress), EpisodioHijoId = episodioHijoId, MedicoTratanteId = tratante }, EpisodiosDb.Tenant(tenant), motivo);
         await db.SaveChangesAsync(ct);

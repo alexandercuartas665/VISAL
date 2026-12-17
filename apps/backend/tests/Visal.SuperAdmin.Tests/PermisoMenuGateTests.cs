@@ -291,6 +291,26 @@ public sealed class PermisoMenuGateTests(SuperAdminFactory fx) : IClassFixture<S
         Assert.DoesNotContain("href=\"admision\"", html, StringComparison.Ordinal);
     }
 
+    /// <summary>Capa 9 ola 5 (IMP-136): la cola de limpieza entra solo con hospitalizacion.limpieza, sin el permiso del mapa,
+    /// y sale del menu con el modulo apagado.</summary>
+    [Theory]
+    [InlineData("hospitalizacion", "hospitalizacion.limpieza", true)]
+    [InlineData("hospitalizacion", "hospitalizacion", false)]
+    [InlineData("urgencias", "hospitalizacion.limpieza", false)]
+    public async Task Limpieza_de_camas_entra_solo_con_su_permiso_y_el_modulo_encendido(string entorno, string perms, bool entra)
+    {
+        var (tenantId, suc) = await fx.NuevoTenantAsync();
+        var cliente = entorno == "hospitalizacion" ? fx.ClienteSoloHospitalizacion(tenantId, suc, perms) : fx.Cliente(tenantId, suc, perms);
+
+        var html = await (await cliente.GetAsync("/hospitalizacion/limpieza")).Content.ReadAsStringAsync();
+        var menu = await (await cliente.GetAsync("/mi-perfil")).Content.ReadAsStringAsync();
+
+        Assert.Equal(entra, !html.Contains(Aviso, StringComparison.Ordinal) && !html.Contains("modulo-no-habilitado", StringComparison.Ordinal));
+        Assert.Equal(entra, menu.Contains("href=\"hospitalizacion/limpieza\"", StringComparison.Ordinal));
+        // Con solo la cola no aparece el mapa de camas.
+        Assert.DoesNotContain("href=\"hospitalizacion\"", entra ? menu : "", StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Admision_sin_pacientes_con_profesional_id_redirige_a_atencion()
     {

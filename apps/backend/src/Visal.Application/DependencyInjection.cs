@@ -242,6 +242,8 @@ public static class DependencyInjection
         services.AddScoped<Hospitalizacion.IInterconsultaService, Hospitalizacion.InterconsultaService>();
         services.AddScoped<Hospitalizacion.IPermisoSalidaService, Hospitalizacion.PermisoSalidaService>();
         services.AddScoped<Hospitalizacion.IHospitalizacionVencimientosService, Hospitalizacion.HospitalizacionVencimientosService>();
+        services.AddScoped<Hospitalizacion.ITareaLimpiezaService, Hospitalizacion.TareaLimpiezaService>();
+        services.AddScoped<Hospitalizacion.IConteoFisicoService, Hospitalizacion.ConteoFisicoService>();
         services.AddScoped<Hospitalizacion.IHospitalizacionAccesoClinicoService, Hospitalizacion.HospitalizacionAccesoClinicoService>();
         services.AddScoped<GobiernoClinico.IUsuarioTenantActual, GobiernoClinico.UsuarioTenantActual>();
         services.AddScoped<GobiernoClinico.IAprobacionClinicaService, GobiernoClinico.AprobacionClinicaService>();

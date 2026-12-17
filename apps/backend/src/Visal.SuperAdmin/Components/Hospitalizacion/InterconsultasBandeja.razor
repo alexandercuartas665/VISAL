@@ -1,10 +1,18 @@
 @using Visal.Application.Hospitalizacion
 @using Visal.Domain.Hospitalizacion
 @using Visal.SuperAdmin.Components.Urgencias
+@using Visal.Application.AlertasClinicas
+@using Visal.Domain.Entities
 @inject IInterconsultaService Svc
+@inject IAlertaClinicaService AlertasSvc
 
 @* Capa 9 Ola 4: interconsultas de la sede que esperan respuesta. Con profesional: las que nadie ha aceptado y las suyas. *@
 
+@* Ola 5 (O4, decision del usuario 2026-12-17): los avisos de interconsulta pedida o sin respuesta llegan a quienes responden. *@
+@if (_avisos.Count > 0)
+{
+    <div data-testid="hos-bandeja-avisos"><UrgenciasAlertasBanda Alertas="_avisos" Permisos="HospitalizacionUi.DeAlertas(Permisos)" OnAbrir="a => a.EpisodioId is Guid e ? OnAbrir.InvokeAsync(e) : Task.CompletedTask" OnCambio="RecargarAsync" /></div>
+}
 <div class="ase-card" data-testid="hos-bandeja">
     @if (_error is not null) { <div class="ase-alert">@_error</div> }
     @if (_filas is null) { <div class="ase-empty">@(_error is null ? "Cargando..." : "")</div> }
@@ -40,6 +48,8 @@
     [Parameter] public EventCallback<Guid> OnAbrir { get; set; }
 
     private IReadOnlyList<InterconsultaDto>? _filas;
+    private IReadOnlyList<AlertaClinicaDto> _avisos = [];
+    private static readonly string[] TiposAviso = [HospitalizacionAlertaTipos.InterconsultaSolicitada, HospitalizacionAlertaTipos.InterconsultaSinRespuesta];
     private string? _error;
     private (Guid, int)? _cargado;
 
@@ -47,9 +57,18 @@
     {
         if (_cargado == (SucursalId, Version)) { return; }
         _cargado = (SucursalId, Version);
+        await RecargarAsync();
+    }
+
+    private async Task RecargarAsync()
+    {
         try
         {
             _filas = await Svc.ListarBandejaAsync(SucursalId, ProfesionalId, Permisos);
+            // Solo los avisos de las interconsultas de la bandeja (de la sede y que el usuario puede responder).
+            var episodios = _filas.Select(f => f.EpisodioId).ToHashSet();
+            _avisos = (await AlertasSvc.ListarAbiertasAsync(AlertaModulo.Hospitalizacion, null, null))
+                .Where(a => TiposAviso.Contains(a.Tipo) && a.EpisodioId is Guid e && episodios.Contains(e)).ToList();
             _error = null;
         }
         catch (InvalidOperationException ex) { _error = ex.Message; }

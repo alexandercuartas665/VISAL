@@ -81,6 +81,8 @@ public static class NavMenuCatalog
         new("urgencias", "Urgencias", "urgencias", "corazon", "urgencias", "Operacion Hospitalaria"),
         // Capa 9 Ola 3 (IMP-133): mapa de camas, solicitudes y lista. Solo con el interruptor de Hospitalizacion encendido.
         new("hospitalizacion", "Hospitalizacion", "hospitalizacion", "edificio", "hospitalizacion", "Operacion Hospitalaria", ExactMatch: true),
+        // Capa 9 Ola 5 (IMP-136): cola de limpieza de servicios generales; entra solo con hospitalizacion.limpieza.
+        new("hospitalizacion-limpieza", "Limpieza de camas", "hospitalizacion/limpieza", "check-doc", "hospitalizacion.limpieza", "Operacion Hospitalaria"),
 
         // ===== Interoperabilidad =====
         new("interoperabilidad-rda", "Consola RDA", "interoperabilidad/rda", "rda", "interoperabilidad.rda", "Interoperabilidad"),

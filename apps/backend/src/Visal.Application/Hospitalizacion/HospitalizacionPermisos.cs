@@ -16,7 +16,8 @@ public sealed record HospitalizacionPermisos(bool EsAdmin, bool Configurar, bool
     bool OperarUbicaciones = false, bool BloquearUbicaciones = false, bool SaltarLimpieza = false,
     bool Trasladar = false, bool CambiarTratante = false, bool PlanCuidado = false, bool Interconsulta = false, bool ResponderInterconsulta = false,
     bool PermisoSalida = false, bool Alertas = false, bool LevantarAislamiento = false, bool Historias = false,
-    bool Limpieza = false, bool ConteoFisico = false, bool Codigos = false)
+    bool Limpieza = false, bool ConteoFisico = false, bool Codigos = false,
+    bool AltaMedica = false, bool Egresar = false, bool EgresoNoRetorno = false, bool CierreAdministrativo = false)
 {
     public const string PermConfigurar = "cfg-hospitalizacion";
     public const string PermPolicyAprobar = "hospitalizacion.policy_aprobar";
@@ -35,6 +36,10 @@ public sealed record HospitalizacionPermisos(bool EsAdmin, bool Configurar, bool
     public const string PermLimpieza = "hospitalizacion.limpieza";
     public const string PermConteoFisico = "hospitalizacion.conteo_fisico";
     public const string PermCodigos = "hospitalizacion.codigos";
+    public const string PermAltaMedica = "hospitalizacion.alta_medica";
+    public const string PermEgresar = "hospitalizacion.egresar";
+    public const string PermEgresoNoRetorno = "hospitalizacion.egreso_no_retorno";
+    public const string PermCierreAdministrativo = "hospitalizacion.cierre_administrativo";
 
     public static HospitalizacionPermisos Desde(ClaimsPrincipal user)
     {
@@ -55,7 +60,9 @@ public sealed record HospitalizacionPermisos(bool EsAdmin, bool Configurar, bool
             Trasladar: Tiene(PermTrasladar), CambiarTratante: Tiene(PermCambiarTratante), PlanCuidado: Tiene(PermPlanCuidado),
             Interconsulta: Tiene(PermInterconsulta), ResponderInterconsulta: Tiene(PermResponderInterconsulta),
             PermisoSalida: Tiene(PermPermisoSalida), Alertas: Tiene(PermAlertas), LevantarAislamiento: Tiene(PermLevantarAislamiento), Historias: Tiene("historias"),
-            Limpieza: Tiene(PermLimpieza), ConteoFisico: Tiene(PermConteoFisico), Codigos: Tiene(PermCodigos));
+            Limpieza: Tiene(PermLimpieza), ConteoFisico: Tiene(PermConteoFisico), Codigos: Tiene(PermCodigos),
+            AltaMedica: Tiene(PermAltaMedica), Egresar: Tiene(PermEgresar), EgresoNoRetorno: Tiene(PermEgresoNoRetorno),
+            CierreAdministrativo: Tiene(PermCierreAdministrativo));
     }
 
     /// <summary>Verifica la limpieza terminada (enfermeria): quien recibe pacientes u opera las ubicaciones.</summary>

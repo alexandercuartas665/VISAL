@@ -21,7 +21,16 @@ public interface IPermisoSalidaService
     Task<IReadOnlyList<PermisoSalidaDto>> ListarPorEpisodioAsync(Guid episodioId, HospitalizacionPermisos permisos, CancellationToken ct = default);
     /// <summary>Lo que la pantalla debe pedir para este paciente.</summary>
     Task<PermisoSalidaRequisitosDto> GetRequisitosAsync(Guid episodioId, HospitalizacionPermisos permisos, CancellationToken ct = default);
+    /// <summary>
+    /// El paciente no regreso: el permiso pasa a NoRetorno y el episodio se cierra como fuga o abandono sin alta medica
+    /// (excepcion explicita del egreso, doc 3 seccion 7). Exige hospitalizacion.egreso_no_retorno y el motivo; avisa hos.fuga.
+    /// </summary>
+    Task<EgresoHospitalarioDto> MarcarNoRetornoAsync(MarcarNoRetornoCmd cmd, HospitalizacionPermisos permisos, CancellationToken ct = default);
 }
+
+/// <param name="TipoEgreso">Fuga o Abandono.</param>
+/// <param name="ProfesionalId">Medico que declara el no retorno.</param>
+public sealed record MarcarNoRetornoCmd(Guid PermisoId, EpisodioTipoEgreso TipoEgreso, Guid ProfesionalId, string Motivo);
 
 /// <param name="SalidaEn">null = ahora.</param>
 /// <param name="AvalPsiquiatriaProfesionalId">Obligatorio con la marca de conducta suicida.</param>
@@ -46,7 +55,7 @@ public sealed record PermisoSalidaRequisitosDto(string? Bloqueo, bool ExigeConse
 
 public sealed class PermisoSalidaService(IApplicationDbContextFactory dbFactory, ITenantContext tenant, IAuditWriter audit, TimeProvider clock,
     IEpisodioService episodios, IEpisodioUbicacionService ubicaciones, ILocationService locations, IAlertaClinicaService alertas,
-    IHospitalizacionPolicyService politicas) : IPermisoSalidaService
+    IHospitalizacionPolicyService politicas, EgresoHospitalarioService egresos) : IPermisoSalidaService
 {
     public const string MsgEvaluacionPendiente = "Falta la evaluacion de Psiquiatria; mientras este pendiente no se autoriza el permiso de salida.";
     public const int MinutosAntesDeSalir = 15;
@@ -128,6 +137,31 @@ public sealed class PermisoSalidaService(IApplicationDbContextFactory dbFactory,
         return dto;
     }
 
+    public async Task<EgresoHospitalarioDto> MarcarNoRetornoAsync(MarcarNoRetornoCmd cmd, HospitalizacionPermisos permisos, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(cmd);
+        ArgumentNullException.ThrowIfNull(permisos);
+        HospitalizacionPermisos.Exigir(permisos.EgresoNoRetorno, "Cerrar por fuga o abandono", HospitalizacionPermisos.PermEgresoNoRetorno);
+        if (!EgresoValidator.EsFugaOAbandono(cmd.TipoEgreso)) throw new InvalidOperationException("El no retorno se cierra como fuga o abandono.");
+        var motivo = SolicitudIngresoService.Motivo(cmd.Motivo, "cerrar por fuga o abandono");
+        using var db = dbFactory.Create();
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var episodioId = await db.PermisosSalida.Where(p => p.Id == cmd.PermisoId).Select(p => (Guid?)p.EpisodioId).FirstOrDefaultAsync(ct)
+            ?? throw new InvalidOperationException("El permiso de salida no existe.");
+        var (e, ingreso) = await EstanciaDb.BloquearAsync(db, episodioId, EpisodiosDb.Tenant(tenant), ct);
+        var permiso = await db.PermisosSalida.FirstAsync(p => p.Id == cmd.PermisoId, ct);
+        var ahora = clock.GetUtcNow();
+        if (!(permiso.Estado == PermisoSalidaEstado.Vencido || (permiso.Estado == PermisoSalidaEstado.Vigente && permiso.RetornoEsperadoEn < ahora)))
+            throw new InvalidOperationException("El no retorno se registra cuando el permiso ya vencio sin que el paciente regresara.");
+        var dto = await egresos.SalidaAsync(db, e, ingreso, new SalidaFisicaCmd(e.Id, Nota: motivo, TipoEgresoNoRetorno: cmd.TipoEgreso,
+            ProfesionalNoRetornoId: cmd.ProfesionalId), permisos, permiso, ct);
+        await HospitalizacionAlertas.CerrarAsync(alertas, db, e.Id, "No retorno registrado", ct, HospitalizacionAlertaTipos.PermisoSalidaVencido);
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        await egresos.AvisarAsync(dto, e, ct);
+        return dto;
+    }
+
     private static void Exigir(HospitalizacionPermisos permisos, string accion)
     {
         ArgumentNullException.ThrowIfNull(permisos);
@@ -135,7 +169,7 @@ public sealed class PermisoSalidaService(IApplicationDbContextFactory dbFactory,
     }
 
     /// <summary>D32: la marca de conducta suicida y su evaluacion estan en el episodio de urgencias del que viene.</summary>
-    private static async Task<(bool Suicida, bool EvaluacionPendiente)> SaludMentalAsync(IApplicationDbContext db, Episodio e, CancellationToken ct)
+    internal static async Task<(bool Suicida, bool EvaluacionPendiente)> SaludMentalAsync(IApplicationDbContext db, Episodio e, CancellationToken ct)
     {
         if (e.EpisodioPadreId is not Guid padre || !await db.UrgenciasIngresos.AnyAsync(i => i.EpisodioId == padre && i.ConductaSuicida, ct)) return (false, false);
         var datos = await db.Episodios.AsNoTracking().Where(p => p.Id == padre).Select(p => p.DatosExtraJson).FirstAsync(ct);
@@ -236,15 +270,19 @@ public sealed class PermisoSalidaService(IApplicationDbContextFactory dbFactory,
         var politica = await politicas.GetAsync(e.SucursalId, ct);
         var (suicida, pendiente) = await SaludMentalAsync(db, e, ct);
         var acompanante = await db.HospitalizacionIngresos.AsNoTracking().AnyAsync(i => i.EpisodioId == e.Id && (i.RiesgoFuga || i.RequiereAcompanantePermanente), ct);
-        var consentimientos = await (from d in db.HistoriaClinicaDocumentos.AsNoTracking()
-                                     join h in db.HistoriasClinicas.AsNoTracking() on d.HistoriaClinicaId equals h.Id
-                                     join f in db.FormDefinitions.AsNoTracking() on d.FormDefinitionId equals f.Id into fs
-                                     from f in fs.DefaultIfEmpty()
-                                     where h.PacienteId == e.PacienteId && d.Tipo == "CONSENTIMIENTO" && d.Estado == HistoriaClinicaEstado.Cerrada
-                                     orderby d.FechaCierre descending
-                                     select new UrgenciasDocumentoFirmadoDto(d.Id, d.Consecutivo, f == null ? "Consentimiento" : f.Nombre, d.FechaCierre, h.EpisodioId == e.Id))
-            .Take(50).ToListAsync(ct);
+        var consentimientos = await DocumentosFirmadosAsync(db, e, ct);
         return new PermisoSalidaRequisitosDto(suicida && pendiente ? MsgEvaluacionPendiente : null, politica.PermisoSalidaExigeConsentimiento, suicida || acompanante, suicida,
             politica.PermisoSalidaLiberaCama, politica.PermisoSalidaMaxHoras, consentimientos);
     }
+
+    /// <summary>Consentimientos firmados (cerrados) del paciente, los de este episodio marcados; tambien los usa el egreso.</summary>
+    internal static Task<List<UrgenciasDocumentoFirmadoDto>> DocumentosFirmadosAsync(IApplicationDbContext db, Episodio e, CancellationToken ct) =>
+        (from d in db.HistoriaClinicaDocumentos.AsNoTracking()
+         join h in db.HistoriasClinicas.AsNoTracking() on d.HistoriaClinicaId equals h.Id
+         join f in db.FormDefinitions.AsNoTracking() on d.FormDefinitionId equals f.Id into fs
+         from f in fs.DefaultIfEmpty()
+         where h.PacienteId == e.PacienteId && d.Tipo == "CONSENTIMIENTO" && d.Estado == HistoriaClinicaEstado.Cerrada
+         orderby d.FechaCierre descending
+         select new UrgenciasDocumentoFirmadoDto(d.Id, d.Consecutivo, f == null ? "Consentimiento" : f.Nombre, d.FechaCierre, h.EpisodioId == e.Id))
+        .Take(50).ToListAsync(ct);
 }

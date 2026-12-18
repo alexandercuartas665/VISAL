@@ -241,6 +241,12 @@ public static class DependencyInjection
         services.AddScoped<Hospitalizacion.IPlanCuidadoService, Hospitalizacion.PlanCuidadoService>();
         services.AddScoped<Hospitalizacion.IInterconsultaService, Hospitalizacion.InterconsultaService>();
         services.AddScoped<Hospitalizacion.IPermisoSalidaService, Hospitalizacion.PermisoSalidaService>();
+        // Ola 6: egreso en tres hitos. El concreto se registra aparte porque el no retorno del permiso usa su salida interna.
+        services.AddScoped<Hospitalizacion.EgresoHospitalarioService>();
+        services.AddScoped<Hospitalizacion.IEgresoHospitalarioService>(sp => sp.GetRequiredService<Hospitalizacion.EgresoHospitalarioService>());
+        services.AddScoped<Hospitalizacion.IHospitalizacionEgresoListener, Hospitalizacion.HospitalizacionEgresoLoggerListener>();
+        services.AddScoped<Hospitalizacion.IHospitalizacionAltaNotifier, Hospitalizacion.HospitalizacionAltaNotifierWhatsApp>();
+        // EpisodioEstanciaCargoSource (D22) NO se registra: ICargoSource de la Capa 17 no existe todavia (nota en el doc 6 y prueba que lo fija).
         services.AddScoped<Hospitalizacion.IHospitalizacionVencimientosService, Hospitalizacion.HospitalizacionVencimientosService>();
         services.AddScoped<Hospitalizacion.ITareaLimpiezaService, Hospitalizacion.TareaLimpiezaService>();
         services.AddScoped<Hospitalizacion.IConteoFisicoService, Hospitalizacion.ConteoFisicoService>();

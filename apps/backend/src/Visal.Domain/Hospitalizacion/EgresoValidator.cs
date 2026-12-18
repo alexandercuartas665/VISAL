@@ -53,6 +53,8 @@ public sealed record EgresoExigencias(bool Epicrisis, bool CierreHc, bool Concil
 /// </summary>
 public static class EgresoValidator
 {
+    public const string MsgChecklist = "Faltan items obligatorios de la lista de egreso.";
+
     /// <summary>Fuga y abandono: nadie ordena el alta, asi que no se exige.</summary>
     public static bool EsFugaOAbandono(EpisodioTipoEgreso? tipo) =>
         tipo is EpisodioTipoEgreso.Fuga or EpisodioTipoEgreso.Abandono;
@@ -111,7 +113,7 @@ public static class EgresoValidator
             errores.Add("La epicrisis no esta cerrada.");
         if (exigencias.CierreHc && !ctx.HcIngresoCerrada) errores.Add("La historia clinica de ingreso no esta cerrada.");
         if (exigencias.Conciliacion && !ctx.ConciliacionConfirmada) errores.Add("Falta confirmar la conciliacion de medicamentos.");
-        if (!ctx.ChecklistObligatorioCompleto) errores.Add("Faltan items obligatorios de la lista de egreso.");
+        if (!ctx.ChecklistObligatorioCompleto) errores.Add(MsgChecklist);
         // D29. En el fallecimiento no hay a quien entregar el paciente: la entrega del cuerpo es otro registro.
         if (ctx.EsMenor && ctx.TipoEgreso != EpisodioTipoEgreso.Fallecimiento && !ctx.TieneAcudiente && !ctx.TieneAutorizacionMenor)
             errores.Add("Un menor sale con su acudiente identificado o con autorizacion de coordinacion medica.");

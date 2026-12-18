@@ -13,11 +13,14 @@ public static class AutorizacionOperaciones
 {
     public const string UrgenciasOverrideTriaje = "urgencias.override_triaje";
     public const string UrgenciasSaturacionNegra = "urgencias.saturacion_negra";
+    /// <summary>Capa 9 (D29): un menor sale de hospitalizacion sin acudiente identificado.</summary>
+    public const string HospitalizacionEgresoMenor = "hospitalizacion.egreso_menor";
 
     public static readonly IReadOnlyList<AutorizacionOperacion> Todas =
     [
         new(UrgenciasOverrideTriaje, "Urgencias - Cambio de nivel de triaje", "urgencias.autorizar_cambio_triaje"),
         new(UrgenciasSaturacionNegra, "Urgencias - Saturacion negra (Direccion Medica)", "urgencias.autorizar_saturacion_negra"),
+        new(HospitalizacionEgresoMenor, "Hospitalizacion - Egreso de menor sin acudiente", "hospitalizacion.egreso_menor_autorizar"),
     ];
 
     public static AutorizacionOperacion? Buscar(string? clave) =>

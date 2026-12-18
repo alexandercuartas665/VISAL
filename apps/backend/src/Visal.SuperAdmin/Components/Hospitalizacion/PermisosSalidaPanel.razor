@@ -7,7 +7,7 @@
 
 @*
     Capa 9 Ola 4 (wireframe M4.6, D32): permisos de salida con regreso esperado. El vencido avisa; que el paciente no vuelva se
-    registra en el egreso (ola 6), nunca solo.
+    registra aqui (ola 6): cierra el episodio por fuga o abandono con hospitalizacion.egreso_no_retorno.
 *@
 
 <div class="urg-sec" data-testid="hos-ps">
@@ -63,12 +63,30 @@
                     {
                         <span class="hos-acc">
                             @if (p.SalidaEn <= DateTimeOffset.UtcNow) { <button class="btn btn-primary btn-sm" @onclick="() => RetornoAsync(p)" data-testid="hos-ps-retorno">Registrar regreso</button> }
+                            @if (p.Vencido && Permisos.EgresoNoRetorno) { <button class="btn btn-outline-danger btn-sm" @onclick="() => NoRetornoAsync(p.Id)" data-testid="hos-ps-no-retorno">No regreso</button> }
                             else { <button class="btn btn-outline-secondary btn-sm" @onclick="() => (_cancelar, _errorMotivo) = (p.Id, null)" data-testid="hos-ps-cancelar">Cancelar permiso</button> }
                         </span>
                     }
                 </div>
                 <div class="urg-txt">@p.Motivo</div>
                 <small class="text-muted">Autoriza @(p.AutorizadoPorNombre ?? "-")@(p.AvalPsiquiatriaPorNombre is null ? "" : $" - aval de Psiquiatria: {p.AvalPsiquiatriaPorNombre}")@(p.AcompananteNombre is null ? "" : $" - acompana {p.AcompananteNombre} ({p.AcompananteParentesco})")@(p.TieneConsentimiento ? " - con consentimiento" : "")@(p.RetornoRealEn is null ? "" : " - regreso " + UrgenciasUi.FechaHora(p.RetornoRealEn))@(p.Nota is null ? "" : " - " + p.Nota)</small>
+                @if (_noRetorno == p.Id)
+                {
+                    <div class="urg-sec" data-testid="hos-ps-forma-no-retorno">
+                        <div class="urg-grid">
+                            <label><span class="urg-req">Cerrar como</span>
+                                <select class="form-select form-select-sm" @bind="_tipoNoRetorno" data-testid="hos-ps-no-retorno-tipo"><option value="@EpisodioTipoEgreso.Fuga">Fuga</option><option value="@EpisodioTipoEgreso.Abandono">Abandono</option></select></label>
+                            <label><span class="urg-req">Medico que lo declara</span>
+                                <select class="form-select form-select-sm" @bind="_autoriza" data-testid="hos-ps-no-retorno-medico"><option value="">Elige...</option>@foreach (var m in _profesionales) { <option value="@m.Id">@m.Nombre</option> }</select></label>
+                        </div>
+                        <label class="urg-campo"><span class="urg-req">Motivo</span><input class="form-control form-control-sm" @bind="_nota" maxlength="2000" data-testid="hos-ps-no-retorno-motivo" /></label>
+                        <small class="text-muted">El episodio se cierra sin alta medica, la cama pasa a limpieza y se avisa. La epicrisis queda pendiente.</small>
+                        <div class="hos-acc" style="margin-top:8px">
+                            <button class="btn btn-light btn-sm" @onclick="() => _noRetorno = null">Descartar</button>
+                            <button class="btn btn-danger btn-sm" disabled="@_candado.EnCurso" @onclick="() => CerrarNoRetornoAsync(p.Id)" data-testid="hos-ps-no-retorno-ok">Cerrar el episodio</button>
+                        </div>
+                    </div>
+                }
                 @if (_retorno == p.Id)
                 {
                     <div class="urg-sec" data-testid="hos-ps-forma-retorno">
@@ -104,7 +122,8 @@
     private IReadOnlyList<ProfesionalOpcionDto> _profesionales = [];
     private IReadOnlyList<CamaPropuestaDto>? _camas;
     private PermisoSalidaRequisitosDto? _req;
-    private Guid? _retorno, _cama, _cancelar;
+    private Guid? _retorno, _cama, _cancelar, _noRetorno;
+    private EpisodioTipoEgreso _tipoNoRetorno = EpisodioTipoEgreso.Fuga;
     private bool _liberar, _contingencia;
     private string _autoriza = "", _aval = "", _consentimiento = "";
     private string? _sale, _regresa, _acompanante, _documento, _parentesco, _motivo, _hora, _nota, _error, _errorMotivo;
@@ -158,6 +177,24 @@
         try { _camas = await Estancia.ProponerCamasAsync(D.Episodio.Id, null, Permisos); }
         catch (InvalidOperationException ex) { _error = ex.Message; }
     }
+
+    private async Task NoRetornoAsync(Guid id)
+    {
+        (_error, _noRetorno, _retorno, _nota, _tipoNoRetorno) = (null, id, null, null, D.Ingreso?.RiesgoFuga == true ? EpisodioTipoEgreso.Fuga : EpisodioTipoEgreso.Abandono);
+        try
+        {
+            _profesionales = await Solicitudes.ListarProfesionalesAsync(D.Episodio.SucursalId);
+            _autoriza = (_profesionales.FirstOrDefault(p => p.Id == ProfesionalId) ?? _profesionales.FirstOrDefault(p => p.Id == D.MedicoTratanteProfesionalId))?.Id.ToString() ?? "";
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+    }
+
+    private Task CerrarNoRetornoAsync(Guid id) => HacerAsync(async () =>
+    {
+        if (!Guid.TryParse(_autoriza, out var medico)) { throw new InvalidOperationException("Elige el medico que declara el no retorno."); }
+        await Svc.MarcarNoRetornoAsync(new MarcarNoRetornoCmd(id, _tipoNoRetorno, medico, _nota ?? ""), Permisos);
+        _noRetorno = null;
+    }, "Episodio cerrado por no retorno.");
 
     private Task RegresarAsync(Guid id) => HacerAsync(async () =>
     {

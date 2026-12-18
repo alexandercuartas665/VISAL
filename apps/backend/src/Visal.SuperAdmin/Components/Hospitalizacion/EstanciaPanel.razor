@@ -32,6 +32,9 @@
         @if (Permisos.CambiarTratante) { @Boton(Forma.Tratante, "Cambiar medico tratante", "tratante") @Boton(Forma.Servicio, "Cambiar servicio", "servicio") }
         @if (Permisos.Ingresar || Permisos.CambiarTratante) { @Boton(Forma.AltaPrevista, "Alta prevista", "alta") }
         @if (Permisos.Ingresar && D.Episodio.Estado == EpisodioEstado.Arrived) { @Boton(Forma.Anular, "Anular ingreso", "anular") }
+        @* Ola 6 (D5): paso a UCI o quirofano y regreso a piso. *@
+        @if (Permisos.Trasladar && D.HijoCriticoNumero is null && D.Traslado is null && D.Episodio.Estado == EpisodioEstado.InProgress) { @Boton(Forma.UnidadCritica, "Pasar a UCI o quirofano", "critica") }
+        @if (Permisos.Trasladar && D.HijoCriticoNumero is not null) { @Boton(Forma.Retorno, $"Retornar a piso (en {D.HijoCriticoNumero})", "retorno") }
     </div>
 
     @if (_forma != Forma.Ninguna)
@@ -77,6 +80,23 @@
                 case Forma.AltaPrevista:
                     <div class="urg-grid"><label>Fecha y hora (vacia = quitarla)<input type="datetime-local" class="form-control form-control-sm" value="@_hora" @onchange="e => _hora = e.Value?.ToString()" data-testid="hos-est-hora" /></label></div>
                     break;
+                case Forma.UnidadCritica:
+                    <div class="urg-grid">
+                        <label><span class="urg-req">Unidad</span>
+                            <select class="form-select form-select-sm" @bind="_texto" data-testid="hos-est-critica-tipo"><option value="">Elige...</option><option value="@EpisodioTipo.Uci">UCI</option><option value="@EpisodioTipo.Quirofano">Quirofano</option></select></label>
+                    </div>
+                    <label class="urg-check"><input type="checkbox" @bind="_conservar" data-testid="hos-est-conservar" /> Conservar la cama de piso mientras tanto</label>
+                    <small class="text-muted">Se abre el episodio de la unidad (lo completa la Capa 10). Sin conservarla, la cama de piso pasa a limpieza.</small>
+                    break;
+                case Forma.Retorno:
+                    @if (D.CamaCodigo is null)
+                    {
+                        @if (_camas is null) { <div>Cargando...</div> }
+                        else { <CamasTabla Camas="_camas" @bind-Elegida="_cama" @bind-Contingencia="_contingencia" /> }
+                    }
+                    else { <div>Regresa a su cama @D.CamaCodigo.</div> }
+                    <small class="text-muted">Mientras no exista la Capa 10, el regreso cierra el episodio de UCI o quirofano como traslado a piso.</small>
+                    break;
                 case Forma.Anular:
                     <div class="urg-aviso">Solo si el ingreso se hizo por error. El episodio queda cancelado y la cama pasa a limpieza.@(D.EpisodioPadreTipo == EpisodioTipo.Urgencias ? $" {D.EpisodioPadreNumero} se reabre en urgencias, sin box, con un aviso para ubicar al paciente." : "")</div>
                     break;
@@ -93,7 +113,7 @@
 </div>
 
 @code {
-    private enum Forma { Ninguna, Traslado, Recibir, CancelarTraslado, Aislar, LevantarAislamiento, Tratante, Servicio, AltaPrevista, Anular }
+    private enum Forma { Ninguna, Traslado, Recibir, CancelarTraslado, Aislar, LevantarAislamiento, Tratante, Servicio, AltaPrevista, Anular, UnidadCritica, Retorno }
 
     private static readonly (UbicacionMotivo Motivo, string Nombre)[] MotivosTraslado =
         [(UbicacionMotivo.CambioCama, "Cambio de cama"), (UbicacionMotivo.Traslado, "Traslado a otra unidad"), (UbicacionMotivo.Aislamiento, "Por aislamiento"), (UbicacionMotivo.Correccion, "Correccion del registro")];
@@ -114,9 +134,9 @@
     private string _unidad = "", _texto = "";
     private string? _motivo, _hora, _error;
     private Guid? _cama;
-    private bool _contingencia;
+    private bool _contingencia, _conservar;
 
-    private bool MotivoObligatorio => _forma is not (Forma.AltaPrevista or Forma.Recibir) || (_forma == Forma.Recibir && !string.IsNullOrWhiteSpace(_hora));
+    private bool MotivoObligatorio => _forma is not (Forma.AltaPrevista or Forma.Recibir or Forma.Retorno) || (_forma == Forma.Recibir && !string.IsNullOrWhiteSpace(_hora));
 
     private RenderFragment Boton(Forma forma, string texto, string clave) =>
         @<button class="btn btn-sm @(_forma == forma ? "btn-primary" : "btn-outline-secondary")" @onclick="() => AbrirAsync(forma)" data-testid="@("hos-est-" + clave)">@texto</button>;
@@ -128,6 +148,8 @@
         {
             if (forma == Forma.AltaPrevista && D.Ingreso is { AltaPrevistaEn: { } alta } i) { (_hora, _motivo) = (UrgenciasUi.ParaInput(alta), i.AltaPrevistaNota); }
             if (forma == Forma.Tratante) { _profesionales = await Solicitudes.ListarProfesionalesAsync(D.Episodio.SucursalId); }
+            if (forma == Forma.UnidadCritica) { _conservar = false; }
+            if (forma == Forma.Retorno && D.CamaCodigo is null) { await CamasAsync(); }
             if (forma == Forma.Traslado)
             {
                 _unidades = await Solicitudes.ListarUnidadesAsync(D.Episodio.SucursalId);
@@ -200,6 +222,16 @@
                 case Forma.AltaPrevista:
                     await Svc.RegistrarAltaPrevistaAsync(id, hora, UrgenciasUi.Vacio(motivo), Permisos);
                     ok = hora is null ? "Alta prevista quitada." : "Alta prevista registrada.";
+                    break;
+                case Forma.UnidadCritica:
+                    if (!Enum.TryParse<EpisodioTipo>(_texto, out var hijo)) { _error = "Elige UCI o quirofano."; return; }
+                    var c = await Svc.SolicitarUnidadCriticaAsync(new SolicitarUnidadCriticaCmd(id, hijo, motivo, _conservar), Permisos);
+                    ok = $"Paso a {(hijo == EpisodioTipo.Uci ? "UCI" : "quirofano")} registrado ({c.HijoCriticoNumero}).";
+                    break;
+                case Forma.Retorno:
+                    if (D.CamaCodigo is null && _cama is null) { _error = "Elige la cama a la que regresa."; return; }
+                    var rp = await Svc.RetornarAPisoAsync(new RetornarAPisoCmd(id, _cama, UrgenciasUi.Vacio(motivo), _contingencia), Permisos);
+                    ok = $"Paciente de nuevo en piso, cama {rp.CamaCodigo}.";
                     break;
                 case Forma.Anular:
                     var a = await Svc.AnularIngresoAsync(id, motivo, Permisos);

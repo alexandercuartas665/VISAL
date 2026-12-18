@@ -31,7 +31,25 @@ public interface IHospitalizacionEstanciaService
     /// limpieza y, si venia de urgencias, su episodio se reabre sin box con una alerta para ubicarlo.
     /// </summary>
     Task<IngresoAnuladoDto> AnularIngresoAsync(Guid episodioId, string motivo, HospitalizacionPermisos permisos, CancellationToken ct = default);
+
+    /// <summary>
+    /// D5: abre el episodio hijo de UCI o quirofano (Planned, con este de padre) y libera la cama de piso a limpieza, o la
+    /// conserva. La Capa 10 lo completa; hasta entonces el mapa muestra "en" y el numero del hijo.
+    /// </summary>
+    Task<HospitalizacionEpisodioDto> SolicitarUnidadCriticaAsync(SolicitarUnidadCriticaCmd cmd, HospitalizacionPermisos permisos, CancellationToken ct = default);
+    /// <summary>
+    /// D5: el paciente vuelve a piso. Decision del usuario 2026-12-17: mientras no exista la Capa 10, el retorno cierra el hijo
+    /// como traslado. Si la cama de piso se libero, ocupa la que se elija.
+    /// </summary>
+    Task<HospitalizacionEpisodioDto> RetornarAPisoAsync(RetornarAPisoCmd cmd, HospitalizacionPermisos permisos, CancellationToken ct = default);
 }
+
+/// <param name="TipoHijo">Uci o Quirofano.</param>
+/// <param name="ConservarCamaPiso">La cama de piso sigue siendo del paciente mientras esta en la otra unidad.</param>
+public sealed record SolicitarUnidadCriticaCmd(Guid EpisodioId, EpisodioTipo TipoHijo, string Motivo, bool ConservarCamaPiso);
+
+/// <param name="CamaLocationId">Obligatoria si la cama de piso se libero.</param>
+public sealed record RetornarAPisoCmd(Guid EpisodioId, Guid? CamaLocationId, string? Nota, bool ForzarContingencia = false);
 
 /// <param name="Motivo">Traslado, CambioCama, Aislamiento o Correccion.</param>
 /// <param name="HoraReal">Solo con Correccion: cuando paso realmente a la otra cama.</param>

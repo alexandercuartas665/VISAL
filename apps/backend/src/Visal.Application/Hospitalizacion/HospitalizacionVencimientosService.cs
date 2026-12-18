@@ -27,7 +27,7 @@ public interface IHospitalizacionVencimientosService
 /// <param name="IntervaloSeg">Cuando volver a procesar la unidad, segun la politica de su sede.</param>
 public sealed record HospitalizacionVencimientosResultado(int AlertasCreadas, int ReservasLiberadas, int Escaladas, int PasosConError, int IntervaloSeg);
 
-public sealed class HospitalizacionVencimientosService(
+public sealed partial class HospitalizacionVencimientosService(
     IApplicationDbContextFactory dbFactory,
     ITenantContext tenant,
     IAuditWriter audit,
@@ -102,6 +102,11 @@ public sealed class HospitalizacionVencimientosService(
         creadas += await Paso("contingencia", db => ContingenciaAsync(db, c, ct));
         creadas += await Paso("plan_cuidado", db => PlanCuidadoAsync(db, c, ct));
         creadas += await Paso("traslado", db => TrasladoAsync(db, c, ct));
+        // Ola 6: pasos 8, 9, 10 y 16.
+        creadas += await Paso("alta_sin_salida", db => AltaSinSalidaAsync(db, c, ct));
+        creadas += await Paso("epicrisis_pendiente", db => EpicrisisPendienteAsync(db, c, ct));
+        creadas += await Paso("sin_cierre_administrativo", db => SinCierreAdministrativoAsync(db, c, ct));
+        creadas += await Paso("reporte_diario", db => ReporteDiarioAsync(db, c, ct));
         // Limpieza (pasos 4 y 5): la cola es de la sede (camas y boxes), la vigila su primera unidad para no repetir.
         if (c.PrimeraDeLaSede)
         {

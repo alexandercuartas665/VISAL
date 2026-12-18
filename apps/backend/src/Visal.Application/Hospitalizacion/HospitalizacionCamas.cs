@@ -33,6 +33,7 @@ internal static class HospitalizacionCamas
     internal const string OrigenTraslado = "hospitalizacion.trasladar";
     internal const string OrigenAislamiento = "hospitalizacion.aislamiento";
     internal const string OrigenPermiso = "hospitalizacion.permiso_salida";
+    internal const string OrigenEgreso = "hospitalizacion.salida_fisica";
 
     internal static async Task<List<(CamaUbicada Cama, CompatibilidadResultado Resultado)>> EvaluarParaAsync(IApplicationDbContext db, IReadOnlyCollection<Location> unidades,
         NecesidadCama n, HospitalizacionPolicyDto politica, bool permitirContingencia, CancellationToken ct)

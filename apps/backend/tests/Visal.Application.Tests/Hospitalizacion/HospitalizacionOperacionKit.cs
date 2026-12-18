@@ -4,8 +4,11 @@ using Visal.Application.Common;
 using Visal.Application.Episodios;
 using Visal.Application.GobiernoClinico;
 using Visal.Application.Hospitalizacion;
+using Visal.Application.Tenancy;
 using Visal.Application.Urgencias;
 using Visal.Domain.Entities;
+using Visal.Domain.Enums;
+using Visal.Domain.Hospitalizacion;
 using Visal.Infrastructure.Persistence;
 using Kit = Visal.Application.Tests.Urgencias.UrgenciasOperacionTestKit;
 
@@ -17,8 +20,8 @@ namespace Visal.Application.Tests.Hospitalizacion;
 /// </summary>
 internal sealed class HospitalizacionOperacionKit
 {
-    public static readonly HospitalizacionPermisos Todo = new(true, true, false, true, true, true, true, true, true, true, true, true, true,
-        true, true, true, true, true, true, true, true);
+    public static readonly HospitalizacionPermisos Todo = new HospitalizacionPermisos(true, true, false, true, true, true, true, true, true, true, true, true, true,
+        true, true, true, true, true, true, true, true) with { AltaMedica = true, Egresar = true, EgresoNoRetorno = true, CierreAdministrativo = true };
     public const string SchemaPlan = """
         {"children":[{"id":"s1","type":"section","label":"Valoracion","children":[
           {"id":"f1","type":"field","name":"riesgo_caidas","label":"Riesgo de caidas","fieldType":"select","required":true},
@@ -39,6 +42,11 @@ internal sealed class HospitalizacionOperacionKit
     public HospitalizacionVencimientosService Vencimientos { get; }
     public TareaLimpiezaService Limpieza { get; }
     public ConteoFisicoService Conteo { get; }
+    /// <summary>Ola 6: egreso con un gancho de salida y un aviso de alta falsos (nunca WhatsApp real).</summary>
+    public EgresoHospitalarioService Egresos { get; }
+    public List<EgresoHospitalarioDto> Salidas { get; } = [];
+    public List<HospitalizacionAltaNotificacion> AvisosAlta { get; } = [];
+    public bool GanchoFalla { get; set; }
     /// <summary>Urgencias con el gancho de la Capa 9 registrado, como en la aplicacion.</summary>
     public UrgenciasEpisodioService Urgencias { get; }
     public Guid Medico { get; }
@@ -68,7 +76,9 @@ internal sealed class HospitalizacionOperacionKit
         Estancia = new HospitalizacionEstanciaService(K.Factory, K.Tenant, audit, K.Clock, K.Episodios, K.Ubicaciones, K.Locations, K.Alertas, Politicas, Urgencias);
         Planes = new PlanCuidadoService(K.Factory, K.Tenant, audit, K.Clock, K.Alertas, Politicas);
         Interconsultas = new InterconsultaService(K.Factory, K.Tenant, audit, K.Clock, K.Episodios, K.Alertas, Politicas);
-        Permisos = new PermisoSalidaService(K.Factory, K.Tenant, audit, K.Clock, K.Episodios, K.Ubicaciones, K.Locations, K.Alertas, Politicas);
+        Egresos = new EgresoHospitalarioService(K.Factory, K.Tenant, audit, K.Clock, K.Episodios, K.Locations, K.Alertas, Politicas,
+            new AutorizacionTokenService(K.Factory, K.Tenant, audit, K.Clock), [new Gancho(this)], new Aviso(this), NullLogger<EgresoHospitalarioService>.Instance);
+        Permisos = new PermisoSalidaService(K.Factory, K.Tenant, audit, K.Clock, K.Episodios, K.Ubicaciones, K.Locations, K.Alertas, Politicas, Egresos);
         Limpieza = new TareaLimpiezaService(K.Factory, K.Tenant, audit, K.Clock, K.Locations, K.Alertas, Politicas);
         Conteo = new ConteoFisicoService(K.Factory, K.Tenant, audit, K.Clock, K.Alertas, Politicas);
         Vencimientos = new HospitalizacionVencimientosService(K.Factory, K.Tenant, audit, K.Clock, K.Ubicaciones, K.Locations, K.Alertas, Politicas,
@@ -91,7 +101,9 @@ internal sealed class HospitalizacionOperacionKit
 
         using var ctx = h.K.Nuevo();
         // Sede ya habilitada: el flujo de aprobacion se prueba en HospitalizacionPolicyServiceTests.
-        var p = new HospitalizacionPolicy { TenantId = h.K.Tenant.TenantId!.Value, SucursalId = h.Suc.Id, HabilitadoProduccion = true, ExigirPlanCuidadoParaRecibir = false };
+        // Sin reporte diario: lo prueba la ola 6 encendiendolo; asi no cambia el conteo de las otras pruebas del vigilante.
+        var p = new HospitalizacionPolicy { TenantId = h.K.Tenant.TenantId!.Value, SucursalId = h.Suc.Id, HabilitadoProduccion = true, ExigirPlanCuidadoParaRecibir = false,
+            HoraReporteDiario = null };
         politica?.Invoke(p);
         ctx.HospitalizacionPolicies.Add(p);
         await ctx.SaveChangesAsync();
@@ -210,4 +222,44 @@ internal sealed class HospitalizacionOperacionKit
 
     /// <summary>Otra persona en la sesion (la verificacion y la concurrencia lo necesitan).</summary>
     public void ComoUsuario(Guid usuario) => K.Tenant.UserId = usuario;
+
+    // ---------- ola 6 ----------
+
+    public AltaMedicaCmd CmdAlta(Guid episodio, EpisodioTipoEgreso tipo = EpisodioTipoEgreso.AltaMedica) =>
+        new(episodio, Medico, null, tipo, tipo == EpisodioTipoEgreso.Traslado ? "Hospital Universitario" : null, "CA40", "Neumonia", "Mejorado",
+            null, null, null, null, false, null, null, null, null, null, null, false, null, null);
+
+    /// <summary>Lista de egreso activa de la sede: items "clave:etiqueta:obligatorio[:automatico]".</summary>
+    public void Lista(int version, params string[] items) => Editar(db => db.EgresoChecklistVersiones.Add(new EgresoChecklistVersion
+    {
+        TenantId = K.Tenant.TenantId!.Value, SucursalId = Suc.Id, Version = version, Nombre = "Lista de egreso", Estado = ProtocoloEstado.Activo,
+        VigenteDesde = K.Clock.GetUtcNow().AddDays(-1),
+        ItemsJson = System.Text.Json.JsonSerializer.Serialize(items.Select(i => i.Split(':')).Select(p => new ChecklistItem(p[0], p[1], p[2] == "1", p.Length > 3 ? p[3] : null))),
+    }));
+
+    /// <summary>Alta, epicrisis vinculada y salida: el paciente sale por la puerta.</summary>
+    public async Task<EgresoHospitalarioDto> EgresadoAsync(Guid episodio)
+    {
+        await Egresos.RegistrarAltaMedicaAsync(CmdAlta(episodio), Todo);
+        await Egresos.VincularEpicrisisAsync(episodio, Historia(episodio, "EPICRISIS"), Todo);
+        return await Egresos.RegistrarSalidaFisicaAsync(new SalidaFisicaCmd(episodio), Todo);
+    }
+
+    private sealed class Gancho(HospitalizacionOperacionKit h) : IHospitalizacionEgresoListener
+    {
+        public Task OnSalidaFisicaAsync(EgresoHospitalarioDto egreso, Guid episodioId, Guid sucursalId, CancellationToken ct)
+        {
+            h.Salidas.Add(egreso);
+            return h.GanchoFalla ? throw new InvalidOperationException("gancho de prueba") : Task.CompletedTask;
+        }
+    }
+
+    private sealed class Aviso(HospitalizacionOperacionKit h) : IHospitalizacionAltaNotifier
+    {
+        public Task NotificarAltaAsync(HospitalizacionAltaNotificacion aviso, CancellationToken ct = default)
+        {
+            h.AvisosAlta.Add(aviso);
+            return Task.CompletedTask;
+        }
+    }
 }

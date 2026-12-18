@@ -378,6 +378,13 @@ public sealed class EpisodioService(
         e.FechaFin = null;
         e.TipoEgreso = null;
         e.DestinoEgreso = null;
+        // IMP-138 (Capa 9 doc 3 seccion 7): reabrir una hospitalizacion anula su egreso vigente (nunca se borra).
+        if (e.Tipo == EpisodioTipo.Hospitalizacion)
+        {
+            var anulado = $"Episodio reabierto: {motivo}";
+            foreach (var egreso in await db.EgresosHospitalarios.Where(x => x.EpisodioId == e.Id && !x.Anulado).ToListAsync(ct))
+                (egreso.Anulado, egreso.AnuladoMotivo) = (true, anulado.Length > 1000 ? anulado[..1000] : anulado);
+        }
         audit.Auditar(db, tenant, "episodio.reabrir", nameof(Episodio), e.Id, previo,
             hijoAnuladoId is Guid hijo ? new { Estado = e.Estado.ToString(), IngresoAnulado = true, EpisodioHijoId = hijo } : (object)new { Estado = e.Estado.ToString() },
             tenantId, motivo);

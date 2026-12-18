@@ -17,7 +17,7 @@
     Capa 9 Ola 3 (wireframes M4 Resumen y M4.2 Ubicacion): ficha del episodio hospitalario. Recibir, verificar brazalete y editar
     datos con hospitalizacion.ingresar. Al abrir se evalua el control de acceso de la Capa 20: sin el no se muestran los datos del
     ingreso y se ofrece el acceso de emergencia. Ola 4: plan de cuidados, historia, interconsultas, permisos de salida, alertas y
-    traslados. El egreso llega en la ola 6.
+    traslados. Ola 6: egreso en tres hitos (EgresoPanel).
 *@
 
 <div class="urg-backdrop"></div>
@@ -48,6 +48,7 @@
             <button class="urg-tab @(_tab == "historia" ? "sel" : "")" @onclick='() => Ir("historia")' data-testid="hos-ep-tab-historia">Historia</button>
             <button class="urg-tab @(_tab == "interconsultas" ? "sel" : "")" @onclick='() => Ir("interconsultas")' data-testid="hos-ep-tab-interconsultas">Interconsultas @if (_d.InterconsultasAbiertas > 0) { <span class="urg-badge">@_d.InterconsultasAbiertas</span> }</button>
             <button class="urg-tab @(_tab == "permisos" ? "sel" : "")" @onclick='() => Ir("permisos")' data-testid="hos-ep-tab-permisos">Permisos de salida</button>
+            <button class="urg-tab @(_tab == "egreso" ? "sel" : "")" @onclick='() => Ir("egreso")' data-testid="hos-ep-tab-egreso">Egreso</button>
             <button class="urg-tab @(_tab == "alertas" ? "sel" : "")" @onclick='() => Ir("alertas")' data-testid="hos-ep-tab-alertas">Alertas @if (_d.AlertasAbiertas > 0) { <span class="urg-badge">@_d.AlertasAbiertas</span> }</button>
         }
         @if (_d?.Ingreso is not null && Permisos.Codigos)
@@ -63,6 +64,7 @@
         else if (_tab == "historia") { <HistoriaPanel D="_d" Permisos="Permisos" OnAbrir="h => _hc = h" /> }
         else if (_tab == "interconsultas") { <InterconsultasPanel D="_d" Permisos="Permisos" ProfesionalId="ProfesionalId" OnHecho="HijoAsync" /> }
         else if (_tab == "permisos") { <PermisosSalidaPanel D="_d" Permisos="Permisos" ProfesionalId="ProfesionalId" OnHecho="HijoAsync" /> }
+        else if (_tab == "egreso") { <EgresoPanel D="_d" Permisos="Permisos" ProfesionalId="ProfesionalId" OnHecho="HijoAsync" OnAbrir="h => _hc = h" /> }
         else if (_tab == TabCodigo && _d.Ingreso is not null) { <CodigoAzulPanel D="_d" Permisos="Permisos" OnHecho="HijoAsync" /> }
         else if (_tab == "alertas") { <UrgenciasAlertasEpisodio EpisodioId="_d.Episodio.Id" Permisos="HospitalizacionUi.DeAlertas(Permisos)" Mostrar="MostrarAlerta" OnCambio="@(() => HijoAsync("Alerta acusada."))" /> }
         else if (_tab == "ubicacion")

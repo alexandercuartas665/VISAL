@@ -1,0 +1,72 @@
+@using Visal.Application.Hospitalizacion
+@using Visal.Domain.Hospitalizacion
+@using Visal.SuperAdmin.Components.Urgencias
+@inject IEgresoHospitalarioService Svc
+
+@* Capa 9 Ola 6 (wireframe 5.6): altas previstas o con alta medica del dia, sin salida, con lo que falta para que salgan. *@
+
+<div class="ase-card" data-testid="hos-altas">
+    <div class="hos-acc" style="justify-content:flex-start; margin-bottom:8px">
+        <label>Dia <input type="date" class="form-control form-control-sm" value="@_dia.ToString("yyyy-MM-dd")" @onchange="DiaAsync" data-testid="hos-altas-dia" /></label>
+    </div>
+    @if (_error is not null) { <div class="ase-alert">@_error</div> }
+    @if (_filas is null) { <div class="ase-empty">@(_error is null ? "Cargando..." : "")</div> }
+    else if (_filas.Count == 0) { <div class="ase-empty">No hay altas previstas ni altas medicas sin salida ese dia.</div> }
+    else
+    {
+        <div style="overflow-x:auto">
+        <table class="table table-sm table-hover urg-tbl">
+            <thead><tr><th>Paciente</th><th>Cama</th><th>Alta prevista</th><th>Alta medica</th><th>Lista</th><th>Falta para salir</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var a in _filas)
+                {
+                    <tr @key="a.Episodio.Episodio.Id" data-testid="hos-altas-fila">
+                        <td>@a.Episodio.PacienteNombre<div class="urg-num">@a.Episodio.Episodio.Numero</div></td>
+                        <td>@(a.Episodio.CamaCodigo ?? "-")</td>
+                        <td>@UrgenciasUi.FechaHora(a.AltaPrevistaEn)</td>
+                        <td>@(a.AltaMedicaEn is null ? "sin alta" : UrgenciasUi.FechaHora(a.AltaMedicaEn))</td>
+                        <td>@(a.ChecklistTotal == 0 ? "-" : $"{a.ChecklistHechos}/{a.ChecklistTotal}")</td>
+                        <td>@if (a.AltaMedicaEn is null) { <span class="text-muted">falta el alta medica</span> }
+                            else if (a.Faltantes.Count == 0) { <span class="urg-chip urg-sev-4">puede salir</span> }
+                            else { <small data-testid="hos-altas-faltan">@string.Join(" ", a.Faltantes)</small> }</td>
+                        <td><button class="btn btn-primary btn-sm" @onclick="() => OnAbrir.InvokeAsync(a.Episodio.Episodio.Id)" data-testid="hos-altas-abrir">Abrir</button></td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Guid SucursalId { get; set; }
+    [Parameter] public Guid? UnidadId { get; set; }
+    [Parameter, EditorRequired] public HospitalizacionPermisos Permisos { get; set; } = default!;
+    [Parameter] public int Version { get; set; }
+    [Parameter] public EventCallback<Guid> OnAbrir { get; set; }
+
+    private IReadOnlyList<AltaPrevistaDto>? _filas;
+    private DateOnly _dia = DateOnly.FromDateTime(HospitalizacionHora.Local(DateTimeOffset.UtcNow).DateTime);
+    private string? _error;
+    private (Guid, Guid?, int)? _cargado;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_cargado == (SucursalId, UnidadId, Version)) { return; }
+        _cargado = (SucursalId, UnidadId, Version);
+        await CargarAsync();
+    }
+
+    private Task DiaAsync(ChangeEventArgs e)
+    {
+        if (DateOnly.TryParse(e.Value?.ToString(), out var d)) { _dia = d; }
+        return CargarAsync();
+    }
+
+    private async Task CargarAsync()
+    {
+        _error = null;
+        try { _filas = await Svc.ListarAltasPrevistasAsync(SucursalId, UnidadId, _dia, Permisos); }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+    }
+}

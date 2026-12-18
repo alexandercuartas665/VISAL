@@ -11,7 +11,7 @@ using Visal.Domain.Hospitalizacion;
 namespace Visal.Application.Hospitalizacion;
 
 /// <inheritdoc cref="IHospitalizacionEstanciaService"/>
-public sealed class HospitalizacionEstanciaService(
+public sealed partial class HospitalizacionEstanciaService(
     IApplicationDbContextFactory dbFactory,
     ITenantContext tenant,
     IAuditWriter audit,

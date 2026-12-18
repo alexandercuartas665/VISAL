@@ -51,7 +51,7 @@
                         <select class="form-select form-select-sm" @bind="a.Medico" data-testid="hos-eg-medico"><option value="">Elige...</option>@foreach (var p in _profesionales) { <option value="@p.Id">@p.Nombre</option> }</select></label>
                     <label>Condicion de egreso
                         <select class="form-select form-select-sm" @bind="a.Condicion" data-testid="hos-eg-condicion"><option value="">-</option>@foreach (var c in _v.Condiciones) { <option value="@c">@c</option> }</select></label>
-                    <label>Hora del alta (vacia = ahora)<input type="datetime-local" class="form-control form-control-sm" value="@a.Hora" @onchange="x => a.Hora = x.Value?.ToString()" /></label>
+                    <label>@(a.Corrige ? "Hora del alta (vacia = la registrada)" : "Hora del alta (vacia = ahora)")<input type="datetime-local" class="form-control form-control-sm" value="@a.Hora" @onchange="x => a.Hora = x.Value?.ToString()" /></label>
                 </div>
                 <DiagnosticoCampo Etiqueta="Diagnostico de egreso" @bind-Codigo="a.DxCodigo" @bind-Nombre="a.DxNombre" />
                 @if (a.Tipo is EpisodioTipoEgreso.Traslado or EpisodioTipoEgreso.Remision)
@@ -86,7 +86,7 @@
                     <label class="urg-check"><input type="checkbox" @bind="a.Desacuerdo" /> Los representantes no estan de acuerdo</label>
                     @if (_v.EsSaludMental) { <small class="text-muted">Paciente con riesgo suicida: Psiquiatria valora la capacidad de decidir.</small> }
                 }
-                <label class="urg-campo">Motivo (si la hora no es la actual o el registro es tardio)<input class="form-control form-control-sm" @bind="a.Motivo" maxlength="1000" data-testid="hos-eg-motivo" /></label>
+                <label class="urg-campo">@(a.Corrige ? "Motivo de la correccion *" : "Motivo (si la hora no es la actual o el registro es tardio)")<input class="form-control form-control-sm" @bind="a.Motivo" maxlength="1000" data-testid="hos-eg-motivo" /></label>
                 <label class="urg-campo">Pendientes para el egreso<input class="form-control form-control-sm" @bind="a.Pendientes" maxlength="2000" /></label>
                 <div class="hos-acc" style="margin-top:8px">
                     <button class="btn btn-light btn-sm" @onclick="() => _alta = null">Descartar</button>
@@ -268,6 +268,7 @@
     private sealed class Alta
     {
         public EpisodioTipoEgreso Tipo { get; set; } = EpisodioTipoEgreso.AltaMedica;
+        public bool Corrige { get; set; }
         public string Medico { get; set; } = "";
         public string Condicion { get; set; } = "";
         public string Certificante { get; set; } = "";
@@ -360,7 +361,7 @@
         {
             Tipo = e.TipoEgreso, Medico = e.MedicoAltaProfesionalId?.ToString() ?? "", Condicion = e.CondicionEgreso ?? "", DxCodigo = e.DiagnosticoEgresoCodigo,
             DxNombre = e.DiagnosticoEgresoNombre, Destino = e.DestinoEgreso, CausaCodigo = e.CausaMuerteCodigo, CausaNombre = e.CausaMuerteNombre,
-            Certificado = e.CertificadoDefuncionNumero, MedicinaLegal = e.RequiereMedicinaLegal,
+            Certificado = e.CertificadoDefuncionNumero, MedicinaLegal = e.RequiereMedicinaLegal, Corrige = true,
         };
         return Task.CompletedTask;
     }

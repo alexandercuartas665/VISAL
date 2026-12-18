@@ -16,6 +16,8 @@ public static class HospitalizacionAlertaTipos
     /// <summary>Decision del usuario 2026-12-17: aviso a quienes responden interconsultas, al pedirla.</summary>
     public const string InterconsultaSolicitada = "hos.interconsulta_solicitada";
     public const string AltaPrevistaVencida = "hos.alta_prevista_vencida";
+    /// <summary>Alta medica sin salida fisica pasadas SalidaTrasAltaHoras (O3 del veredicto de la ola 6: tipo propio, no el de alta prevista).</summary>
+    public const string AltaSinSalida = "hos.alta_sin_salida";
     public const string EpicrisisPendiente = "hos.epicrisis_pendiente";
     public const string ContingenciaActiva = "hos.contingencia_activa";
     public const string ConteoFisicoPendiente = "hos.conteo_fisico_pendiente";

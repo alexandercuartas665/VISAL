@@ -59,12 +59,16 @@
                 <div class="urg-sec-t">
                     <span>@UrgenciasUi.FechaHora(p.SalidaEn) a @UrgenciasUi.FechaHora(p.RetornoEsperadoEn) <span class="urg-chip @(p.Vencido ? "urg-chip-alerta" : "")">@Estado(p)</span>
                         @if (p.CamaLiberada) { <span class="urg-chip">cama liberada</span> }</span>
-                    @if (p.Abierto && Permisos.PermisoSalida && _retorno != p.Id)
+                    @if (p.Abierto && (Permisos.PermisoSalida || Permisos.EgresoNoRetorno) && _retorno != p.Id)
                     {
                         <span class="hos-acc">
-                            @if (p.SalidaEn <= DateTimeOffset.UtcNow) { <button class="btn btn-primary btn-sm" @onclick="() => RetornoAsync(p)" data-testid="hos-ps-retorno">Registrar regreso</button> }
-                            @if (p.Vencido && Permisos.EgresoNoRetorno) { <button class="btn btn-outline-danger btn-sm" @onclick="() => NoRetornoAsync(p.Id)" data-testid="hos-ps-no-retorno">No regreso</button> }
-                            else { <button class="btn btn-outline-secondary btn-sm" @onclick="() => (_cancelar, _errorMotivo) = (p.Id, null)" data-testid="hos-ps-cancelar">Cancelar permiso</button> }
+                            @* O2 (veredicto ola 6): cancelar solo antes de salir; ya fuera, regreso o no retorno. *@
+                            @if (p.SalidaEn <= DateTimeOffset.UtcNow)
+                            {
+                                @if (Permisos.PermisoSalida) { <button class="btn btn-primary btn-sm" @onclick="() => RetornoAsync(p)" data-testid="hos-ps-retorno">Registrar regreso</button> }
+                                @if (p.Vencido && Permisos.EgresoNoRetorno) { <button class="btn btn-outline-danger btn-sm" @onclick="() => NoRetornoAsync(p.Id)" data-testid="hos-ps-no-retorno">No regreso</button> }
+                            }
+                            else if (Permisos.PermisoSalida) { <button class="btn btn-outline-secondary btn-sm" @onclick="() => (_cancelar, _errorMotivo) = (p.Id, null)" data-testid="hos-ps-cancelar">Cancelar permiso</button> }
                         </span>
                     }
                 </div>

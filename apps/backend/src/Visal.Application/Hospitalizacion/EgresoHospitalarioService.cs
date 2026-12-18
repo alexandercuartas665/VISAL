@@ -115,6 +115,19 @@ public sealed class EgresoHospitalarioService(
 
     // ---------- alta medica ----------
 
+    public const string MsgMotivoCorreccion = "Indica el motivo de la correccion del alta.";
+    public const string MsgNotaSinRecibir = "Enfermeria no habia recibido al paciente: escribe en la nota de la salida lo ocurrido (minimo 5 caracteres).";
+
+    /// <summary>Todo lo que registra el alta medica: la auditoria de una correccion guarda el estado anterior completo (O1).</summary>
+    internal static object EstadoAlta(EgresoHospitalario g) => new
+    {
+        g.AltaMedicaEn, TipoEgreso = g.TipoEgreso.ToString(), g.MedicoAltaProfesionalId, g.DestinoEgreso, g.DiagnosticoEgresoCodigo, g.DiagnosticoEgresoNombre,
+        g.CondicionEgreso, g.CausaMuerteCodigo, g.CausaMuerteNombre, g.MedicoCertificanteProfesionalId, g.CertificadoDefuncionNumero, g.RequiereMedicinaLegal,
+        g.FallecidoEn, g.RegistroTardioMotivo, g.AltaVoluntariaDocumentoId, AltaVoluntariaFirmante = g.AltaVoluntariaFirmante?.ToString(),
+        CapacidadDecidir = g.CapacidadDecidir?.ToString(), g.CapacidadValoradaPorProfesionalId, g.CapacidadValoradaEn, g.IncapacidadDocumentoId,
+        g.RepresentantesEnDesacuerdo, g.PendientesJson,
+    };
+
     public async Task<EgresoHospitalarioDto> RegistrarAltaMedicaAsync(AltaMedicaCmd cmd, HospitalizacionPermisos permisos, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(cmd);
@@ -160,8 +173,10 @@ public sealed class EgresoHospitalarioService(
 
         var ahora = clock.GetUtcNow();
         var ingresoEn = await EstanciaDb.IngresoEnAsync(db, e, ct);
+        // O1 (veredicto ola 6): corregir el alta exige motivo y, sin hora nueva, conserva la hora registrada.
+        if (egreso is not null && motivo is null) throw new InvalidOperationException(MsgMotivoCorreccion);
         if (cmd.AltaMedicaEn is not null && motivo is null) throw new InvalidOperationException("Indica por que el alta se registra con otra hora.");
-        var alta = EstanciaDb.Hora(cmd.AltaMedicaEn, ahora, ingresoEn, "el alta");
+        var alta = egreso?.AltaMedicaEn is DateTimeOffset registrada && cmd.AltaMedicaEn is null ? registrada : EstanciaDb.Hora(cmd.AltaMedicaEn, ahora, ingresoEn, "el alta");
         DateTimeOffset? fallecido = fallecimiento ? EstanciaDb.Hora(cmd.FallecidoEn, ahora, ingresoEn, "la muerte") : null;
         var tardio = fallecido is DateTimeOffset f && HospitalizacionPlazos.FallecimientoEsTardio(f, ahora, politica.FallecimientoTardioHoras);
         var (suicida, _) = await PermisoSalidaService.SaludMentalAsync(db, e, ct);
@@ -183,7 +198,8 @@ public sealed class EgresoHospitalarioService(
             egreso.ChecklistJson = EgresoChecklist.Escribir(EgresoChecklist.Congelar(ChecklistItems.Leer(version?.ItemsJson) ?? []));
             db.EgresosHospitalarios.Add(egreso);
         }
-        var previo = nuevo ? null : new { egreso.AltaMedicaEn, TipoEgreso = egreso.TipoEgreso.ToString(), egreso.MedicoAltaProfesionalId };
+        var previo = nuevo ? null : EstadoAlta(egreso);
+        var tardioPrevio = egreso.RegistroTardioMotivo;
         egreso.AltaMedicaEn = alta;
         egreso.MedicoAltaProfesionalId = cmd.MedicoAltaProfesionalId;
         egreso.TipoEgreso = cmd.TipoEgreso;
@@ -197,7 +213,8 @@ public sealed class EgresoHospitalarioService(
         egreso.CertificadoDefuncionNumero = fallecimiento ? certificado : null;
         egreso.RequiereMedicinaLegal = fallecimiento && cmd.RequiereMedicinaLegal;
         egreso.FallecidoEn = fallecido;
-        egreso.RegistroTardioMotivo = motivo;
+        // El motivo de una correccion va a la auditoria; el del registro tardio solo cambia si cambia la hora o la muerte es tardia.
+        egreso.RegistroTardioMotivo = nuevo || cmd.AltaMedicaEn is not null || tardio ? motivo : tardioPrevio;
         egreso.AltaVoluntariaDocumentoId = voluntaria ? cmd.AltaVoluntariaDocumentoId : null;
         egreso.AltaVoluntariaFirmante = voluntaria ? cmd.Firmante : null;
         egreso.CapacidadDecidir = voluntaria ? cmd.Capacidad : null;
@@ -207,8 +224,7 @@ public sealed class EgresoHospitalarioService(
         egreso.RepresentantesEnDesacuerdo = voluntaria && cmd.RepresentantesEnDesacuerdo;
         egreso.PendientesJson = pendientes is null ? null : JsonSerializer.Serialize(new[] { pendientes });
         audit.Auditar(db, tenant, nuevo ? "hospitalizacion.alta_medica" : "hospitalizacion.alta_medica_corregir", nameof(EgresoHospitalario), egreso.Id, previo,
-            new { egreso.EpisodioId, egreso.AltaMedicaEn, TipoEgreso = egreso.TipoEgreso.ToString(), egreso.MedicoAltaProfesionalId, egreso.ChecklistVersionId,
-                Tardio = motivo is not null }, e.TenantId, motivo);
+            new { egreso.EpisodioId, egreso.ChecklistVersionId, Alta = EstadoAlta(egreso) }, e.TenantId, motivo);
         await db.SaveChangesAsync(ct);
         var dto = await DtoAsync(db, egreso, ct);
         await tx.CommitAsync(ct);
@@ -227,7 +243,7 @@ public sealed class EgresoHospitalarioService(
             if (egreso.AltaMedicaEn is null) throw new InvalidOperationException(MsgSinAlta);
             if (egreso.SalidaFisicaEn is not null) throw new InvalidOperationException("El paciente ya salio: el alta no se anula; si regresa, se reabre el episodio.");
             (egreso.Anulado, egreso.AnuladoMotivo) = (true, SolicitudIngresoService.Opcional(texto, 1000, "El motivo"));
-            await HospitalizacionAlertas.CerrarAsync(alertas, db, e.Id, "Alta medica anulada", ct, HospitalizacionAlertaTipos.AltaPrevistaVencida);
+            await HospitalizacionAlertas.CerrarAsync(alertas, db, e.Id, "Alta medica anulada", ct, HospitalizacionAlertaTipos.AltaSinSalida);
             audit.Auditar(db, tenant, "hospitalizacion.alta_medica_anular", nameof(EgresoHospitalario), egreso.Id, new { egreso.AltaMedicaEn },
                 new { Anulado = true }, e.TenantId, texto);
         }, permitirSalida: false, ct);
@@ -309,8 +325,11 @@ public sealed class EgresoHospitalarioService(
             c.Agendada, SolicitudIngresoService.Opcional(c.Nota, 500, "La nota de la cita"))).ToList();
         return await ConEgresoAsync(episodioId, (db, e, egreso) =>
         {
+            // O7 (veredicto ola 6): la lista se reemplaza; la auditoria guarda la anterior y la nueva completas.
+            var anterior = egreso.CitasControlJson;
             egreso.CitasControlJson = limpias.Count == 0 ? null : JsonSerializer.Serialize(limpias, Json);
-            audit.Auditar(db, tenant, "hospitalizacion.egreso_citas", nameof(EgresoHospitalario), egreso.Id, null, new { Citas = limpias.Count }, e.TenantId);
+            audit.Auditar(db, tenant, "hospitalizacion.egreso_citas", nameof(EgresoHospitalario), egreso.Id, new { Citas = anterior },
+                new { Citas = egreso.CitasControlJson }, e.TenantId);
             return Task.CompletedTask;
         }, permitirSalida: false, ct);
     }
@@ -419,6 +438,9 @@ public sealed class EgresoHospitalarioService(
         }
         var errores = Detallar(EgresoValidator.ValidarSalidaFisica(ctx, EgresoExigencias.Desde(Entidad(politica))), faltantesLista);
         if (errores.Count > 0) throw new InvalidOperationException(string.Join(" ", errores));
+        // O4 (veredicto ola 6): cerrar antes de que enfermeria reciba al paciente (fallecimiento en Arrived) exige la nota de la salida; se dice aqui y no en el cierre del episodio.
+        if (e.Estado == EpisodioEstado.Arrived && (nota ?? tardio) is not { Length: >= 5 })
+            throw new InvalidOperationException(MsgNotaSinRecibir);
 
         if (egreso is null)
         {

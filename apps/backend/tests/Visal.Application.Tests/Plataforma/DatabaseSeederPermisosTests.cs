@@ -122,6 +122,19 @@ public sealed class DatabaseSeederPermisosTests
             || p.Contains("habilitar") || p.Contains("kpis") || p.Contains("override"));
     }
 
+    /// <summary>USUARIO 2026-12-17 (veredicto ola 6): el no retorno por fuga o abandono lo registran medico y coordinacion, no enfermeria.</summary>
+    [Fact]
+    public async Task El_no_retorno_lo_registra_el_medico_y_no_enfermeria()
+    {
+        var (db, seeder, _) = await MontarConSedeAsync();
+        await seeder.EnsureCuentaE2EAsync(DatabaseSeeder.E2EBaseDatos);
+
+        Assert.Contains("hospitalizacion.egreso_no_retorno", await PermisosDeAsync(db, DatabaseSeeder.RolMedicoHospitalario));
+        Assert.DoesNotContain("hospitalizacion.egreso_no_retorno", await PermisosDeAsync(db, DatabaseSeeder.RolEnfermeriaHospitalaria));
+        Assert.Contains("hospitalizacion.egreso_no_retorno", DatabaseSeeder.CuentasHospitalizacion.Single(c => c.Email.StartsWith("e2e.medico")).Permisos);
+        Assert.Contains("hospitalizacion.egreso_no_retorno", DatabaseSeeder.CuentasHospitalizacion.Single(c => c.Email.StartsWith("e2e.coordinacion")).Permisos);
+    }
+
     [Fact]
     public async Task Cuenta_e2e_con_rol_minimo_sin_urgencias_y_solo_la_sede_de_cali()
     {

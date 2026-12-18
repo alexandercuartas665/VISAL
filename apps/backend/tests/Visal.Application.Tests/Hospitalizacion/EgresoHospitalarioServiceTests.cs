@@ -132,7 +132,7 @@ public sealed class EgresoHospitalarioServiceTests
         await h.Egresos.RegistrarAltaMedicaAsync(h.CmdAlta(ep), H.Todo);
         h.Avanzar(TimeSpan.FromHours(7));
         await h.VencerAsync();
-        Assert.Single(h.Alertas(HospitalizacionAlertaTipos.AltaPrevistaVencida));
+        Assert.Single(h.Alertas(HospitalizacionAlertaTipos.AltaSinSalida));
         await h.Egresos.VincularEpicrisisAsync(ep, h.Historia(ep, "EPICRISIS"), H.Todo);
         h.GanchoFalla = true;
 
@@ -142,7 +142,7 @@ public sealed class EgresoHospitalarioServiceTests
         Assert.Equal((EpisodioEstado.Finished, (EpisodioTipoEgreso?)EpisodioTipoEgreso.AltaMedica), (e.Estado, e.TipoEgreso));
         Assert.Equal(LocationEstado.Limpieza, h.Estado("101A"));
         Assert.Single(h.Leer(db => db.TareasLimpieza.Where(t => t.LocationId == h.Camas["101A"]).ToList()));
-        Assert.Empty(h.Alertas(HospitalizacionAlertaTipos.AltaPrevistaVencida));
+        Assert.Empty(h.Alertas(HospitalizacionAlertaTipos.AltaSinSalida));
         // El gancho que falla no deshace la salida.
         Assert.Equal(dto.Id, Assert.Single(h.Salidas).Id);
         Assert.Contains("ya salio", await ErrorAsync(() => h.Egresos.RegistrarSalidaFisicaAsync(Salida(ep), H.Todo)));
@@ -397,6 +397,10 @@ public sealed class EgresoHospitalarioServiceTests
         await h.VencerAsync();
         var r = Assert.Single(h.Alertas(HospitalizacionAlertaTipos.ReporteDiario));
         Assert.Contains("altasMedicasSinSalida\":1", r.PayloadJson);
+        // O6 (veredicto ola 6): la referencia del reporte no depende del UUID del dia-cama.
+        var hoy = new DateOnly(2026, 12, 5);
+        Assert.Equal(HospitalizacionVencimientosService.ReferenciaReporte(h.Unidad, hoy), r.ReferenciaId);
+        Assert.NotEqual(EpisodioEstanciaCargoSource.OrigenIdDe(h.Unidad, hoy), r.ReferenciaId);
 
         h.Avanzar(TimeSpan.FromDays(1));
         await h.VencerAsync();
@@ -433,7 +437,7 @@ public sealed class EgresoHospitalarioServiceTests
         h.CambiarPolitica(p => p.NotificarAltaWhatsApp = true);
         var otro = await h.IngresadoAsync("8051", "102A");
         await h.Egresos.RegistrarAltaMedicaAsync(h.CmdAlta(otro), H.Todo);
-        await h.Egresos.RegistrarAltaMedicaAsync(h.CmdAlta(otro) with { CondicionEgreso = "Igual" }, H.Todo);
+        await h.Egresos.RegistrarAltaMedicaAsync(h.CmdAlta(otro) with { CondicionEgreso = "Igual", Motivo = "Condicion mal registrada" }, H.Todo);
         Assert.Equal(otro, Assert.Single(h.AvisosAlta).EpisodioId);
 
         var muere = await h.IngresadoAsync("8052", "103");

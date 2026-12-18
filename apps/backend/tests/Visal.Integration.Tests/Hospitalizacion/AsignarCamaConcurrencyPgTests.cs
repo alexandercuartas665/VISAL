@@ -340,4 +340,49 @@ public sealed class AsignarCamaConcurrencyPgTests(EpisodiosPgFixture fx) : IClas
             }
         }
     }
+
+    // ---------- Ola 6 (O8 del veredicto) ----------
+
+    private sealed class SinAviso : IHospitalizacionAltaNotifier
+    {
+        public Task NotificarAltaAsync(HospitalizacionAltaNotificacion n, CancellationToken ct = default) => Task.CompletedTask;
+    }
+
+    private static EgresoHospitalarioService Ola6(Montaje m)
+    {
+        var tenant = new Tenant(m.S.TenantId);
+        var audit = new AuditWriter(m.S.Factory.Create());
+        var actual = new UsuarioTenantActual(m.S.Factory, tenant);
+        var alertas = new AlertaClinicaService(m.S.Factory, tenant, audit, TimeProvider.System);
+        var politicas = new HospitalizacionPolicyService(m.S.Factory, tenant, new MemoryCache(new MemoryCacheOptions()), audit, TimeProvider.System,
+            new AprobacionClinicaService(m.S.Factory, tenant, actual, new AmbitoAprobacionRegistry(Array.Empty<AmbitoAprobacion>()), audit, TimeProvider.System), actual);
+        return new EgresoHospitalarioService(m.S.Factory, tenant, audit, TimeProvider.System, m.S.Episodios, m.S.Locations, alertas, politicas,
+            new Visal.Application.Tenancy.AutorizacionTokenService(m.S.Factory, tenant, audit, TimeProvider.System), [], new SinAviso(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<EgresoHospitalarioService>.Instance);
+    }
+
+    [Fact]
+    public async Task Dos_salidas_fisicas_a_la_vez_dejan_un_solo_egreso_y_la_cama_libre_una_vez()
+    {
+        var m = await MontarAsync(Vueltas);
+        var egresos = Ola6(m);
+        var todo = Todo with { AltaMedica = true, Egresar = true };
+        for (var i = 0; i < Vueltas; i++)
+        {
+            var (ep, _) = await IngresadoAsync(m, i, "90" + i);
+            // Fallece antes de que enfermeria lo reciba: alta de fallecimiento en Arrived y salida con nota (O4).
+            await egresos.RegistrarAltaMedicaAsync(new AltaMedicaCmd(ep, m.Medico, null, EpisodioTipoEgreso.Fallecimiento, null, "CA40", "Neumonia", null,
+                "CA40", "Neumonia", m.Medico), todo);
+            var salida = new SalidaFisicaCmd(ep, Nota: "Fallecio antes de recibirlo en piso");
+
+            await GanaUnaAsync(() => egresos.RegistrarSalidaFisicaAsync(salida, todo), () => egresos.RegistrarSalidaFisicaAsync(salida, todo));
+
+            await using var c = fx.NewContext(m.S.TenantId);
+            Assert.Equal(1, await c.EgresosHospitalarios.CountAsync(g => g.EpisodioId == ep && g.SalidaFisicaEn != null));
+            Assert.Equal(EpisodioEstado.Finished, (await c.Episodios.FirstAsync(e => e.Id == ep)).Estado);
+            var ubicaciones = await c.EpisodioUbicaciones.Where(u => u.EpisodioId == ep).ToListAsync();
+            Assert.Equal((1, 0), (ubicaciones.Count, ubicaciones.Count(u => u.Hasta == null)));
+            Assert.Equal(1, await c.TareasLimpieza.CountAsync(t => t.LocationId == ubicaciones[0].LocationId));
+        }
+    }
 }

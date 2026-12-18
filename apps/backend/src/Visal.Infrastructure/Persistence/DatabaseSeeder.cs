@@ -293,6 +293,8 @@ public sealed class DatabaseSeeder
         "urgencias", "urgencias.triaje", "urgencias.atender", "urgencias.codigos", "urgencias.cerrar", "urgencias.alertas",
         "hospitalizacion", "hospitalizacion.solicitar", "hospitalizacion.trasladar", "hospitalizacion.cambiar_tratante",
         "hospitalizacion.interconsulta", "hospitalizacion.interconsulta.responder", "hospitalizacion.permiso_salida", "hospitalizacion.alta_medica",
+        // USUARIO 2026-12-17 (veredicto ola 6): el no retorno lo registran medico y coordinacion.
+        "hospitalizacion.egreso_no_retorno",
         "hospitalizacion.codigos", "hospitalizacion.alertas", "historias", "notas", "ordenes",
     ];
 

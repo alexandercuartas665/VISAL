@@ -28,6 +28,9 @@ namespace Visal.Integration.Tests.Hospitalizacion;
 /// 300 ms), el resumen de la sede, la Lista (90 dias, pagina 1), los indicadores (93 dias, sin cache) y el CSV de la Lista
 /// (93 dias completo), y deja EXPLAIN (ANALYZE, BUFFERS) del mapa y de los indicadores en el output y en
 /// %TEMP%/visal-perf-hos.txt. Corre en su propia coleccion sin paralelismo, como la de Urgencias; no toca la base de desarrollo.
+/// Residuo O1 del veredicto de la ola 8: en la suite de rutina solo se afirma lo funcional y los tiempos quedan como dato del
+/// informe (en una maquina compartida el p50 llego a 1,2 s con las consultas bien). El umbral de 300 ms se exige solo en la
+/// corrida de medicion, con VISAL_PERF_ESTRICTO=1 y el filtro Category=Perf (paso 2 del plan de deploy, doc 6).
 /// </summary>
 [Trait("Category", "Perf")]
 [Collection(HospitalizacionRendimientoColeccion.Nombre)]
@@ -37,6 +40,8 @@ public sealed class HospitalizacionRendimientoPgTests(EpisodiosPgFixture fx, ITe
     private const int Habitaciones = 30;
     private const int Abiertos = 45;
     private const int DiasHistoria = 180;
+    private const double UmbralMapaMs = 300;
+    private static bool Estricto => Environment.GetEnvironmentVariable("VISAL_PERF_ESTRICTO") == "1";
     private static readonly string[] Servicios = ["Medicina Interna", "Cirugia General", "Ortopedia", "Pediatria"];
     private static readonly HospitalizacionPermisos Todo = new(true, true, false, true, true, true, true, true, true, true) { Kpis = true };
 
@@ -179,10 +184,11 @@ public sealed class HospitalizacionRendimientoPgTests(EpisodiosPgFixture fx, ITe
         await ExplicarAsync(conexion, "GetMapaAsync", mapa, informe);
         await ExplicarAsync(conexion, "GetResumenAsync", kpi, informe);
 
+        informe.Insert(informe.ToString().IndexOf('\n') + 1, Inv($"Umbral del mapa: p50 < {UmbralMapaMs} ms -> {(p50 < UmbralMapaMs ? "CUMPLE" : "NO CUMPLE")} ({(Estricto ? "exigido: VISAL_PERF_ESTRICTO=1" : "solo dato; se exige con VISAL_PERF_ESTRICTO=1")})\n"));
         var texto = informe.ToString();
         output.WriteLine(texto);
         await File.WriteAllTextAsync(Path.Combine(Path.GetTempPath(), "visal-perf-hos.txt"), texto);
-        Assert.True(p50 < 300, Inv($"p50 del mapa {p50:F1} ms (umbral 300 ms)."));
+        if (Estricto) Assert.True(p50 < UmbralMapaMs, Inv($"p50 del mapa {p50:F1} ms (umbral {UmbralMapaMs} ms)."));
     }
 
     private static string Inv(FormattableString s) => s.ToString(CultureInfo.InvariantCulture);

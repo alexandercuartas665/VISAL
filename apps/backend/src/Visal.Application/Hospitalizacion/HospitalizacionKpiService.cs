@@ -155,12 +155,18 @@ public sealed class HospitalizacionKpiService(
             for (var d = desde; d <= hasta; d = d.AddDays(1))
             {
                 var dIni = UrgenciasKpiService.InicioDia(d);
+                var dFin = dIni.AddDays(1);
+                // Ola 8 (O5 de la ola 7): cada muestra recorre solo las estancias que tocan el dia, no las de todo el rango.
+                var delDia = ubic.Where(x => x.Desde < dFin && (x.Hasta == null || x.Hasta > dIni)).ToList();
                 var muestras = new List<decimal>();
+                var ocupadas = new HashSet<Guid>();
                 for (var k = 0; k < 24 * 60 / MuestreoOcupacionMin; k++)
                 {
                     var t = dIni.AddMinutes(k * MuestreoOcupacionMin);
                     if (t > ahora) break;
-                    var ocupadas = ubic.Where(x => x.Desde <= t && (x.Hasta == null || x.Hasta > t)).Select(x => x.LocationId).Distinct().ToList();
+                    ocupadas.Clear();
+                    foreach (var x in delDia)
+                        if (x.Desde <= t && (x.Hasta == null || x.Hasta > t)) ocupadas.Add(x.LocationId);
                     var enContingencia = ocupadas.Count(contingencia.Contains);
                     muestras.Add(100m * (ocupadas.Count(normales.Contains) + enContingencia) / (normales.Count + enContingencia));
                 }
@@ -174,9 +180,11 @@ public sealed class HospitalizacionKpiService(
 
     private static KpiFilaDto Giro(int egresos, int capacidad, int dias, string umbrales)
     {
-        decimal? giro = capacidad == 0 ? null : (decimal)egresos / capacidad * 30m / dias;
-        return Fila("giroCamaMes", "Giro cama (egresos / camas, mes)", giro, capacidad == 0 ? 0 : Math.Max(egresos, 1), "", $"{egresos} egresos", umbrales,
-            KpiSentido.MayorEsMejor, $"{capacidad} camas; llevado a 30 dias");
+        // O2 del veredicto de la ola 7: sin egresos en el rango no hay giro que colorear ("sin datos"), no un 0 en atencion.
+        decimal? giro = capacidad == 0 || egresos == 0 ? null : (decimal)egresos / capacidad * 30m / dias;
+        var nota = capacidad == 0 ? "Sin camas activas." : egresos == 0 ? $"{capacidad} camas; sin egresos en el rango." : $"{capacidad} camas; llevado a 30 dias";
+        return Fila("giroCamaMes", "Giro cama (egresos / camas, mes)", giro, giro is null ? 0 : egresos, "", $"{egresos} egresos", umbrales,
+            KpiSentido.MayorEsMejor, nota);
     }
 
     /// <summary>Promedio de dias por servicio tratante; el color compara cada servicio con su historico (180 dias antes).</summary>

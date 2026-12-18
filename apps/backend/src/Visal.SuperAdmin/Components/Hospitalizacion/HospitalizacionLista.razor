@@ -79,7 +79,7 @@
     private bool _soloAbiertos;
     // Capa 9 Ola 7: mismos filtros que la busqueda, salvo el texto (nombre o documento en la URL = PHI en logs).
     private string ExportUrl =>
-        $"hospitalizacion/export.csv?sucursalId={SucursalId}" + (_alcance == "unidad" ? $"&unidadId={UnidadId}" : "")
+        $"{HospitalizacionExportHttp.RutaLista}?sucursalId={SucursalId}" + (_alcance == "unidad" ? $"&unidadId={UnidadId}" : "")
         + (string.IsNullOrEmpty(_estado) ? "" : $"&estado={_estado}") + (string.IsNullOrWhiteSpace(_servicio) ? "" : $"&servicio={Uri.EscapeDataString(_servicio.Trim())}")
         + $"&desde={_desde:yyyy-MM-dd}&hasta={_hasta:yyyy-MM-dd}&soloAbiertos={(_soloAbiertos ? "true" : "false")}";
 

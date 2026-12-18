@@ -157,7 +157,7 @@
     private IReadOnlyList<LimpiezaUnidadDto> _unidades = [];
     private Guid? _unidad;
     // Capa 9 Ola 7: CSV de las tareas de los ultimos 30 dias de la unidad visible (o todas).
-    private string ExportUrl => $"hospitalizacion/limpieza/export.csv?sucursalId={SucursalId}" + ((UnidadId ?? _unidad) is Guid u ? $"&unidadId={u}" : "");
+    private string ExportUrl => $"{HospitalizacionExportHttp.RutaLimpieza}?sucursalId={SucursalId}" + ((UnidadId ?? _unidad) is Guid u ? $"&unidadId={u}" : "");
     private bool _terminadas, _ocupado, _tarde;
     private string? _error, _ok, _errorModal, _observacion, _horaReal, _motivoTarde, _motivo;
     private Guid? _terminando;

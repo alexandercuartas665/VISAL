@@ -129,8 +129,15 @@ public sealed class HospitalizacionKpiServiceTests
         var reingreso = Fila(r, "reingreso30dPct");
         Assert.Equal((33.3m, 3), (reingreso.ValorNumerico, reingreso.DenominadorN));
 
-        // Con la unidad elegida da lo mismo (una sola unidad) y otra sede del mismo tenant no ve nada.
+        // Con la unidad elegida da lo mismo (una sola unidad) y otra sede del mismo tenant no ve nada (O4 del veredicto de la ola 7).
         Assert.Equal(12m, Fila(await Kpis(h).GetResumenAsync(h.Suc.Id, h.Unidad, Hoy, Hoy, P), "giroCamaMes").ValorNumerico);
+        var otraSede = h.K.Sucursal("OTRA");
+        var otra = await Kpis(h).GetResumenAsync(otraSede.Id, null, Hoy, Hoy, P);
+        Assert.Equal((0, 0, 0, KpiSemaforo.SinDatos), (Fila(otra, "mortalidadPct").DenominadorN, Fila(otra, "reingreso30dPct").DenominadorN,
+            Fila(otra, "giroCamaMes").DenominadorN, Fila(otra, "giroCamaMes").Semaforo));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Kpis(h).GetResumenAsync(otraSede.Id, h.Unidad, Hoy, Hoy, P));
+        Assert.Equal([HospitalizacionKpiService.EncabezadoLimpieza], await TodasAsync(Kpis(h).ExportarLimpiezaCsvAsync(otraSede.Id, null, Hoy, Hoy, H.Todo)));
+        Assert.Single(await TodasAsync(Kpis(h).ExportarEpisodiosCsvAsync(new HospitalizacionFiltro(otraSede.Id, SoloAbiertos: false), H.Todo)));
     }
 
     [Fact]
@@ -212,6 +219,14 @@ public sealed class HospitalizacionKpiServiceTests
         var sinCama = Fila(r, "solicitudesSinCama");
         Assert.Equal((1m, "1 pendientes ahora"), (sinCama.ValorNumerico, sinCama.Denominador));
         Assert.Equal(KpiSemaforo.SinUmbral, sinCama.Semaforo);
+    }
+
+    [Fact]
+    public async Task Sin_egresos_el_giro_queda_sin_datos_con_la_nota()
+    {
+        var h = await H.CrearAsync(p => p.KpiUmbralesJson = Umbrales);
+        var giro = Fila(await Kpis(h).GetResumenAsync(h.Suc.Id, null, Hoy, Hoy, P), "giroCamaMes");
+        Assert.Equal(("-", KpiSemaforo.SinDatos, "5 camas; sin egresos en el rango."), (giro.Valor, giro.Semaforo, giro.Nota));
     }
 
     [Fact]

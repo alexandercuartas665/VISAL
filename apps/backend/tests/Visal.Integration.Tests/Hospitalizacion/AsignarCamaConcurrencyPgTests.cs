@@ -242,6 +242,45 @@ public sealed class AsignarCamaConcurrencyPgTests(EpisodiosPgFixture fx) : IClas
         Assert.Equal(1, Assert.Single(await tablero.GetResumenSedeAsync(m.Sucursal)).Ocupadas);
     }
 
+    // ---------- Ola 9: historial de estados de cama ----------
+
+    [Fact]
+    public async Task El_historial_de_estados_se_escribe_con_su_sede_y_el_backfill_hereda_la_sede_del_arbol()
+    {
+        var m = await MontarAsync(1);
+        var (cama, otra) = await HabitacionDobleAsync(m, "901");
+        await m.Solicitudes.IngresarAsync(Ingreso(m, await PedirAsync(m, 0), cama), Todo);
+
+        await using (var c = fx.NewContext(m.S.TenantId))
+        {
+            var filas = await c.LocationEstadosHistorial.Where(h => h.LocationId == cama).OrderBy(h => h.Desde).ThenBy(h => h.CreatedAt).ToListAsync();
+            Assert.Equal((LocationEstado?)null, filas[0].EstadoAnterior);
+            Assert.Equal(LocationEstado.Ocupada, filas[^1].EstadoNuevo);
+            Assert.All(filas, f => Assert.Equal(m.Sucursal, f.SucursalId));
+        }
+
+        // Backfill de la migracion en una transaccion que se deshace: una fila por ubicacion del tenant, con la sede heredada.
+        string conexion;
+        await using (var c = fx.NewContext(m.S.TenantId)) conexion = c.Database.GetConnectionString()!;
+        await using var cn = new Npgsql.NpgsqlConnection(conexion);
+        await cn.OpenAsync();
+        await using var tx = await cn.BeginTransactionAsync();
+        async Task<long> Escalar(string sql)
+        {
+            await using var cmd = new Npgsql.NpgsqlCommand(sql, cn, tx);
+            cmd.Parameters.AddWithValue("t", m.S.TenantId);
+            return Convert.ToInt64(await cmd.ExecuteScalarAsync());
+        }
+        await Escalar("DELETE FROM location_estado_historial WHERE tenant_id = @t");
+        await using (var b = new Npgsql.NpgsqlCommand(Visal.Infrastructure.Persistence.Migrations.AddLocationEstadoHistorial.BackfillSql, cn, tx))
+            await b.ExecuteNonQueryAsync();
+        var ubicaciones = await Escalar("SELECT count(*) FROM locations WHERE tenant_id = @t");
+        Assert.Equal(ubicaciones, await Escalar("SELECT count(*) FROM location_estado_historial WHERE tenant_id = @t AND estado_anterior IS NULL"));
+        Assert.Equal(0, await Escalar("SELECT count(*) FROM location_estado_historial h JOIN locations l ON l.id = h.location_id WHERE h.tenant_id = @t AND l.nivel = 3 AND h.sucursal_id IS NULL"));
+        Assert.Equal(1, await Escalar($"SELECT count(*) FROM location_estado_historial WHERE tenant_id = @t AND location_id = '{otra}' AND estado_nuevo = 0"));
+        await tx.RollbackAsync();
+    }
+
     // ---------- Ola 4 ----------
 
     private static readonly HospitalizacionPermisos Estancia4 = Todo with { Trasladar = true, PlanCuidado = true, LevantarAislamiento = true };

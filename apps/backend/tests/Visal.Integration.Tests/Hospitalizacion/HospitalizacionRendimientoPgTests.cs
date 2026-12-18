@@ -278,6 +278,18 @@ public sealed class HospitalizacionRendimientoPgTests(EpisodiosPgFixture fx, ITe
         var ocupadas = camas.Take(Abiertos).ToList();
         await c.Locations.Where(l => ocupadas.Contains(l.Id))
             .ExecuteUpdateAsync(u => u.SetProperty(l => l.Estado, LocationEstado.Ocupada).SetProperty(l => l.EstadoDesde, ahora.AddHours(-6)));
+        // Ola 9: las camas existen desde antes de la historia sembrada (creacion y fila inicial del historial), y dos se
+        // bloquean a mitad del rango para que el denominador por hora lea el historial con cambios reales.
+        var antes = ahora.AddDays(-DiasHistoria - 1);
+        await c.Locations.ExecuteUpdateAsync(u => u.SetProperty(l => l.CreatedAt, antes));
+        await c.LocationEstadosHistorial.ExecuteUpdateAsync(u => u.SetProperty(h => h.Desde, antes));
+        foreach (var bloqueada in camas.TakeLast(2))
+            c.LocationEstadosHistorial.Add(new LocationEstadoHistorial
+            {
+                TenantId = tenantId, SucursalId = suc, LocationId = bloqueada, EstadoAnterior = LocationEstado.Disponible, EstadoNuevo = LocationEstado.Bloqueada,
+                Desde = ahora.AddDays(-45), Motivo = "Bloqueo perf",
+            });
+        await c.SaveChangesAsync();
         await c.Database.ExecuteSqlRawAsync("ANALYZE");
     }
 }

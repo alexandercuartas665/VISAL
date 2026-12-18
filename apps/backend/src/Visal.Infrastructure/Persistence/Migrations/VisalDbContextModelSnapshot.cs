@@ -9069,6 +9069,74 @@ namespace Visal.Infrastructure.Persistence.Migrations
                     b.ToTable("location_bloqueos", (string)null);
                 });
 
+            modelBuilder.Entity("Visal.Domain.Entities.LocationEstadoHistorial", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by");
+
+                    b.Property<DateTimeOffset>("Desde")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("desde");
+
+                    b.Property<int?>("EstadoAnterior")
+                        .HasColumnType("integer")
+                        .HasColumnName("estado_anterior");
+
+                    b.Property<int>("EstadoNuevo")
+                        .HasColumnType("integer")
+                        .HasColumnName("estado_nuevo");
+
+                    b.Property<Guid>("LocationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("location_id");
+
+                    b.Property<string>("Motivo")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("motivo");
+
+                    b.Property<Guid?>("SucursalId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("sucursal_id");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<Guid?>("UpdatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("updated_by");
+
+                    b.Property<Guid?>("UsuarioId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("usuario_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_location_estado_historial");
+
+                    b.HasIndex("LocationId")
+                        .HasDatabaseName("ix_location_estado_historial_location_id");
+
+                    b.HasIndex("TenantId", "LocationId", "Desde")
+                        .HasDatabaseName("ix_location_estado_historial_location_desde");
+
+                    b.ToTable("location_estado_historial", (string)null);
+                });
+
             modelBuilder.Entity("Visal.Domain.Entities.Medicamento", b =>
                 {
                     b.Property<Guid>("Id")
@@ -19176,6 +19244,16 @@ namespace Visal.Infrastructure.Persistence.Migrations
                         .HasConstraintName("fk_location_bloqueos_locations_origen_location_id");
 
                     b.Navigation("Location");
+                });
+
+            modelBuilder.Entity("Visal.Domain.Entities.LocationEstadoHistorial", b =>
+                {
+                    b.HasOne("Visal.Domain.Entities.Location", null)
+                        .WithMany()
+                        .HasForeignKey("LocationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_location_estado_historial_locations_location_id");
                 });
 
             modelBuilder.Entity("Visal.Domain.Entities.Message", b =>

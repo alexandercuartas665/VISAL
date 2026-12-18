@@ -82,8 +82,14 @@ public sealed class HospitalizacionKpiServiceTests
         {
             foreach (var u in db.EpisodioUbicaciones.Where(u => new[] { a, b, c }.Contains(u.EpisodioId)).ToList()) u.Desde = inicioDia;
             db.EpisodioUbicaciones.Single(u => u.EpisodioId == c && u.Hasta == null).LocationId = h.Camas["CT1"];
-            db.Locations.Single(l => l.Id == h.Camas["102A"]).Estado = LocationEstado.Bloqueada;
-            db.Locations.Single(l => l.Id == h.Camas["103"]).Estado = LocationEstado.Mantenimiento;
+            // Las camas existen desde ayer: su fila inicial del historial tambien.
+            foreach (var l in db.Locations.ToList()) l.CreatedAt = inicioDia.AddDays(-1);
+            foreach (var x in db.LocationEstadosHistorial.ToList()) x.Desde = inicioDia.AddDays(-1);
+            // Ola 9: bloqueo y mantenimiento desde el inicio del dia, asi el historial los ve todo el dia.
+            var bloqueada = db.Locations.Single(l => l.Id == h.Camas["102A"]);
+            (bloqueada.Estado, bloqueada.EstadoDesde) = (LocationEstado.Bloqueada, inicioDia);
+            var mantenimiento = db.Locations.Single(l => l.Id == h.Camas["103"]);
+            (mantenimiento.Estado, mantenimiento.EstadoDesde) = (LocationEstado.Mantenimiento, inicioDia);
         });
         h.Avanzar(TimeSpan.FromDays(1));
 
@@ -91,7 +97,7 @@ public sealed class HospitalizacionKpiServiceTests
 
         var o = Fila(r, "ocupacionP75Pct");
         // 101A y 101B ocupadas de 3 camas activas (101A, 101B, 102B) + la camilla de contingencia ocupada: 3 / 4.
-        Assert.Equal((75m, "3 camas activas", KpiSemaforo.Cumple), (o.ValorNumerico!.Value, o.Denominador, o.Semaforo));
+        Assert.Equal((75m, "3 camas activas hoy", KpiSemaforo.Cumple), (o.ValorNumerico!.Value, o.Denominador, o.Semaforo));
         Assert.Equal(("75 - 90 %", "50 - 95 %"), (o.UmbralObjetivo, o.UmbralAlerta));
         Assert.Equal(KpiSemaforo.SinDatos, Fila(r, "iaasPor1000").Semaforo);
         Assert.Equal(HospitalizacionKpiService.AvisoEtico, r.AvisoUsoEtico);

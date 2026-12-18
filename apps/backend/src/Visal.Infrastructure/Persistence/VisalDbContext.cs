@@ -22,6 +22,59 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
     public Task ReloadEntityAsync(object entity, CancellationToken ct = default)
         => Entry(entity).ReloadAsync(ct);
 
+    public override int SaveChanges(bool acceptAllChangesOnSuccess)
+    {
+        RegistrarHistorialEstadoLocationsAsync(false, default).AsTask().GetAwaiter().GetResult();
+        return base.SaveChanges(acceptAllChangesOnSuccess);
+    }
+
+    public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    {
+        await RegistrarHistorialEstadoLocationsAsync(true, cancellationToken);
+        return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+    }
+
+    /// <summary>
+    /// Capa 9 ola 9 (doc 3 seccion 17.6): cada ubicacion nueva o con <c>Estado</c> cambiado deja una fila en
+    /// <c>location_estado_historial</c> en el mismo guardado. Un solo punto para todos los caminos (asignar, ocupar,
+    /// trasladar, liberar, limpieza, aislamiento, bloqueo, mantenimiento, cascada y los de otros modulos).
+    /// </summary>
+    private async ValueTask RegistrarHistorialEstadoLocationsAsync(bool async, CancellationToken ct)
+    {
+        ChangeTracker.DetectChanges();
+        var filas = new List<LocationEstadoHistorial>();
+        foreach (var e in ChangeTracker.Entries<Location>())
+        {
+            LocationEstado? anterior;
+            if (e.State == EntityState.Added) anterior = null;
+            else if (e.State == EntityState.Modified && e.Property(x => x.Estado).IsModified
+                && e.Property(x => x.Estado).OriginalValue != e.Entity.Estado) anterior = e.Property(x => x.Estado).OriginalValue;
+            else continue;
+            var l = e.Entity;
+            filas.Add(new LocationEstadoHistorial
+            {
+                TenantId = l.TenantId, SucursalId = await SedeDeLocationAsync(l, async, ct), LocationId = l.Id, EstadoAnterior = anterior, EstadoNuevo = l.Estado,
+                Desde = l.EstadoDesde ?? DateTimeOffset.UtcNow,
+                Motivo = anterior is null && l.EstadoMotivo is null ? LocationEstadoHistorial.MotivoInicial : l.EstadoMotivo,
+                UsuarioId = l.EstadoPorUsuarioId,
+            });
+        }
+        if (filas.Count > 0) LocationEstadosHistorial.AddRange(filas);
+    }
+
+    /// <summary>La sede la guarda el nodo sede del arbol; una cama o un box la heredan de sus ancestros.</summary>
+    private async ValueTask<Guid?> SedeDeLocationAsync(Location l, bool async, CancellationToken ct)
+    {
+        Location? actual = l;
+        for (var i = 0; i < 10 && actual is not null; i++)
+        {
+            if (actual.SucursalId is { } sede) return sede;
+            if (actual.ParentId is not { } padre) return null;
+            actual = async ? await Locations.FindAsync([padre], ct) : Locations.Find(padre);
+        }
+        return null;
+    }
+
     // Globales (administradas por Super Admin / plataforma)
     public DbSet<Tenant> Tenants => Set<Tenant>();
     public DbSet<SaasPlan> SaasPlans => Set<SaasPlan>();
@@ -251,6 +304,7 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
     public DbSet<HospitalizacionPolicy> HospitalizacionPolicies => Set<HospitalizacionPolicy>();
     public DbSet<EgresoChecklistVersion> EgresoChecklistVersiones => Set<EgresoChecklistVersion>();
     public DbSet<LocationBloqueo> LocationBloqueos => Set<LocationBloqueo>();
+    public DbSet<LocationEstadoHistorial> LocationEstadosHistorial => Set<LocationEstadoHistorial>();
     public DbSet<TrasladoPendiente> TrasladosPendientes => Set<TrasladoPendiente>();
     public DbSet<EpisodioBitacora> EpisodioBitacoras => Set<EpisodioBitacora>();
 
@@ -2753,6 +2807,14 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
                 .HasFilter("hasta IS NULL").HasDatabaseName("ux_location_bloqueos_vigente");
             b.HasIndex(x => new { x.TenantId, x.VenceEn }).HasFilter("hasta IS NULL AND vence_en IS NOT NULL")
                 .HasDatabaseName("ix_location_bloqueos_por_vencer");
+        });
+
+        modelBuilder.Entity<LocationEstadoHistorial>(b =>
+        {
+            b.ToTable("location_estado_historial");
+            b.Property(x => x.Motivo).HasMaxLength(1000);
+            b.HasOne<Location>().WithMany().HasForeignKey(x => x.LocationId).OnDelete(DeleteBehavior.Restrict);
+            b.HasIndex(x => new { x.TenantId, x.LocationId, x.Desde }).HasDatabaseName("ix_location_estado_historial_location_desde");
         });
 
         modelBuilder.Entity<TrasladoPendiente>(b =>

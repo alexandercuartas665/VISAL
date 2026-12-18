@@ -237,6 +237,7 @@ public interface IApplicationDbContext : System.IDisposable, System.IAsyncDispos
     DbSet<HospitalizacionPolicy> HospitalizacionPolicies { get; }
     DbSet<EgresoChecklistVersion> EgresoChecklistVersiones { get; }
     DbSet<LocationBloqueo> LocationBloqueos { get; }
+    DbSet<LocationEstadoHistorial> LocationEstadosHistorial { get; }
     DbSet<TrasladoPendiente> TrasladosPendientes { get; }
     DbSet<EpisodioBitacora> EpisodioBitacoras { get; }
 

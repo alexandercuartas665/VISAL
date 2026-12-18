@@ -133,15 +133,18 @@ public sealed class HospitalizacionKpiService(
             .ToListAsync(ct);
 
     /// <summary>
-    /// Ocupacion por dia = promedio de muestras horarias; el indicador es el p75 de los dias. Denominador = camas activas no
-    /// bloqueadas ni en mantenimiento (estado de hoy: no hay historial del estado de la cama); la contingencia cuenta solo
-    /// mientras esta ocupada.
+    /// Ocupacion por dia = promedio de muestras horarias; el indicador es el p75 de los dias. Denominador de cada muestra =
+    /// camas no contingencia que en ese instante existian y no estaban bloqueadas ni en mantenimiento, segun el historial de
+    /// estados (ola 9, doc 3 seccion 17.6); la contingencia cuenta solo mientras esta ocupada. Antes de la primera fila de
+    /// una cama se usa su primer estado conocido (el anterior de esa fila, o el nuevo si es la inicial); sin filas, su estado
+    /// de hoy. Una cama creada despues del instante no cuenta.
     /// </summary>
     private static async Task<KpiFilaDto> OcupacionAsync(IApplicationDbContext db, List<CamaUbicada> camas, DateOnly desde, DateOnly hasta,
         DateTimeOffset ahora, string umbrales, CancellationToken ct)
     {
-        var normales = camas.Where(c => !c.Cama.EsContingencia && c.Cama.Estado is not (LocationEstado.Bloqueada or LocationEstado.Mantenimiento))
-            .Select(c => c.Cama.Id).ToHashSet();
+        var normalesCamas = camas.Where(c => !c.Cama.EsContingencia).Select(c => c.Cama).ToList();
+        var normales = normalesCamas.Select(c => c.Id).ToHashSet();
+        var activasHoy = normalesCamas.Count(c => c.Estado is not (LocationEstado.Bloqueada or LocationEstado.Mantenimiento));
         var contingencia = camas.Where(c => c.Cama.EsContingencia).Select(c => c.Cama.Id).ToHashSet();
         var ids = normales.Concat(contingencia).ToList();
         var porDia = new List<decimal>();
@@ -152,6 +155,12 @@ public sealed class HospitalizacionKpiService(
             var ubic = await db.EpisodioUbicaciones.AsNoTracking()
                 .Where(x => ids.Contains(x.LocationId) && !x.EsReserva && x.Desde < fin && (x.Hasta == null || x.Hasta > ini))
                 .Select(x => new { x.LocationId, x.Desde, x.Hasta }).ToListAsync(ct);
+            var normalesIds = normales.ToList();
+            var cambios = (await db.LocationEstadosHistorial.AsNoTracking()
+                    .Where(h => normalesIds.Contains(h.LocationId) && h.Desde < fin)
+                    .Select(h => new { h.LocationId, h.Desde, h.EstadoAnterior, h.EstadoNuevo, h.CreatedAt }).ToListAsync(ct))
+                .GroupBy(h => h.LocationId)
+                .ToDictionary(g => g.Key, g => g.OrderBy(h => h.Desde).ThenBy(h => h.CreatedAt).Select(h => (h.Desde, h.EstadoAnterior, h.EstadoNuevo)).ToList());
             for (var d = desde; d <= hasta; d = d.AddDays(1))
             {
                 var dIni = UrgenciasKpiService.InicioDia(d);
@@ -167,15 +176,35 @@ public sealed class HospitalizacionKpiService(
                     ocupadas.Clear();
                     foreach (var x in delDia)
                         if (x.Desde <= t && (x.Hasta == null || x.Hasta > t)) ocupadas.Add(x.LocationId);
+                    // Una cama ocupada esta en servicio aunque su historial diga otra cosa (dato corregido despues): asi nunca pasa de 100 %.
+                    var capacidad = normalesCamas.Count(c => ocupadas.Contains(c.Id) || ActivaEn(c, t));
                     var enContingencia = ocupadas.Count(contingencia.Contains);
-                    muestras.Add(100m * (ocupadas.Count(normales.Contains) + enContingencia) / (normales.Count + enContingencia));
+                    var base_ = capacidad + enContingencia;
+                    if (base_ > 0) muestras.Add(100m * (ocupadas.Count(normales.Contains) + enContingencia) / base_);
                 }
                 if (muestras.Count > 0) porDia.Add(muestras.Average());
             }
+
+            bool ActivaEn(Location cama, DateTimeOffset t)
+            {
+                if (cama.CreatedAt > t) return false;
+                LocationEstado estado;
+                if (!cambios.TryGetValue(cama.Id, out var lista) || lista.Count == 0) estado = cama.Estado;
+                else
+                {
+                    estado = lista[0].EstadoAnterior ?? lista[0].EstadoNuevo;
+                    foreach (var (cuando, _, nuevo) in lista)
+                    {
+                        if (cuando > t) break;
+                        estado = nuevo;
+                    }
+                }
+                return estado is not (LocationEstado.Bloqueada or LocationEstado.Mantenimiento);
+            }
         }
         var p75 = UrgenciasKpiService.Percentil(porDia.OrderBy(x => x).ToList(), 0.75m);
-        return Fila("ocupacionP75Pct", "Ocupacion por unidad (p75 dia)", p75, porDia.Count, "%", $"{normales.Count} camas activas", umbrales,
-            KpiSentido.MenorEsMejor, $"{porDia.Count} dias; promedio horario de cada dia");
+        return Fila("ocupacionP75Pct", "Ocupacion por unidad (p75 dia)", p75, porDia.Count, "%", $"{activasHoy} camas activas hoy", umbrales,
+            KpiSentido.MenorEsMejor, $"{porDia.Count} dias; promedio horario; camas activas hora a hora segun el historial de estados");
     }
 
     private static KpiFilaDto Giro(int egresos, int capacidad, int dias, string umbrales)

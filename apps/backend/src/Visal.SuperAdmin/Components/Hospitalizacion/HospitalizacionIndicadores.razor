@@ -1,0 +1,101 @@
+@using Visal.Application.Hospitalizacion
+@using Visal.SuperAdmin.Components.Urgencias
+@inject IHospitalizacionKpiService Kpis
+@inject TimeProvider Clock
+
+@*
+    Capa 9 Ola 7 (doc 4 seccion 5.7, `2.` seccion 15): tab Indicadores. La pagina solo lo muestra con hospitalizacion.kpis y
+    el servicio vuelve a validar. Aqui no se calcula nada: se pinta el DTO (valor, umbral de la politica de la sede,
+    denominador y semaforo). "Actualizar" salta la cache de 60 s. Rango por defecto 30 dias, maximo 93.
+*@
+
+<div class="ase-card urg-kpi" data-testid="hos-indicadores">
+    <div class="urg-filtros">
+        <label>Unidad
+            <select class="form-select form-select-sm" @bind="_unidad" data-testid="hos-kpi-unidad">
+                <option value="">Toda la sede</option>
+                @foreach (var u in Unidades) { <option value="@u.UnidadLocationId">@u.Nombre</option> }
+            </select>
+        </label>
+        <label>Desde<input type="date" class="form-control form-control-sm" @bind="_desde" data-testid="hos-kpi-desde" /></label>
+        <label>Hasta<input type="date" class="form-control form-control-sm" @bind="_hasta" data-testid="hos-kpi-hasta" /></label>
+        <button class="btn btn-primary btn-sm" disabled="@_ocupado" @onclick="() => CargarAsync(false)" data-testid="hos-kpi-calcular">Calcular</button>
+        <button class="btn btn-light btn-sm" disabled="@_ocupado" @onclick="() => CargarAsync(true)" title="Recalcula sin esperar la cache de 60 segundos"
+                data-testid="hos-kpi-actualizar">Actualizar</button>
+        <span class="urg-kpi-nota">Dias de Colombia, extremos incluidos; maximo 93 dias.</span>
+    </div>
+    @if (_error is not null) { <div class="ase-alert" data-testid="hos-kpi-error">@_error</div> }
+    @if (_r is null)
+    {
+        @if (_error is null) { <div class="ase-empty">Cargando...</div> }
+    }
+    else
+    {
+        <div class="urg-kpi-cab" data-testid="hos-kpi-cab">
+            @($"{_r.Alcance}: {_r.Desde:yyyy-MM-dd} a {_r.Hasta:yyyy-MM-dd}") - Calculado a las @UrgenciasUi.Hora(_r.CalculadoEn) (se guarda 60 s)
+        </div>
+        @Tabla("Indicadores operativos", "hos-kpi-operativos", _r.Operativos)
+        @Tabla("Indicadores nuevos", "hos-kpi-nuevos", _r.Nuevos)
+        @Tabla("Indicadores clinicos", "hos-kpi-clinicos", _r.Clinicos)
+        <div class="urg-kpi-nota" data-testid="hos-kpi-aviso">@_r.AvisoUsoEtico</div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Guid SucursalId { get; set; }
+    [Parameter] public Guid? UnidadId { get; set; }
+    [Parameter] public IReadOnlyList<UnidadResumenDto> Unidades { get; set; } = [];
+    [Parameter, EditorRequired] public HospitalizacionPermisos Permisos { get; set; } = null!;
+
+    private HospitalizacionKpiResumenDto? _r;
+    private string? _error;
+    private bool _ocupado;
+    private string _unidad = "";
+    private DateTime _desde, _hasta;
+    private Guid? _sedeCargada;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_sedeCargada == SucursalId) { return; }
+        _sedeCargada = SucursalId;
+        var hoy = Clock.GetUtcNow().ToOffset(TimeSpan.FromHours(-5)).Date;
+        (_desde, _hasta) = (hoy.AddDays(-29), hoy);
+        _unidad = UnidadId?.ToString() ?? "";
+        await CargarAsync(false);
+    }
+
+    private async Task CargarAsync(bool refrescar)
+    {
+        if (_ocupado) { return; }
+        _ocupado = true;
+        _error = null;
+        try
+        {
+            _r = await Kpis.GetResumenAsync(SucursalId, Guid.TryParse(_unidad, out var u) ? u : null, DateOnly.FromDateTime(_desde), DateOnly.FromDateTime(_hasta),
+                Permisos, refrescar);
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+        finally { _ocupado = false; }
+    }
+
+    private RenderFragment Tabla(string titulo, string testId, IReadOnlyList<KpiFilaDto> filas) =>
+        @<div class="urg-sec">
+            <div class="urg-sec-t"><span>@titulo</span></div>
+            <table class="table table-sm urg-tbl urg-kpi-tbl" data-testid="@testId">
+                <thead><tr><th>Indicador</th><th>Valor</th><th>Objetivo</th><th>Alerta</th><th>Denominador</th><th>Semaforo</th></tr></thead>
+                <tbody>
+                    @foreach (var f in filas)
+                    {
+                        <tr data-testid="hos-kpi-fila" data-clave="@f.Clave">
+                            <td>@f.Indicador @if (f.Nota is not null) { <div class="urg-kpi-nota">@f.Nota</div> }</td>
+                            <td data-testid="hos-kpi-valor">@f.Valor</td>
+                            <td>@(f.UmbralObjetivo ?? "-")</td>
+                            <td>@(f.UmbralAlerta ?? "-")</td>
+                            <td>@f.Denominador</td>
+                            <td><span class="urg-kpi-sem @UrgenciasKpiUi.Clase(f.Semaforo)" data-testid="hos-kpi-sem">@UrgenciasKpiUi.Semaforo(f.Semaforo)</span></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>;
+}

@@ -1785,6 +1785,61 @@ app.MapGet(Visal.Application.Urgencias.UrgenciasKpiExportHttp.Ruta, async (
         kpis.ExportarIndicadoresCsvAsync(plan.UnidadId, plan.Desde, plan.Hasta, true, ct), ct), "text/csv; charset=utf-8", nombre);
 }).RequireAuthorization();
 
+// Capa 9 Ola 7: CSV de la Lista y de la Limpieza de Hospitalizacion. Plan puro (403 sin permiso, 400 sede/rango/estado)
+// ANTES de escribir; sin texto de busqueda en la URL (nombre/documento = PHI). Streaming con BOM. La Lista deja la fila de
+// Exportacion de la Capa 20 al terminar; la Limpieza no lleva datos de pacientes.
+app.MapGet(Visal.Application.Hospitalizacion.HospitalizacionExportHttp.RutaLista, (
+    HttpContext http,
+    Visal.Application.Hospitalizacion.IHospitalizacionFeature hosFeature,
+    Guid? sucursalId,
+    Guid? unidadId,
+    string? estado,
+    string? servicio,
+    DateOnly? desde,
+    DateOnly? hasta,
+    bool? soloAbiertos,
+    Visal.Application.Hospitalizacion.IHospitalizacionKpiService kpis,
+    TimeProvider clock,
+    CancellationToken ct) =>
+{
+    if (!hosFeature.Habilitado) { return Results.NotFound(); }
+    var plan = Visal.Application.Hospitalizacion.HospitalizacionExportHttp.PrepararLista(
+        Visal.Application.Hospitalizacion.HospitalizacionPermisos.Desde(http.User),
+        new Visal.Application.Hospitalizacion.HospitalizacionExportConsulta(sucursalId, unidadId, estado, servicio, desde, hasta, soloAbiertos == true));
+    if (plan.Resultado != Visal.Application.Urgencias.UrgenciasExportResultado.Ok || plan.Filtro is null)
+    {
+        return Results.Text(plan.Mensaje, "text/plain; charset=utf-8", statusCode: (int)plan.Resultado);
+    }
+    var permisos = Visal.Application.Hospitalizacion.HospitalizacionPermisos.Desde(http.User);
+    var nombre = Visal.Application.Hospitalizacion.HospitalizacionExportHttp.NombreArchivo("lista", clock.GetUtcNow());
+    return Results.Stream(output => Visal.Application.Urgencias.UrgenciasKpiService.EscribirCsvAsync(output,
+        kpis.ExportarEpisodiosCsvAsync(plan.Filtro, permisos, ct), ct), "text/csv; charset=utf-8", nombre);
+}).RequireAuthorization();
+
+app.MapGet(Visal.Application.Hospitalizacion.HospitalizacionExportHttp.RutaLimpieza, (
+    HttpContext http,
+    Visal.Application.Hospitalizacion.IHospitalizacionFeature hosFeature,
+    Guid? sucursalId,
+    Guid? unidadId,
+    DateOnly? desde,
+    DateOnly? hasta,
+    Visal.Application.Hospitalizacion.IHospitalizacionKpiService kpis,
+    TimeProvider clock,
+    CancellationToken ct) =>
+{
+    if (!hosFeature.Habilitado) { return Results.NotFound(); }
+    var permisos = Visal.Application.Hospitalizacion.HospitalizacionPermisos.Desde(http.User);
+    var ahora = clock.GetUtcNow();
+    var plan = Visal.Application.Hospitalizacion.HospitalizacionExportHttp.PrepararLimpieza(permisos, sucursalId, unidadId, desde, hasta, ahora);
+    if (plan.Resultado != Visal.Application.Urgencias.UrgenciasExportResultado.Ok)
+    {
+        return Results.Text(plan.Mensaje, "text/plain; charset=utf-8", statusCode: (int)plan.Resultado);
+    }
+    var nombre = Visal.Application.Hospitalizacion.HospitalizacionExportHttp.NombreArchivo("limpieza", ahora);
+    return Results.Stream(output => Visal.Application.Urgencias.UrgenciasKpiService.EscribirCsvAsync(output,
+        kpis.ExportarLimpiezaCsvAsync(plan.SucursalId, plan.UnidadId, plan.Desde, plan.Hasta, permisos, ct), ct), "text/csv; charset=utf-8", nombre);
+}).RequireAuthorization();
+
 // Descarga de un RDA evento. ?format=json -> solo el bundle FHIR. ?format=zip
 // (default cuando el evento esta Rechazado/Error) -> ZIP con envio/rda-<id>.json
 // y error/error-<id>.json separados, listo para adjuntar al ticket de MinSalud

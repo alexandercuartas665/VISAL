@@ -33,6 +33,8 @@
         }
         <label class="urg-check"><input type="checkbox" checked="@_terminadas" @onchange="CambiarTerminadasAsync" data-testid="hos-limp-terminadas" /> Ver las terminadas hoy</label>
         <button class="btn btn-outline-secondary btn-sm" @onclick="CargarAsync" data-testid="hos-limp-actualizar">Actualizar</button>
+        <a class="btn btn-light btn-sm" href="@ExportUrl" download data-testid="hos-limp-exportar"
+           title="Tareas de limpieza de los ultimos 30 dias, sin datos de pacientes">Exportar CSV</a>
     </div>
     @if (_error is not null) { <div class="urg-err" data-testid="hos-limp-error">@_error</div> }
     @if (_ok is not null) { <div class="urg-ok" data-testid="hos-limp-ok">@_ok</div> }
@@ -154,6 +156,8 @@
     private LimpiezaColaDto? _cola;
     private IReadOnlyList<LimpiezaUnidadDto> _unidades = [];
     private Guid? _unidad;
+    // Capa 9 Ola 7: CSV de las tareas de los ultimos 30 dias de la unidad visible (o todas).
+    private string ExportUrl => $"hospitalizacion/limpieza/export.csv?sucursalId={SucursalId}" + ((UnidadId ?? _unidad) is Guid u ? $"&unidadId={u}" : "");
     private bool _terminadas, _ocupado, _tarde;
     private string? _error, _ok, _errorModal, _observacion, _horaReal, _motivoTarde, _motivo;
     private Guid? _terminando;

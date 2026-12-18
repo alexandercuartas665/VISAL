@@ -7,17 +7,7 @@ namespace Visal.SuperAdmin.Components.Hospitalizacion;
 /// <summary>Capa 9 Ola 3: textos de la operacion de hospitalizacion. Horas y duraciones: <c>UrgenciasUi</c>.</summary>
 internal static class HospitalizacionUi
 {
-    public static string Estado(EpisodioEstado e) => e switch
-    {
-        EpisodioEstado.Planned => "Espera cama",
-        EpisodioEstado.Arrived => "En cama, sin recibir",
-        EpisodioEstado.InProgress => "Hospitalizado",
-        EpisodioEstado.OnLeave => "Permiso de salida",
-        EpisodioEstado.Finished => "Egresado",
-        EpisodioEstado.Cancelled => "Cancelado",
-        EpisodioEstado.EnteredInError => "Anulado",
-        _ => e.ToString(),
-    };
+    public static string Estado(EpisodioEstado e) => HospitalizacionKpiService.EstadoTexto(e);
 
     public static string Estado(SolicitudEstado e) => e switch
     {

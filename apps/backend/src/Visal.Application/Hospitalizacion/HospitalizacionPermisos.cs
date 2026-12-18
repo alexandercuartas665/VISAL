@@ -17,7 +17,7 @@ public sealed record HospitalizacionPermisos(bool EsAdmin, bool Configurar, bool
     bool Trasladar = false, bool CambiarTratante = false, bool PlanCuidado = false, bool Interconsulta = false, bool ResponderInterconsulta = false,
     bool PermisoSalida = false, bool Alertas = false, bool LevantarAislamiento = false, bool Historias = false,
     bool Limpieza = false, bool ConteoFisico = false, bool Codigos = false,
-    bool AltaMedica = false, bool Egresar = false, bool EgresoNoRetorno = false, bool CierreAdministrativo = false)
+    bool AltaMedica = false, bool Egresar = false, bool EgresoNoRetorno = false, bool CierreAdministrativo = false, bool Kpis = false)
 {
     public const string PermConfigurar = "cfg-hospitalizacion";
     public const string PermPolicyAprobar = "hospitalizacion.policy_aprobar";
@@ -40,6 +40,7 @@ public sealed record HospitalizacionPermisos(bool EsAdmin, bool Configurar, bool
     public const string PermEgresar = "hospitalizacion.egresar";
     public const string PermEgresoNoRetorno = "hospitalizacion.egreso_no_retorno";
     public const string PermCierreAdministrativo = "hospitalizacion.cierre_administrativo";
+    public const string PermKpis = "hospitalizacion.kpis";
 
     public static HospitalizacionPermisos Desde(ClaimsPrincipal user)
     {
@@ -62,7 +63,7 @@ public sealed record HospitalizacionPermisos(bool EsAdmin, bool Configurar, bool
             PermisoSalida: Tiene(PermPermisoSalida), Alertas: Tiene(PermAlertas), LevantarAislamiento: Tiene(PermLevantarAislamiento), Historias: Tiene("historias"),
             Limpieza: Tiene(PermLimpieza), ConteoFisico: Tiene(PermConteoFisico), Codigos: Tiene(PermCodigos),
             AltaMedica: Tiene(PermAltaMedica), Egresar: Tiene(PermEgresar), EgresoNoRetorno: Tiene(PermEgresoNoRetorno),
-            CierreAdministrativo: Tiene(PermCierreAdministrativo));
+            CierreAdministrativo: Tiene(PermCierreAdministrativo), Kpis: Tiene(PermKpis));
     }
 
     /// <summary>Verifica la limpieza terminada (enfermeria): quien recibe pacientes u opera las ubicaciones.</summary>

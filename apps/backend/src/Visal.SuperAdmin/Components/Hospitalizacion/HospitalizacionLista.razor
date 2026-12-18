@@ -24,6 +24,8 @@
         <label>Hasta<input type="date" class="form-control form-control-sm" @bind="_hasta" /></label>
         <label class="urg-check"><input type="checkbox" @bind="_soloAbiertos" /> Solo abiertos</label>
         <button class="btn btn-primary btn-sm" @onclick="() => BuscarAsync(1)" data-testid="hos-lista-buscar">Buscar</button>
+        <a class="btn btn-light btn-sm" href="@ExportUrl" download data-testid="hos-lista-exportar"
+           title="Los episodios con estos filtros (sin el texto buscado), en CSV para Excel">Exportar CSV</a>
     </div>
     @if (_error is not null) { <div class="ase-alert">@_error</div> }
     @if (_pagina is null) { <div class="ase-empty">Cargando...</div> }
@@ -75,6 +77,12 @@
     private string? _texto, _servicio, _error;
     private string _estado = "", _alcance = "sede";
     private bool _soloAbiertos;
+    // Capa 9 Ola 7: mismos filtros que la busqueda, salvo el texto (nombre o documento en la URL = PHI en logs).
+    private string ExportUrl =>
+        $"hospitalizacion/export.csv?sucursalId={SucursalId}" + (_alcance == "unidad" ? $"&unidadId={UnidadId}" : "")
+        + (string.IsNullOrEmpty(_estado) ? "" : $"&estado={_estado}") + (string.IsNullOrWhiteSpace(_servicio) ? "" : $"&servicio={Uri.EscapeDataString(_servicio.Trim())}")
+        + $"&desde={_desde:yyyy-MM-dd}&hasta={_hasta:yyyy-MM-dd}&soloAbiertos={(_soloAbiertos ? "true" : "false")}";
+
     private DateOnly _desde = DateOnly.FromDateTime(UrgenciasUi.ABogota(DateTimeOffset.UtcNow).Date).AddDays(-90);
     private DateOnly _hasta = DateOnly.FromDateTime(UrgenciasUi.ABogota(DateTimeOffset.UtcNow).Date);
     private int _num = 1;

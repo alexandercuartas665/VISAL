@@ -13,7 +13,7 @@ public static class SeedHospitalizacion
     public const string FormEpicrisis = "SEED-EPICRISIS-V1";
 
     /// <summary>Valores propuestos en la maqueta aprobada; el cliente los calibra por sede.</summary>
-    public const string KpiUmbrales = """{"ocupacionP75Pct":{"objetivoMin":75,"objetivoMax":90,"alertaMin":50,"alertaMax":95},"giroCamaMes":{"objetivoMin":3,"objetivoMax":5,"alerta":7},"limpiezaP75Min":{"objetivo":60,"alerta":120},"solicitudesSinCama":{"objetivo":0,"alerta":2},"reingreso30dPct":{"objetivo":5,"alerta":10},"solicitudCamaP75Min":{"objetivo":120,"alerta":240},"interconsultasATiempoPct":{"objetivo":90,"alerta":75},"altasAntes12Pct":{"objetivo":50,"alerta":30},"discrepanciasTurno":{"objetivo":0,"alerta":1}}""";
+    public const string KpiUmbrales = """{"ocupacionP75Pct":{"objetivoMin":75,"objetivoMax":90,"alertaMin":50,"alertaMax":95},"giroCamaMes":{"objetivoMin":3,"objetivoMax":5,"alerta":7},"estanciaSobreHistoricoPct":{"objetivo":0,"alerta":25},"limpiezaP75Min":{"objetivo":60,"alerta":120},"solicitudesSinCama":{"objetivo":0,"alerta":2},"reingreso30dPct":{"objetivo":5,"alerta":10},"solicitudCamaP75Min":{"objetivo":120,"alerta":240},"interconsultasATiempoPct":{"objetivo":90,"alerta":75},"altasAntes12Pct":{"objetivo":50,"alerta":30},"discrepanciasTurno":{"objetivo":0,"alerta":1}}""";
 
     /// <summary>Doc 3 seccion 10.2.</summary>
     public const string ChecklistEgreso = """

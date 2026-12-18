@@ -80,6 +80,7 @@ else
         @if (_perm.Limpieza || _perm.VerificarLimpieza) { <button class="urg-tab @(_tab == "limpieza" ? "sel" : "")" role="tab" @onclick='() => _tab = "limpieza"' data-testid="hos-tab-limpieza">Limpieza @if (_mapa is { Contadores.Limpieza: > 0 }) { <span class="urg-badge">@_mapa.Contadores.Limpieza</span> }</button> }
         @if (_perm.ResponderInterconsulta && _perm.VerNombre) { <button class="urg-tab @(_tab == "interconsultas" ? "sel" : "")" role="tab" @onclick='() => _tab = "interconsultas"' data-testid="hos-tab-interconsultas">Interconsultas</button> }
         <button class="urg-tab @(_tab == "altas" ? "sel" : "")" role="tab" @onclick='() => _tab = "altas"' data-testid="hos-tab-altas">Altas previstas</button>
+        @if (_perm.Kpis) { <button class="urg-tab @(_tab == "indicadores" ? "sel" : "")" role="tab" @onclick='() => _tab = "indicadores"' data-testid="hos-tab-indicadores">Indicadores</button> }
         <span class="urg-tab-info">@(_mapa is null ? "" : "Actualizado " + UrgenciasUi.Hora(_mapa.GeneradoEn))</span>
     </div>
     @switch (_tab)
@@ -97,6 +98,9 @@ else
             break;
         case "altas":
             <AltasPrevistas SucursalId="sede" UnidadId="unidad" Permisos="_perm" Version="_version" OnAbrir="id => _episodioId = id" />
+            break;
+        case "indicadores" when _perm.Kpis:
+            <HospitalizacionIndicadores SucursalId="sede" UnidadId="unidad" Unidades="_unidades" Permisos="_perm" />
             break;
         case "interconsultas":
             <InterconsultasBandeja SucursalId="sede" Permisos="_perm" ProfesionalId="_profesionalId" Version="_version" OnAbrir="id => _episodioId = id" />

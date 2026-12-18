@@ -17,6 +17,7 @@ public static class HospitalizacionKpis
     [
         new("ocupacionP75Pct", "Ocupacion (p75)", "%"),
         new("giroCamaMes", "Giro cama", "egresos por cama al mes"),
+        new("estanciaSobreHistoricoPct", "Estancia sobre el historico del servicio", "%"),
         new("limpiezaP75Min", "Limpieza (p75)", "min"),
         new("solicitudesSinCama", "Solicitudes sin cama mas de 2 h", "solicitudes"),
         new("reingreso30dPct", "Reingreso antes de 30 dias", "%"),

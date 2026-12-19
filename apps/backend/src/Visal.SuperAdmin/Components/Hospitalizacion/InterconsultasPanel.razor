@@ -18,7 +18,7 @@
     {
         <div class="urg-grid">
             <label><span class="urg-req">Especialidad o servicio</span>
-                <input class="form-control form-control-sm" value="@_especialidad" @oninput="BuscarAsync" maxlength="200" placeholder="Escribe para buscar en el catalogo" data-testid="hos-ic-especialidad" /></label>
+                <input class="form-control form-control-sm" @bind="_especialidad" @bind:event="oninput" @bind:after="BuscarAsync" maxlength="200" placeholder="Escribe para buscar en el catalogo" data-testid="hos-ic-especialidad" /></label>
             <label>Prioridad
                 <select class="form-select form-select-sm" @bind="_prioridad" data-testid="hos-ic-prioridad">@foreach (var p in Enum.GetValues<InterconsultaPrioridad>()) { <option value="@p">@p</option> }</select></label>
         </div>
@@ -122,9 +122,11 @@
         if (ProfesionalId is null) { (_nueva, _error) = (false, "Para pedirla, tu usuario debe estar vinculado a un profesional."); }
     }
 
-    private async Task BuscarAsync(ChangeEventArgs e)
+    // @bind (no value + @oninput): el renderer conserva lo que el navegador ya tiene y no pisa las letras escritas
+    // mientras la busqueda espera (IMP-140).
+    private async Task BuscarAsync()
     {
-        (_especialidad, _codigo) = (e.Value?.ToString() ?? "", null);
+        _codigo = null;
         var q = _especialidad.Trim();
         var filas = q.Length < 3 ? [] : (await Catalogo.SearchAsync(TipoCatalogoServicio.ServicioGeneral, q, 0, 8)).rows;
         if (q == _especialidad.Trim()) { _opciones = filas; }   // si siguio escribiendo, manda la ultima busqueda

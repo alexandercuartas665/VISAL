@@ -117,7 +117,9 @@ else
             }
             else if (cama.Reserva is null && !(cama.Cama.Estado == LocationEstado.Disponible && Permisos.AsignarCama))
             {
-                <div class="text-muted">No tienes permiso para cambiar esta cama.</div>
+                <div class="text-muted" data-testid="hos-menu-sin-acciones">@(Visal.Domain.Episodios.LocationTransicionValidator.TienePaciente(cama.Cama.Estado)
+                    ? "Una cama ocupada, reservada o en aislamiento no se cambia desde aqui: su estado lo mueve el episodio del paciente."
+                    : "No tienes permiso para cambiar esta cama.")</div>
             }
             @if (_error is not null) { <div class="urg-err" data-testid="hos-menu-error">@_error</div> }
         </div>

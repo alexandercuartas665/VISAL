@@ -308,10 +308,26 @@ public sealed class DatabaseSeeder
 
     private const string DescripcionRolHospitalizacion = "Cuenta de prueba e2e de Hospitalizacion (solo desarrollo).";
 
-    /// <summary>Crea las cuentas e2e si <paramref name="baseDatos"/> es <see cref="E2EBaseDatos"/>; en cualquier otra base no hace nada.</summary>
+    /// <summary>
+    /// IMP-139: bases extra (separadas por coma) donde tambien se crean las cuentas e2e. Solo la lee el arranque de
+    /// Development (Program.cs). Sin la variable, solo <see cref="E2EBaseDatos"/>.
+    /// </summary>
+    public const string E2EBasesExtraVariable = "VISAL_E2E_BASES";
+
+    /// <summary>Regla pura: la base es la de urgencias o esta en la lista extra.</summary>
+    public static bool EsBaseE2E(string? baseDatos, string? basesExtra)
+    {
+        if (string.IsNullOrWhiteSpace(baseDatos)) { return false; }
+        if (string.Equals(baseDatos, E2EBaseDatos, StringComparison.Ordinal)) { return true; }
+        return (basesExtra ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Any(b => string.Equals(b, baseDatos, StringComparison.Ordinal));
+    }
+
+    /// <summary>Crea las cuentas e2e si <paramref name="baseDatos"/> es <see cref="E2EBaseDatos"/> o esta en
+    /// <see cref="E2EBasesExtraVariable"/>; en cualquier otra base no hace nada.</summary>
     public async Task EnsureCuentaE2EAsync(string? baseDatos, CancellationToken cancellationToken = default)
     {
-        if (!string.Equals(baseDatos, E2EBaseDatos, StringComparison.Ordinal)) { return; }
+        if (!EsBaseE2E(baseDatos, Environment.GetEnvironmentVariable(E2EBasesExtraVariable))) { return; }
         var tenant = await _db.Tenants.IgnoreQueryFilters()
             .FirstOrDefaultAsync(t => t.Kind == TenantKind.Demo, cancellationToken);
         if (tenant is null) { return; }

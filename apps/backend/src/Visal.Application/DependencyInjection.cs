@@ -141,6 +141,7 @@ public static class DependencyInjection
         services.AddScoped<Tenancy.Reportes.IReporteSqlGenerator, Tenancy.Reportes.ReporteSqlGenerator>();
         services.AddScoped<Tenancy.Reportes.IReportePackService, Tenancy.Reportes.ReportePackService>();
         services.AddScoped<Tenancy.Reportes.IReporteAtencionesFuente, Tenancy.Reportes.ReporteAtencionesFuente>();
+        services.AddScoped<Tenancy.Reportes.IReporteMorbilidadFuente, Tenancy.Reportes.ReporteMorbilidadFuente>();
         services.AddScoped<Tenancy.Reportes.IReportePlantillaPlataformaService, Tenancy.Reportes.ReportePlantillaPlataformaService>();
         services.AddScoped<Tenancy.Reportes.IReporteBuilderService, Tenancy.Reportes.ReporteBuilderService>();
         services.AddScoped<Tenancy.Reportes.IPacienteIngresoService, Tenancy.Reportes.PacienteIngresoService>();

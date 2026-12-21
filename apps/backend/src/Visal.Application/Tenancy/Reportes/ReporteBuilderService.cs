@@ -67,6 +67,11 @@ public sealed class ReporteBuilderService(
             ReporteAtenciones.EntidadLabel,
             ReporteAtenciones.Campos.Select(c => new CampoReportableDto(c.Key, c.Label, c.Kind.ToString())).ToList(),
             []));
+        entidades.Add(new EntidadReportableDto(
+            ReporteMorbilidad.EntidadKey,
+            ReporteMorbilidad.EntidadLabel,
+            ReporteMorbilidad.Campos.Select(c => new CampoReportableDto(c.Key, c.Label, c.Kind.ToString())).ToList(),
+            []));
         return entidades;
     }
 
@@ -220,6 +225,25 @@ public sealed class ReporteBuilderService(
             .ToListAsync(ct);
     }
 
+    public async Task<IReadOnlyList<EpsOpcionDto>> ListarEpsAsync(CancellationToken ct = default)
+    {
+        using var db = dbFactory.Create();
+        return await db.Aseguradoras.AsNoTracking()
+            .OrderBy(a => a.Nombre)
+            .Select(a => new EpsOpcionDto(a.Id, a.Nombre))
+            .ToListAsync(ct);
+    }
+
+    public async Task<IReadOnlyList<ContratoOpcionDto>> ListarContratosAsync(CancellationToken ct = default)
+    {
+        using var db = dbFactory.Create();
+        return await (from c in db.ContratosAseguradora.AsNoTracking()
+                      join a in db.Aseguradoras.AsNoTracking() on c.AseguradoraId equals a.Id
+                      orderby a.Nombre, c.CodigoContrato
+                      select new ContratoOpcionDto(c.Id, c.AseguradoraId, c.CodigoContrato, a.Nombre))
+            .ToListAsync(ct);
+    }
+
     // ==================== export / import de plantillas ====================
 
     public async Task<string> ExportarAsync(Guid id, CancellationToken ct = default)
@@ -271,6 +295,7 @@ public sealed class ReporteBuilderService(
         }
         foreach (var f in await dinamicos.CargarAsync(ct)) { conocidas.Add(f.Key); }
         foreach (var c in ReporteAtenciones.Campos) { conocidas.Add(c.Key); }
+        foreach (var c in ReporteMorbilidad.Campos) { conocidas.Add(c.Key); }
 
         var faltantes = ReferenciasNoResueltas(dto.Hojas, conocidas);
         if (faltantes.Count > 0)

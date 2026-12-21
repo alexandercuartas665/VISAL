@@ -28,7 +28,8 @@ public sealed class ReportePackService(
     IReporteCamposDinamicos dinamicos,
     // IMP-101: hojas del conjunto virtual "Atenciones (columnas del Snapshot)". Opcional para
     // los hosts/tests que solo usan el modelo semantico.
-    IReporteAtencionesFuente? atenciones = null) : IReportePackService
+    IReporteAtencionesFuente? atenciones = null,
+    IReporteMorbilidadFuente? morbilidad = null) : IReportePackService
 {
     // Tope de lectura por hoja (ademas del LIMIT que ya pone el generador).
     private const int MaxFilasPorHoja = 50000;
@@ -70,6 +71,15 @@ public sealed class ReportePackService(
                 }
                 var resAt = await atenciones.EjecutarAsync(hoja, MaxFilasPorHoja, ct);
                 hojas.Add(resAt with { Formatos = hoja.Columnas.Select(c => FormatoExcel(c.Formato)).ToList() });
+                continue;
+            }
+            if (ReporteMorbilidad.Es(hoja.EntidadKey))
+            {
+                if (morbilidad is null)
+                {
+                    throw new InvalidOperationException("El indice de morbilidad no esta disponible en este entorno.");
+                }
+                hojas.Add(await morbilidad.EjecutarAsync(hoja, ct));
                 continue;
             }
             var consulta = generador.Generar(hoja);
@@ -149,6 +159,12 @@ public sealed class ReportePackService(
             // Cabecera institucional (Ola 3): ocupa unas filas arriba; la tabla empieza abajo.
             var filaHeader = EscribirEncabezado(ws, resultado.Encabezado, hoja.Nombre, anchoTabla);
 
+            if (hoja.BloquesPorMes)
+            {
+                EscribirBloquesPorMes(ws, hoja, filaHeader);
+                continue;
+            }
+
             // Cabecera de grupo (nivel 1, fusionada) para hojas tipo matriz: va una fila arriba
             // de los nombres de columna y empuja la tabla un renglon hacia abajo.
             if (hoja.GruposColumna is { Count: > 0 } grupos)
@@ -200,6 +216,51 @@ public sealed class ReportePackService(
         using var ms = new MemoryStream();
         wb.SaveAs(ms);
         return ms.ToArray();
+    }
+
+    // Diseno del informe de morbilidad: titulo del mes (Arial 14), una fila libre, los encabezados y
+    // los datos; una columna de separacion entre meses, sin cuadricula ni colores.
+    private static void EscribirBloquesPorMes(IXLWorksheet ws, ReporteHojaResultado hoja, int fila0)
+    {
+        ws.Style.Font.FontName = "Arial";
+        ws.Style.Font.FontSize = 10;
+        ws.ShowGridLines = false;
+        ws.ColumnWidth = 12.7;
+
+        var col = 1;
+        foreach (var g in hoja.GruposColumna ?? [])
+        {
+            if (!string.IsNullOrEmpty(g.Titulo))
+            {
+                ws.Column(col).Width = 38.2;
+                ws.Column(col + 1).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                var t = ws.Cell(fila0, col);
+                t.Value = g.Titulo;
+                t.Style.Font.Bold = true;
+                t.Style.Font.FontSize = 14;
+            }
+            col += Math.Max(1, g.Span);
+        }
+
+        var filaHeader = fila0 + 2;
+        for (var c = 0; c < hoja.Columnas.Count; c++)
+        {
+            if (hoja.Columnas[c].Length == 0) { continue; }
+            var h = ws.Cell(filaHeader, c + 1);
+            h.Value = hoja.Columnas[c];
+            h.Style.Font.Bold = true;
+            h.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+            h.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
+            h.Style.Alignment.WrapText = true;
+        }
+        for (var r = 0; r < hoja.Filas.Count; r++)
+        {
+            for (var c = 0; c < hoja.Filas[r].Count; c++)
+            {
+                if (hoja.Filas[r][c] is { } v) { ws.Cell(filaHeader + 1 + r, c + 1).Value = ToCell(v); }
+            }
+        }
+        ws.SheetView.FreezeRows(filaHeader);
     }
 
     // IMP-82: las columnas timestamptz llegan del lector como DateTime UTC (o DateTimeOffset).

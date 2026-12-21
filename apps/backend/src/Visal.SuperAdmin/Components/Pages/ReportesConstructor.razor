@@ -230,6 +230,27 @@ else
                                         <input type="date" value="@par.Valor2" @onchange="e => par.Valor2 = e.Value?.ToString()" />
                                     </div>
                                 }
+                                else if (par.Fuente == ReporteParametroFuente.Aseguradoras)
+                                {
+                                    <select value="@par.Valor1" @onchange="e => CambiarEps(par, _previewParams, e)">
+                                        <option value="">(todas)</option>
+                                        @foreach (var o in _runEps)
+                                        {
+                                            <option value="@o.Id">@o.Nombre</option>
+                                        }
+                                    </select>
+                                }
+                                else if (par.Fuente == ReporteParametroFuente.Contratos)
+                                {
+                                    var epsSel = EpsElegida(_previewParams);
+                                    <select @key="epsSel" @bind="par.Valor1">
+                                        <option value="">(todos)</option>
+                                        @foreach (var o in _runContratos.Where(x => epsSel is null || x.AseguradoraId == epsSel))
+                                        {
+                                            <option value="@o.Id">@(epsSel is null ? $"{o.Eps} - {o.Codigo}" : o.Codigo)</option>
+                                        }
+                                    </select>
+                                }
                                 else if (par.Fuente == ReporteParametroFuente.Sedes)
                                 {
                                     <select @bind="par.Valor1">
@@ -292,7 +313,7 @@ else
                                 <label>Modo</label>
                                 <select @bind="hoja.Modo">
                                     <option value="Detalle">Detalle</option>
-                                    @if (!EsAtenciones(hoja.EntidadKey))
+                                    @if (!SoloDetalle(hoja.EntidadKey))
                                     {
                                         <option value="Agregado">Agregado</option>
                                     }
@@ -310,6 +331,15 @@ else
                                     Una fila por historia cl&iacute;nica cerrada, de cualquier EPS, con las mismas columnas y valores del Snapshot.
                                     El periodo se toma del filtro <b>Fecha de atencion (periodo)</b> (Entre / Mayor o igual / Menor o igual); sin ese filtro sale el mes en curso.
                                     Para filtrar por sede usa <b>Sede (ID, para parametro de sedes)</b> con un par&aacute;metro de lista de sedes; por EPS o profesional, filtra sus columnas (EPS, NomProf, DocumentoProf).
+                                </div>
+                            }
+
+                            @if (ReporteMorbilidad.Es(hoja.EntidadKey))
+                            {
+                                <div class="rc-hint">
+                                    Pacientes con al menos una historia cl&iacute;nica cerrada en el mes, agrupados por el diagn&oacute;stico principal de la ficha.
+                                    Sale un bloque por mes, uno al lado del otro, con su suma total. Solo se filtra por fecha de atenci&oacute;n, sede, EPS y contrato;
+                                    de las columnas solo se usan los t&iacute;tulos. Sin filtro de fecha sale el a&ntilde;o en curso.
                                 </div>
                             }
 
@@ -561,6 +591,10 @@ else
                             {
                                 <div class="rc-preview">
                                     <table class="rc-table">
+                                        @if (_preview.GruposColumna is { Count: > 0 } gruposPv)
+                                        {
+                                            <thead><tr>@foreach (var g in gruposPv) { <th colspan="@g.Span">@g.Titulo</th> }</tr></thead>
+                                        }
                                         <thead><tr>@foreach (var col in _preview.Columnas) { <th>@col</th> }</tr></thead>
                                         <tbody>
                                             @foreach (var row in _preview.Filas)
@@ -617,6 +651,27 @@ else
                                     <span>a</span>
                                     <input type="date" value="@par.Valor2" @onchange="e => par.Valor2 = e.Value?.ToString()" />
                                 </div>
+                            }
+                            else if (par.Fuente == ReporteParametroFuente.Aseguradoras)
+                            {
+                                <select value="@par.Valor1" @onchange="e => CambiarEps(par, _runParams, e)">
+                                    <option value="">(todas)</option>
+                                    @foreach (var o in _runEps)
+                                    {
+                                        <option value="@o.Id">@o.Nombre</option>
+                                    }
+                                </select>
+                            }
+                            else if (par.Fuente == ReporteParametroFuente.Contratos)
+                            {
+                                var epsSel = EpsElegida(_runParams);
+                                <select @key="epsSel" @bind="par.Valor1">
+                                    <option value="">(todos)</option>
+                                    @foreach (var o in _runContratos.Where(x => epsSel is null || x.AseguradoraId == epsSel))
+                                    {
+                                        <option value="@o.Id">@(epsSel is null ? $"{o.Eps} - {o.Codigo}" : o.Codigo)</option>
+                                    }
+                                </select>
                             }
                             else if (par.Fuente == ReporteParametroFuente.Sedes)
                             {
@@ -899,6 +954,32 @@ else
         _archivados = (await Builder.ListarArchivadosAsync()).ToList();
     }
 
+    // ---- Listas de los parametros de ejecucion (sede, EPS, contrato) ----
+    private List<EpsOpcionDto> _runEps = new();
+    private List<ContratoOpcionDto> _runContratos = new();
+
+    private async Task CargarListasAsync(IEnumerable<ReporteParametroFuente> fuentes)
+    {
+        var f = fuentes.ToHashSet();
+        if (f.Contains(ReporteParametroFuente.Sedes)) { _runSedes = (await Builder.ListarSedesAsync()).ToList(); }
+        if (f.Contains(ReporteParametroFuente.Aseguradoras)) { _runEps = (await Builder.ListarEpsAsync()).ToList(); }
+        if (f.Contains(ReporteParametroFuente.Contratos)) { _runContratos = (await Builder.ListarContratosAsync()).ToList(); }
+    }
+
+    private static Guid? EpsElegida(List<RunParam> pars) =>
+        Guid.TryParse(pars.FirstOrDefault(p => p.Fuente == ReporteParametroFuente.Aseguradoras)?.Valor1, out var g) ? g : null;
+
+    // Al cambiar la EPS se suelta el contrato elegido si es de otra: con los dos no saldria nada.
+    private void CambiarEps(RunParam par, List<RunParam> pars, ChangeEventArgs e)
+    {
+        par.Valor1 = e.Value?.ToString();
+        if (EpsElegida(pars) is not Guid eps) { return; }
+        foreach (var c in pars.Where(p => p.Fuente == ReporteParametroFuente.Contratos))
+        {
+            if (!_runContratos.Any(x => x.Id.ToString() == c.Valor1 && x.AseguradoraId == eps)) { c.Valor1 = null; }
+        }
+    }
+
     private void NuevoReporte()
     {
         _edId = null;
@@ -935,11 +1016,8 @@ else
             .ToList();
         _previewParams = new();
         SyncPreviewParams();
-        // Carga la lista de sedes si algun parametro la necesita (para el selector de la preview).
-        if (_parametros.Any(p => p.Fuente == ReporteParametroFuente.Sedes) && _runSedes.Count == 0)
-        {
-            try { _runSedes = (await Builder.ListarSedesAsync()).ToList(); } catch { /* el selector cae a (todas) */ }
-        }
+        // Carga las listas que algun parametro necesita (para los selectores de la preview).
+        try { await CargarListasAsync(_parametros.Select(p => p.Fuente)); } catch { /* los selectores caen a (todas) */ }
         _preview = null; _previewHoja = -1;
         _error = "";
         _editando = true;
@@ -962,7 +1040,7 @@ else
     {
         hoja.EntidadKey = e.Value?.ToString() ?? "";
         // IMP-101: el conjunto de atenciones (motor del Snapshot) solo admite Detalle.
-        if (EsAtenciones(hoja.EntidadKey)) { hoja.Modo = "Detalle"; }
+        if (SoloDetalle(hoja.EntidadKey)) { hoja.Modo = "Detalle"; }
         hoja.Columnas.Clear();
         hoja.GroupBy.Clear();
         hoja.Agregados.Clear();
@@ -973,6 +1051,9 @@ else
 
     private static bool EsAtenciones(string? entidadKey) =>
         string.Equals(entidadKey, ReporteAtenciones.EntidadKey, StringComparison.OrdinalIgnoreCase);
+
+    // Conjuntos virtuales (no salen del generador SQL): solo admiten Detalle.
+    private static bool SoloDetalle(string? entidadKey) => EsAtenciones(entidadKey) || ReporteMorbilidad.Es(entidadKey);
 
     private static void ToggleCol(List<ColSel> lista, string reff)
     {
@@ -1273,9 +1354,7 @@ else
                 }
                 _runHeredado = _runParams.Any(rp => rp.Valores().Count > 0);
             }
-            _runSedes = pars.Any(p => p.Fuente == ReporteParametroFuente.Sedes)
-                ? (await Builder.ListarSedesAsync()).ToList()
-                : new();
+            await CargarListasAsync(pars.Select(p => p.Fuente));
             _runAbierto = true;
         }
         catch (Exception ex) { _error = ex.Message; }
@@ -1409,6 +1488,8 @@ else
     {
         ReporteParametroFuente.Ninguna => "Sin lista",
         ReporteParametroFuente.Sedes => "Lista de sedes",
+        ReporteParametroFuente.Aseguradoras => "Lista de EPS",
+        ReporteParametroFuente.Contratos => "Lista de contratos",
         _ => f.ToString()
     };
 

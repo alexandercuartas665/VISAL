@@ -67,6 +67,12 @@ public sealed record ReporteArchivadoDto(
 /// <summary>Opcion de sede para poblar un parametro de ejecucion tipo lista de sedes.</summary>
 public sealed record SedeOpcionDto(Guid Id, string Nombre);
 
+/// <summary>Opcion de EPS para un parametro de ejecucion.</summary>
+public sealed record EpsOpcionDto(Guid Id, string Nombre);
+
+/// <summary>Opcion de contrato para un parametro de ejecucion (con su EPS, para acotar la lista).</summary>
+public sealed record ContratoOpcionDto(Guid Id, Guid AseguradoraId, string Codigo, string Eps);
+
 /// <summary>
 /// Sobre portable de una plantilla para llevarla de un entorno a otro (dev -&gt; prod). Es la
 /// MISMA definicion declarativa que persiste el constructor, pero SIN Id ni TenantId: el import
@@ -135,6 +141,12 @@ public interface IReporteBuilderService
 
     /// <summary>Sedes (sucursales) del tenant, para poblar parametros de ejecucion tipo lista de sedes.</summary>
     Task<IReadOnlyList<SedeOpcionDto>> ListarSedesAsync(CancellationToken ct = default);
+
+    /// <summary>EPS del tenant para los parametros con fuente Aseguradoras.</summary>
+    Task<IReadOnlyList<EpsOpcionDto>> ListarEpsAsync(CancellationToken ct = default);
+
+    /// <summary>Contratos del tenant (activos o no: el informe puede ser de meses pasados).</summary>
+    Task<IReadOnlyList<ContratoOpcionDto>> ListarContratosAsync(CancellationToken ct = default);
 
     /// <summary>
     /// Exporta una plantilla guardada como JSON portable (sin Id/TenantId), listo para importar en

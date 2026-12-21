@@ -133,7 +133,11 @@ public enum ReporteParametroTipo
 public enum ReporteParametroFuente
 {
     Ninguna,
-    Sedes
+    Sedes,
+    /// <summary>EPS / aseguradoras del tenant.</summary>
+    Aseguradoras,
+    /// <summary>Contratos; si hay un parametro de EPS con valor, solo los de esa EPS.</summary>
+    Contratos
 }
 
 /// <summary>
@@ -256,7 +260,9 @@ public sealed record ReporteHojaResultado(
     IReadOnlyList<string> Columnas,
     IReadOnlyList<IReadOnlyList<object?>> Filas,
     IReadOnlyList<string?>? Formatos = null,
-    IReadOnlyList<ReporteGrupoColumna>? GruposColumna = null)
+    IReadOnlyList<ReporteGrupoColumna>? GruposColumna = null,
+    // Bloques lado a lado, uno por mes (Indice de Morbilidad): el export usa el diseno de ese informe.
+    bool BloquesPorMes = false)
 {
     public int TotalFilas => Filas.Count;
 }

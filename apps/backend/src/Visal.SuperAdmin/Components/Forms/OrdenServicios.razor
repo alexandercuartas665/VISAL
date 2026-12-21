@@ -59,58 +59,18 @@ else
         <div class="os-row">
             <div class="os-f os-c-10 os-search-wrap">
                 <div class="os-search-head">
-                    <label>@(_soloPaquetes ? "Nombre del Paquete" : "Nombre del Servicio")</label>
+                    <label>Nombre del Servicio</label>
                     <div class="os-search-head-actions">
-                        <label class="os-solo-pkg" title="Buscar solo paquetes de los contratos del paciente">
-                            <input type="checkbox" checked="@_soloPaquetes"
-                                   @onchange="e => OnSoloPaquetesChanged((bool)e.Value!)" />
-                            Servicios del paquete
-                        </label>
                         <button class="btn btn-outline-success btn-sm os-pkg-btn" title="Agregar un paquete como un solo registro"
                                 disabled="@(HistoriaClinicaId is null || PacienteId is null)"
                                 @onclick="AbrirPkgModal">&#128230; Agregar paquete</button>
                     </div>
                 </div>
                 <input class="form-control form-control-sm"
-                       placeholder="@(_soloPaquetes ? "Buscar paquete por codigo o nombre..." : "Buscar servicio por descripcion o codigo (min 2 caracteres)...")"
+                       placeholder="Buscar servicio por descripcion o codigo (min 2 caracteres)..."
                        value="@_terminoBusqueda"
                        @oninput="OnTerminoChanged" />
-                @if (_soloPaquetes)
-                {
-                    @if (_sugerenciasPkg.Count > 0)
-                    {
-                        <div class="os-suggest">
-                            @foreach (var p in SugerenciasPkgVista())
-                            {
-                                var asignado = EsPaqueteAsignado(p.Codigo);
-                                <button class="os-suggest-item os-suggest-pkg @(asignado ? "os-suggest-pkg-asignado" : "")"
-                                        @onclick="() => SeleccionarPaqueteAsync(p)">
-                                    <div class="os-suggest-nm">
-                                        @p.Nombre
-                                        @if (asignado)
-                                        {
-                                            <span class="os-suggest-asignado-tag" title="Paquete con el que llego el paciente">Asignado</span>
-                                        }
-                                        <span class="os-suggest-pkg-tag">Paquete</span>
-                                    </div>
-                                    <div class="os-suggest-meta">
-                                        @if (!string.IsNullOrWhiteSpace(p.Codigo)) { <span class="os-suggest-cod">@p.Codigo</span> }
-                                        <span>&middot; @p.CantidadServicios servicio(s)</span>
-                                    </div>
-                                </button>
-                            }
-                        </div>
-                    }
-                    else
-                    {
-                        <div class="os-suggest os-suggest-empty">
-                            @(_paquetes.Count == 0
-                                ? "Este paciente no tiene paquetes en sus contratos."
-                                : $"Sin paquetes para \"{_terminoBusqueda}\"")
-                        </div>
-                    }
-                }
-                else if (_sugerencias.Count > 0)
+                @if (_sugerencias.Count > 0)
                 {
                     <div class="os-suggest">
                         @foreach (var s in _sugerencias)
@@ -142,9 +102,8 @@ else
                 {
                     <div class="os-suggest os-suggest-empty">Sin resultados para "@_terminoBusqueda"</div>
                 }
-                @* Carga manual (suelto): solo con el flag del tenant y en modo servicio
-                   (no paquetes). Agrega el servicio tal como se escribio, sin catalogo. *@
-                @if (_permitirManuales && !_soloPaquetes && !string.IsNullOrWhiteSpace(_terminoBusqueda) && _terminoBusqueda.Trim().Length >= 2)
+                @* Carga manual (suelto): solo con el flag del tenant. Agrega el servicio tal como se escribio, sin catalogo. *@
+                @if (_permitirManuales && !string.IsNullOrWhiteSpace(_terminoBusqueda) && _terminoBusqueda.Trim().Length >= 2)
                 {
                     <button type="button" class="os-manual-btn" @onclick="UsarManual"
                             title="Agregar como texto libre (sin catalogo). Si no escribes un codigo, se numera automatico (@(PrefijoConsecutivo)001).">
@@ -270,7 +229,8 @@ else
                 else
                 {
                     <div class="os-modal-hint">
-                        Elige un paquete, marca los servicios que incluye y presiona "Cargar".
+                        Elige un paquete, marca los servicios que incluye, ajusta la cantidad de
+                        cada uno (empieza en 1) y presiona "Cargar".
                         El paquete se agrega como un unico registro (no se expande en servicios).
                     </div>
                     <input class="form-control form-control-sm os-modal-filtro"
@@ -321,12 +281,19 @@ else
                                                 {
                                                     var ss = s;
                                                     var marcado = _pkgChecks.TryGetValue(pp.PaqueteId, out var set) && set.Contains(ss.ServicioContratoId);
-                                                    <label class="os-tree-serv">
-                                                        <input type="checkbox" checked="@marcado"
-                                                               @onchange="e => TogglePkgServicio(pp.PaqueteId, ss.ServicioContratoId, (bool)e.Value!)" />
-                                                        <span class="os-tree-serv-nm">@ss.Descripcion</span>
-                                                        @if (!string.IsNullOrWhiteSpace(ss.Codigo)) { <span class="os-suggest-cod">@ss.Codigo</span> }
-                                                    </label>
+                                                    <div class="os-tree-serv">
+                                                        <label class="os-tree-serv-lbl">
+                                                            <input type="checkbox" checked="@marcado"
+                                                                   @onchange="e => TogglePkgServicio(pp.PaqueteId, ss.ServicioContratoId, (bool)e.Value!)" />
+                                                            <span class="os-tree-serv-nm">@ss.Descripcion</span>
+                                                            @if (!string.IsNullOrWhiteSpace(ss.Codigo)) { <span class="os-suggest-cod">@ss.Codigo</span> }
+                                                        </label>
+                                                        <input type="text" inputmode="numeric" maxlength="3" autocomplete="off"
+                                                               class="form-control form-control-sm os-tree-cant @(marcado && !CantidadPkgValida(ss.ServicioContratoId) ? "is-invalid" : "")" placeholder="Cant."
+                                                               title="Cantidad de este servicio" aria-label="@($"Cantidad de {ss.Descripcion}")"
+                                                               value="@CantidadPkg(ss.ServicioContratoId)"
+                                                               @oninput="e => CambiarCantidadPkg(pp.PaqueteId, ss.ServicioContratoId, e.Value?.ToString())" />
+                                                    </div>
                                                 }
                                             }
                                         }
@@ -338,9 +305,13 @@ else
                 }
             </div>
             <div class="os-modal-foot">
+                @if (PkgCantidadInvalida)
+                {
+                    <span class="os-modal-aviso">La cantidad debe ser un numero de 1 a 999.</span>
+                }
                 <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="CerrarPkgModal">Cancelar</button>
                 <button type="button" class="btn btn-success btn-sm"
-                        disabled="@(!PuedeCargarPkg || _pkgCargando)"
+                        disabled="@(!PuedeCargarPkg || PkgCantidadInvalida || _pkgCargando)"
                         @onclick="CargarPkgAsync">
                     @(_pkgCargando ? "Cargando..." : "Cargar")
                 </button>
@@ -412,18 +383,13 @@ else
     /* Columna de codigo mas angosta: parte codigos largos (paquete) sin ensanchar. */
     .os-cod-cell { font-family:'JetBrains Mono','Consolas',monospace; font-size:11px; word-break:break-all; }
 
-    /* Checkbox "Solo paquetes" en la cabecera del buscador */
+    /* Cabecera del buscador: etiqueta + boton "Agregar paquete" */
     .os-search-head { display:flex; justify-content:space-between; align-items:center; gap:10px; }
     .os-search-head > label { margin-bottom:4px; }
-    .os-search-head .os-solo-pkg { display:inline-flex; align-items:center; gap:5px; font-size:11px;
-        font-weight:700; color:#0369a1; text-transform:none; letter-spacing:normal; margin-bottom:4px; cursor:pointer; }
-    .os-search-head .os-solo-pkg input { margin:0; cursor:pointer; }
     .os-search-head-actions { display:inline-flex; align-items:center; gap:12px; }
     .os-pkg-btn { padding:2px 10px; font-size:11px; font-weight:700; white-space:nowrap; }
 
     /* Paquete "Asignado": el que trajo el paciente va primero y resaltado en verde. */
-    .os-suggest-item.os-suggest-pkg-asignado { background:#ecfdf5; border-left:3px solid #059669; }
-    .os-suggest-item.os-suggest-pkg-asignado:hover { background:#d1fae5; }
     .os-suggest-asignado-tag { display:inline-block; margin-left:8px; padding:1px 8px;
                                background:#059669; color:#fff; border-radius:999px;
                                font-size:10px; font-weight:700; letter-spacing:.03em;
@@ -457,9 +423,13 @@ else
     .os-tree-toolbtn { border:1px solid #cbd5e1; background:#fff; color:#334155; border-radius:6px;
                        font-size:11px; font-weight:700; padding:2px 10px; cursor:pointer; }
     .os-tree-toolbtn:hover { background:#f1f5f9; }
-    .os-tree-serv { display:flex; align-items:center; gap:8px; font-size:12.5px; color:#0f172a; cursor:pointer; margin:0; }
-    .os-tree-serv input { margin:0; cursor:pointer; }
-    .os-tree-serv-nm { flex:1; }
+    .os-tree-serv { display:flex; align-items:center; gap:8px; font-size:12.5px; color:#0f172a; }
+    .os-tree-serv-lbl { display:flex; align-items:center; gap:8px; flex:1; min-width:0; margin:0; cursor:pointer; }
+    .os-tree-serv-lbl input { margin:0; cursor:pointer; }
+    .os-tree-serv-nm { flex:1; min-width:0; }
+    .os-tree-cant { width:72px; flex:none; text-align:center; }
+    .os-tree-cant.is-invalid { background-image:none; padding-right:.5rem; }
+    .os-modal-aviso { margin-right:auto; align-self:center; font-size:12px; font-weight:700; color:#b91c1c; }
     .os-modal-foot { display:flex; justify-content:flex-end; gap:8px; padding:12px 18px;
                      border-top:1px solid #e2e8f0; background:#f8fafc; }
 
@@ -502,15 +472,6 @@ else
         !string.IsNullOrWhiteSpace(PaqueteAsignadoCodigo)
         && string.Equals(codigo?.Trim(), PaqueteAsignadoCodigo.Trim(), StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Vista del dropdown de paquetes con el asignado primero (OrderBy de
-    /// LINQ es estable: el resto conserva su orden). No altera el filtrado por
-    /// termino, solo reordena para el render.</summary>
-    private List<PaquetePacienteDto> SugerenciasPkgVista()
-    {
-        if (string.IsNullOrWhiteSpace(PaqueteAsignadoCodigo)) { return _sugerenciasPkg; }
-        return _sugerenciasPkg.OrderByDescending(p => EsPaqueteAsignado(p.Codigo)).ToList();
-    }
-
     private Guid? _ultimoIdCargado;
     private Guid? _ultimoPacienteCargado;
     // Orden (grupo) actualmente seleccionada. Igual que medicamentos: N ordenes a
@@ -519,11 +480,6 @@ else
     private List<PaquetePacienteDto> _paquetes = new();
     private string _terminoBusqueda = "";
     private List<ServicioSugerenciaDto> _sugerencias = new();
-    /// <summary>Modo del buscador: false = busca servicios; true = busca solo paquetes
-    /// de los contratos del paciente (checkbox "Solo paquetes"). Al elegir un paquete
-    /// en modo paquetes se cargan de una vez todos sus servicios.</summary>
-    private bool _soloPaquetes;
-    private List<PaquetePacienteDto> _sugerenciasPkg = new();
     private List<OrdenServicioItemDto> _items = new();
     private bool _buscando;
     private bool _agregando;
@@ -570,50 +526,9 @@ else
         if (PacienteId != _ultimoPacienteCargado)
         {
             _ultimoPacienteCargado = PacienteId;
-            _sugerenciasPkg.Clear();
             _paquetes = PacienteId is Guid pid
                 ? (await OrdSvc.ListarPaquetesDelPacienteAsync(pid)).ToList()
                 : new();
-        }
-    }
-
-    /// <summary>Toggle del checkbox "Solo paquetes": cambia el modo del buscador.
-    /// Al activarlo precarga los paquetes del paciente para que el dropdown ya
-    /// muestre opciones sin teclear; al desactivarlo vuelve al buscador de servicios.</summary>
-    private void OnSoloPaquetesChanged(bool valor)
-    {
-        _soloPaquetes = valor;
-        _terminoBusqueda = "";
-        _sugerencias.Clear();
-        _sugerenciasPkg = valor ? _paquetes.Take(20).ToList() : new();
-        StateHasChanged();
-    }
-
-    /// <summary>Elegir un paquete en el buscador (modo "Solo paquetes"): carga de
-    /// una vez todos sus servicios, igual que el boton del selector.</summary>
-    private async Task SeleccionarPaqueteAsync(PaquetePacienteDto p)
-    {
-        _sugerenciasPkg.Clear();
-        _terminoBusqueda = "";
-        await AgregarPaquetePorIdAsync(p.PaqueteId);
-    }
-
-    /// <summary>Agrega a la orden TODOS los servicios del paquete indicado que existan
-    /// en los contratos del paciente. Omite duplicados (backend). Lo usa el buscador
-    /// en modo "Solo paquetes".</summary>
-    private async Task AgregarPaquetePorIdAsync(Guid paqId)
-    {
-        if (HistoriaClinicaId is not Guid hid || PacienteId is not Guid pid) { return; }
-        var nuevos = await OrdSvc.AgregarPaqueteAsync(hid, pid, paqId, Guid.Empty, _ordenActual);
-        if (nuevos.Count > 0)
-        {
-            _items.AddRange(nuevos);
-            await NotifyCount();
-            await NotifyItemsChanged();
-        }
-        else
-        {
-            await JS.InvokeVoidAsync("alert", "Ese paquete no agrego servicios: ya estan en la orden o el contrato del paciente no los tiene.");
         }
     }
 
@@ -663,22 +578,6 @@ else
     private async Task OnTerminoChanged(ChangeEventArgs e)
     {
         _terminoBusqueda = e.Value?.ToString() ?? "";
-
-        // Modo "Solo paquetes": filtro local sobre los paquetes ya cargados del
-        // paciente (por codigo o nombre). No pega al backend ni usa debounce.
-        if (_soloPaquetes)
-        {
-            var t = _terminoBusqueda.Trim();
-            _sugerenciasPkg = (string.IsNullOrEmpty(t)
-                ? _paquetes
-                : _paquetes.Where(p =>
-                    (p.Codigo?.Contains(t, StringComparison.OrdinalIgnoreCase) ?? false) ||
-                    (p.Nombre?.Contains(t, StringComparison.OrdinalIgnoreCase) ?? false)))
-                .Take(20).ToList();
-            _sugerencias.Clear();
-            StateHasChanged();
-            return;
-        }
 
         var q = _terminoBusqueda;
         if (string.IsNullOrWhiteSpace(q) || q.Trim().Length < 2)
@@ -806,6 +705,8 @@ else
     private readonly Dictionary<Guid, List<ServicioDePaqueteDto>> _pkgServiciosCache = new();
     /// <summary>Servicios marcados por paquete (ServicioContratoId).</summary>
     private readonly Dictionary<Guid, HashSet<Guid>> _pkgChecks = new();
+    /// <summary>Cantidad por servicio (ServicioContratoId), tal como se escribio. Sin entrada = sin cantidad.</summary>
+    private readonly Dictionary<Guid, string> _pkgCantidades = new();
     /// <summary>Paquete cuyo detalle se esta cargando en este momento (spinner).</summary>
     private Guid? _pkgCargandoId;
     /// <summary>En curso el "Cargar" (crea el registro).</summary>
@@ -842,6 +743,7 @@ else
         _pkgFiltro = "";
         _pkgExpandidos.Clear();
         _pkgChecks.Clear();
+        _pkgCantidades.Clear();
         _pkgServiciosCache.Clear();
         _pkgCargandoId = null;
         _showPkgModal = true;
@@ -853,6 +755,7 @@ else
         _pkgSeleccionado = null;
         _pkgExpandidos.Clear();
         _pkgChecks.Clear();
+        _pkgCantidades.Clear();
         _pkgServiciosCache.Clear();
         _pkgCargandoId = null;
     }
@@ -873,7 +776,7 @@ else
     }
 
     /// <summary>Carga (una vez) los servicios de un paquete y los deja todos marcados
-    /// por defecto.</summary>
+    /// y con cantidad 1 por defecto (decision del usuario, IMP-145).</summary>
     private async Task CargarServiciosPkgAsync(Guid paqId)
     {
         if (PacienteId is not Guid pid) { return; }
@@ -883,6 +786,7 @@ else
         var servs = (await OrdSvc.ListarServiciosDePaqueteAsync(pid, paqId)).ToList();
         _pkgServiciosCache[paqId] = servs;
         _pkgChecks[paqId] = new HashSet<Guid>(servs.Select(s => s.ServicioContratoId));
+        foreach (var s in servs) { _pkgCantidades[s.ServicioContratoId] = "1"; }
         _pkgCargandoId = null;
     }
 
@@ -891,6 +795,31 @@ else
         if (!_pkgChecks.TryGetValue(paqId, out var set)) { set = new(); _pkgChecks[paqId] = set; }
         if (marcar) { set.Add(servId); } else { set.Remove(servId); }
         _pkgSeleccionado = paqId;
+    }
+
+    private string CantidadPkg(Guid servId) => _pkgCantidades.GetValueOrDefault(servId, "");
+
+    /// <summary>Vacia (sin cantidad) o un entero de 1 a 999.</summary>
+    private bool CantidadPkgValida(Guid servId) =>
+        !_pkgCantidades.ContainsKey(servId) || CantidadPkgNumero(servId) is not null;
+
+    private int? CantidadPkgNumero(Guid servId) =>
+        int.TryParse(CantidadPkg(servId), System.Globalization.NumberStyles.None,
+            System.Globalization.CultureInfo.InvariantCulture, out var n) && n is >= 1 and <= 999 ? n : null;
+
+    /// <summary>Hay un servicio marcado con una cantidad que no sirve: no se carga
+    /// hasta corregirla, para no perderla en silencio.</summary>
+    private bool PkgCantidadInvalida =>
+        _pkgSeleccionado is Guid pid
+        && _pkgChecks.TryGetValue(pid, out var set) && set.Any(id => !CantidadPkgValida(id));
+
+    /// <summary>Cantidad de un servicio del paquete. Escribirla tambien marca el
+    /// servicio: nadie pone cantidad a algo que no va a incluir.</summary>
+    private void CambiarCantidadPkg(Guid paqId, Guid servId, string? valor)
+    {
+        if (string.IsNullOrWhiteSpace(valor)) { _pkgCantidades.Remove(servId); return; }
+        _pkgCantidades[servId] = valor.Trim();
+        TogglePkgServicio(paqId, servId, true);
     }
 
     /// <summary>Marca todos / ninguno de los servicios de un paquete.</summary>
@@ -905,13 +834,14 @@ else
 
     /// <summary>"Cargar": crea UN solo registro (no facturable) que representa el
     /// paquete completo: codigo = codigo del paquete, descripcion = nombre del
-    /// paquete, observaciones = "Incluye: ..." con los servicios marcados. No se
-    /// expande en servicios individuales (eso lo hace el buscador de paquetes).</summary>
+    /// paquete, observaciones = "Incluye: ..." con los servicios marcados y su
+    /// cantidad. No se expande en servicios individuales.</summary>
     private async Task CargarPkgAsync()
     {
         if (HistoriaClinicaId is not Guid hid) { return; }
         if (_pkgSeleccionado is not Guid paqId) { return; }
         if (!_pkgChecks.TryGetValue(paqId, out var checks) || checks.Count == 0) { return; }
+        if (PkgCantidadInvalida) { return; }
         var pkg = _paquetes.FirstOrDefault(x => x.PaqueteId == paqId);
         if (pkg is null) { return; }
 
@@ -919,10 +849,9 @@ else
         try
         {
             var servs = _pkgServiciosCache.TryGetValue(paqId, out var list) ? list : new();
-            var incluye = servs.Where(s => checks.Contains(s.ServicioContratoId))
-                               .Select(s => s.Descripcion)
-                               .ToList();
-            var obs = "Incluye: " + string.Join(", ", incluye);
+            var obs = PaqueteOrdenTexto.Incluye(servs
+                .Where(s => checks.Contains(s.ServicioContratoId))
+                .Select(s => (s.Descripcion, CantidadPkgNumero(s.ServicioContratoId))));
             var creado = await OrdSvc.AgregarAsync(hid, new AgregarServicioRequest(
                 null, pkg.Codigo, pkg.Nombre, _borrador.Cantidad, obs, _ordenActual), Guid.Empty);
             _items.Add(creado);

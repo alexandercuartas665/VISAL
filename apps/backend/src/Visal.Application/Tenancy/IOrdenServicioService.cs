@@ -63,6 +63,16 @@ public sealed record ServicioDePaqueteDto(
     string? Codigo,
     string Descripcion);
 
+/// <summary>Texto "Incluye: ..." del registro-paquete en la orden a servicios. La
+/// cantidad va entre parentesis tras el servicio, como la escribian los medicos a
+/// mano; sin cantidad el servicio sale solo con su nombre.</summary>
+public static class PaqueteOrdenTexto
+{
+    public static string Incluye(IEnumerable<(string Descripcion, int? Cantidad)> servicios) =>
+        "Incluye: " + string.Join(", ", servicios.Select(s =>
+            s.Cantidad is int n and > 0 ? $"{s.Descripcion} ({n})" : s.Descripcion));
+}
+
 public interface IOrdenServicioService
 {
     /// <summary>
@@ -82,12 +92,6 @@ public interface IOrdenServicioService
     /// paciente. Alimenta el arbol del modal "Agregar paquete".</summary>
     Task<IReadOnlyList<ServicioDePaqueteDto>> ListarServiciosDePaqueteAsync(
         Guid pacienteId, Guid paqueteId, CancellationToken ct = default);
-
-    /// <summary>Agrega a la orden TODOS los servicios de un paquete que existan en
-    /// los contratos del paciente. Omite los que ya estan en la orden. Devuelve las
-    /// filas nuevas creadas.</summary>
-    Task<IReadOnlyList<OrdenServicioItemDto>> AgregarPaqueteAsync(
-        Guid historiaId, Guid pacienteId, Guid paqueteId, Guid actor, int numeroOrden = 1, CancellationToken ct = default);
 
     /// <summary>Items actuales de la orden a servicios de la historia (ordenados por Orden).</summary>
     Task<IReadOnlyList<OrdenServicioItemDto>> ListarPorHistoriaAsync(

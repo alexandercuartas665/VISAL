@@ -289,63 +289,6 @@ public sealed class OrdenServicioService(
             .ToListAsync(ct);
     }
 
-    public async Task<IReadOnlyList<OrdenServicioItemDto>> AgregarPaqueteAsync(
-        Guid historiaId, Guid pacienteId, Guid paqueteId, Guid actor, int numeroOrden = 1, CancellationToken ct = default)
-    {
-        using var db = dbFactory.Create();
-        if (tenant.TenantId is not Guid tid) { throw new InvalidOperationException("Sin tenant activo."); }
-        await db.EnsureAbiertaAsync(historiaId, ct);
-        if (numeroOrden <= 0) { numeroOrden = 1; }
-
-        var contratoIds = await ContratoIdsDelPacienteAsync(db, pacienteId, ct);
-        if (contratoIds.Count == 0) { return Array.Empty<OrdenServicioItemDto>(); }
-
-        // Servicios del paquete que existen en los contratos del paciente.
-        var servicios = await db.ServiciosContrato.AsNoTracking()
-            .Where(s => contratoIds.Contains(s.ContratoId) && s.PaqueteId == paqueteId)
-            .Select(s => new { s.Id, s.CodigoServicio, s.Descripcion })
-            .ToListAsync(ct);
-        if (servicios.Count == 0) { return Array.Empty<OrdenServicioItemDto>(); }
-
-        // ServicioContratoId ya presentes en ESTA orden -> no duplicar.
-        var yaEnOrden = (await db.HistoriaClinicaOrdenesServicio.AsNoTracking()
-            .Where(x => x.HistoriaClinicaId == historiaId && x.NumeroOrden == numeroOrden && x.ServicioContratoId != null)
-            .Select(x => x.ServicioContratoId)
-            .ToListAsync(ct)).Where(v => v.HasValue).Select(v => v!.Value);
-        var yaSet = new HashSet<Guid>(yaEnOrden);
-
-        var siguiente = 1 + (await db.HistoriaClinicaOrdenesServicio
-            .Where(x => x.HistoriaClinicaId == historiaId && x.NumeroOrden == numeroOrden)
-            .Select(x => (int?)x.Orden).MaxAsync(ct) ?? 0);
-
-        var nuevos = new List<HistoriaClinicaOrdenServicio>();
-        foreach (var s in servicios)
-        {
-            if (yaSet.Contains(s.Id)) { continue; }
-            nuevos.Add(new HistoriaClinicaOrdenServicio
-            {
-                TenantId = tid,
-                HistoriaClinicaId = historiaId,
-                NumeroOrden = numeroOrden,
-                ServicioContratoId = s.Id,
-                CodigoServicio = Trim(s.CodigoServicio),
-                Descripcion = string.IsNullOrWhiteSpace(s.Descripcion) ? "(sin descripcion)" : s.Descripcion!.Trim(),
-                Cantidad = "1",
-                Observaciones = null,
-                Orden = siguiente++,
-            });
-        }
-        if (nuevos.Count == 0) { return Array.Empty<OrdenServicioItemDto>(); }
-
-        db.HistoriaClinicaOrdenesServicio.AddRange(nuevos);
-        await db.SaveChangesAsync(ct);
-        await prefill.ActualizarValoresAsync(historiaId, ct);
-
-        return nuevos.Select(e => new OrdenServicioItemDto(
-            e.Id, e.HistoriaClinicaId, e.ServicioContratoId,
-            e.CodigoServicio, e.Descripcion, e.Cantidad, e.Observaciones, e.Orden, e.NumeroOrden)).ToList();
-    }
-
     public async Task<bool> EliminarOrdenAsync(Guid historiaId, int numeroOrden, Guid actor, CancellationToken ct = default)
     {
         using var db = dbFactory.Create();

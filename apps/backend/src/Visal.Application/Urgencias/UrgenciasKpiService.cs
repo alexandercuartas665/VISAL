@@ -37,7 +37,8 @@ public sealed class UrgenciasKpiService(
     public const string MsgSinPermisoVer = "Exportar la lista requiere el permiso urgencias.";
     public const string MsgExportSinAlcance = "Para exportar elige la unidad o la sede.";
     public const string MsgRango = "El rango maximo es de 93 dias y la fecha final no puede ser anterior a la inicial.";
-    public const string SubtriajeNoDisponible = "No disponible hasta que exista el ingreso a hospitalizacion (H1).";
+    // IMP-141: texto para el usuario (antes decia "hasta que exista el ingreso a hospitalizacion (H1)", que ya existe).
+    public const string SubtriajeNoDisponible = "Aun no se calcula: falta construir el cruce del triaje con los ingresos a hospitalizacion.";
     /// <summary>J7: aviso de uso etico literal del requerimiento (`2.` seccion 15.3), sin tildes (ASCII).</summary>
     public const string AvisoEtico = "El tablero NO es herramienta de evaluacion punitiva automatica. Overrides y subtriaje se discuten en comite de calidad con contexto clinico. El sistema solo expone los datos.";
     public const string Encabezado = "Numero;Paciente;Documento;Estado;Nivel;Llegada;Triaje;Box;Medico;Egreso;Destino;Duracion;Reconsulta";

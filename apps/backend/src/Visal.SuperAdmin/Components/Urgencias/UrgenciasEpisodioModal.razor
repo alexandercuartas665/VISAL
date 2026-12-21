@@ -142,7 +142,8 @@
                 <div class="urg-sec-t">Ubicacion actual</div>
                 <dl class="urg-dl">
                     <dt>Unidad</dt><dd>@(_d.Episodio.UnidadActualNombre ?? "-")</dd>
-                    <dt>Box</dt><dd>@(_d.BoxCodigo is null ? "Sala de espera (sin box)" : _d.BoxCodigo + " desde " + UrgenciasUi.Hora(_d.EnBoxDesde))</dd>
+                    @* IMP-141: un episodio cerrado ya no ocupa box; no se muestra como "Sala de espera". *@
+                    <dt>Box</dt><dd>@(Terminal ? "Ninguno: el episodio esta " + Visal.Domain.Episodios.EpisodioTransicionValidator.Nombre(_d.Episodio.Estado).ToLowerInvariant() : _d.BoxCodigo is null ? "Sala de espera (sin box)" : _d.BoxCodigo + " desde " + UrgenciasUi.Hora(_d.EnBoxDesde))</dd>
                 </dl>
             </div>
             @if (Permisos.Ubicar && !Terminal && _d.Episodio.Estado != EpisodioEstado.Planned)

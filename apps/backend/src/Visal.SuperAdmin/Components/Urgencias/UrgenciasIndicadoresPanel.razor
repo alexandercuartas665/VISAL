@@ -99,7 +99,7 @@
             <div class="urg-sec">
                 <div class="urg-sec-t"><span>Triaje a primera valoracion medica, por nivel</span></div>
                 <div class="urg-kpi-nota">
-                    Umbral (clave triajeMedicoAlertaPct): @(_r.TriajeMedico.UmbralExcesoPct is { } ue
+                    Umbral: @(_r.TriajeMedico.UmbralExcesoPct is { } ue
                         ? $"en objetivo hasta {UrgenciasKpiUi.Num(ue.Objetivo, " %")} sobre el objetivo del nivel; alerta sobre {UrgenciasKpiUi.Num(ue.Alerta, " %")} (se compara la mediana)"
                         : "sin umbral configurado").
                     Atendidos antes del triaje o sin triaje (no entran al calculo): @_r.TriajeMedico.AtendidosSinTriaje.
@@ -213,7 +213,7 @@
                         {
                             <tr>
                                 <td>@UrgenciasUi.NombreCodigo(h.Tipo, NombresCodigo)</td>
-                                <td>@h.Hito</td>
+                                <td title="@h.Hito">@UrgenciasUi.HitoLegible(h.Hito)</td>
                                 <td>@UrgenciasKpiUi.Desde(h.Desde)</td>
                                 <td>@(h.ObjetivoMin is int o ? $"{o} min" : "-")</td>
                                 <td>@h.N</td>
@@ -254,8 +254,8 @@
                 <div class="urg-kpi-nota">
                     Cambios de nivel (overrides) por profesional, en orden alfabetico.
                     @(c.UmbralDesviaciones is { } ud
-                        ? $"Se marca quien supera el promedio en mas de {UrgenciasKpiUi.Num(ud.Alerta)} desviaciones estandar (clave overridesDesviaciones)."
-                        : "Sin umbral configurado (clave overridesDesviaciones): nadie se marca.")
+                        ? $"Se marca quien supera el promedio en mas de {UrgenciasKpiUi.Num(ud.Alerta)} desviaciones estandar (umbral de la politica de la sede)."
+                        : "Sin umbral configurado en la politica de la sede: nadie se marca.")
                     Promedio @UrgenciasKpiUi.Num(c.OverridesPromedioPct, " %"), desviacion @UrgenciasKpiUi.Num(c.OverridesDesviacionPct, " %").
                 </div>
                 @if (c.Overrides.Count == 0)
@@ -285,7 +285,7 @@
                     <strong>Sobretriaje:</strong>
                     @if (!c.Sobretriaje.Configurado)
                     {
-                        <span>sin configurar (falta la lista tiposDocumento en la clave sobretriajePct de la politica).</span>
+                        <span>sin configurar: la politica de la sede no define que documentos clinicos cuentan como criticos.</span>
                     }
                     else
                     {
@@ -304,7 +304,7 @@
                         @(k.Kappa.Valor is decimal kv ? kv.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) : k.Nota ?? "sin datos")
                         (@UrgenciasKpiUi.N(k.Kappa.N, k.Kappa.MuestraPequena))
                         - <span class="urg-kpi-sem @UrgenciasKpiUi.Clase(k.Kappa.Semaforo)">@UrgenciasKpiUi.Semaforo(k.Kappa.Semaforo)</span>
-                        - @(k.Kappa.Umbral is { } ku ? $"objetivo {ku.Objetivo:0.00} / alerta {ku.Alerta:0.00}" : "sin umbral configurado (clave concordanciaKappa)")
+                        - @(k.Kappa.Umbral is { } ku ? $"objetivo {ku.Objetivo:0.00} / alerta {ku.Alerta:0.00}" : "sin umbral configurado en la politica de la sede")
                         - pendientes de evaluar: @k.Pendientes@(k.FueraDeEscala > 0 ? $"; fuera de escala: {k.FueraDeEscala}" : "")
                         <div class="text-muted">Evaluacion ciega por Calidad; excluye casos sensibles; objetivo del requerimiento kappa &gt;= 0.70.</div>
                     </div>

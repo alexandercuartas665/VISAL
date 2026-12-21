@@ -147,7 +147,7 @@
         <div class="urg-mb">
             @if (_cerrando)
             {
-                var sinMarcar = cc.Checklist.Where(i => i.Obligatorio && i.MarcadoEn is null).Select(i => i.Hito).ToList();
+                var sinMarcar = cc.Checklist.Where(i => i.Obligatorio && i.MarcadoEn is null).Select(i => UrgenciasUi.HitoLegible(i.Hito)).ToList(); // IMP-141: nombre legible, no la clave
                 @if (sinMarcar.Count > 0)
                 {
                     <div class="urg-aviso">Hitos obligatorios sin marcar: @string.Join(", ", sinMarcar). Para cerrar indica el resultado y el motivo.</div>

@@ -135,7 +135,15 @@ else
     private string? Actor(Guid? id) =>
         id is Guid g && g != Guid.Empty && _actores.TryGetValue(g, out var n) ? n : null;
 
-    private string Etiqueta(string titulo) => Etiquetas is not null && Etiquetas.TryGetValue(titulo, out var t) ? t : titulo;
+    // IMP-141: una accion sin etiqueta no se muestra como clave cruda ("modulo.accion_x" -> "Accion x").
+    private string Etiqueta(string titulo) => Etiquetas is not null && Etiquetas.TryGetValue(titulo, out var t) ? t : ClaveLegible(titulo);
+
+    private static string ClaveLegible(string titulo)
+    {
+        if (titulo.Contains(' ') || !titulo.Contains('.')) return titulo;
+        var ultima = titulo[(titulo.LastIndexOf('.') + 1)..].Replace('_', ' ').Trim();
+        return ultima.Length == 0 ? titulo : char.ToUpperInvariant(ultima[0]) + ultima[1..];
+    }
 
     private static string Capitalizar(string s) => s.Length == 0 ? s : char.ToUpperInvariant(s[0]) + s[1..];
 

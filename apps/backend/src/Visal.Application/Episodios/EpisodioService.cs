@@ -563,7 +563,7 @@ public sealed class EpisodioService(
         foreach (var u in ubic)
         {
             var nombre = locs.TryGetValue(u.LocationId, out var l) ? (l.Codigo ?? l.Nombre) : "";
-            items.Add(new(u.Desde, "movimiento", u.EsReserva ? $"Reserva de {nombre}" : $"{u.Motivo}: {nombre}", u.Nota, u.ResponsableUsuarioId));
+            items.Add(new(u.Desde, "movimiento", u.EsReserva ? $"Reserva de {nombre}" : $"{MotivoNombre(u.Motivo)}: {nombre}", u.Nota, u.ResponsableUsuarioId));
             if (u.Hasta is not null)
                 items.Add(new(u.Hasta.Value, "movimiento", $"Sale de {nombre}", null, u.ResponsableUsuarioId));
         }
@@ -574,8 +574,8 @@ public sealed class EpisodioService(
         foreach (var p in parts)
         {
             var nombre = profs.GetValueOrDefault(p.ProfesionalId, "");
-            items.Add(new(p.Desde, "participante", $"{p.Rol}: {nombre}", null, p.CreatedBy));
-            if (p.Hasta is not null) items.Add(new(p.Hasta.Value, "participante", $"Termina {p.Rol}: {nombre}", null, p.UpdatedBy));
+            items.Add(new(p.Desde, "participante", $"{RolNombre(p.Rol)}: {nombre}", null, p.CreatedBy));
+            if (p.Hasta is not null) items.Add(new(p.Hasta.Value, "participante", $"Termina {RolNombre(p.Rol)}: {nombre}", null, p.UpdatedBy));
         }
 
         // Cambios de estado operativos y acciones sensibles auditadas (cerrar, cancelar, anular, reabrir, reconciliar).
@@ -607,6 +607,39 @@ public sealed class EpisodioService(
         _ => egreso.ToString(),
     };
 
+    /// <summary>IMP-141: rol del participante en la linea de tiempo con nombre para el usuario, no el nombre interno.</summary>
+    public static string RolNombre(ParticipanteRol rol) => rol switch
+    {
+        ParticipanteRol.Admisor => "Admisor",
+        ParticipanteRol.Triador => "Triador",
+        ParticipanteRol.MedicoTratante => "Medico tratante",
+        ParticipanteRol.MedicoInterconsultor => "Medico interconsultor",
+        ParticipanteRol.EnfermeraJefe => "Enfermera jefe",
+        ParticipanteRol.Auxiliar => "Auxiliar",
+        ParticipanteRol.Anestesiologo => "Anestesiologo",
+        ParticipanteRol.Cirujano => "Cirujano",
+        ParticipanteRol.Instrumentador => "Instrumentador",
+        ParticipanteRol.TerapiaRespiratoria => "Terapia respiratoria",
+        ParticipanteRol.Camillero => "Camillero",
+        ParticipanteRol.Otro => "Otro participante",
+        _ => rol.ToString(),
+    };
+
+    /// <summary>IMP-141: motivo del movimiento de ubicacion con nombre para el usuario ("CambioCama" -> "Cambio de cama").</summary>
+    public static string MotivoNombre(UbicacionMotivo motivo) => motivo switch
+    {
+        UbicacionMotivo.Ingreso => "Ingreso",
+        UbicacionMotivo.Traslado => "Traslado",
+        UbicacionMotivo.Reserva => "Reserva",
+        UbicacionMotivo.CambioCama => "Cambio de cama",
+        UbicacionMotivo.Aislamiento => "Aislamiento",
+        UbicacionMotivo.Procedimiento => "Procedimiento",
+        UbicacionMotivo.Retorno => "Retorno",
+        UbicacionMotivo.Egreso => "Egreso",
+        UbicacionMotivo.Correccion => "Correccion",
+        _ => motivo.ToString(),
+    };
+
     private static string TituloAccion(string accion, string? valorNuevo) => accion switch
     {
         "episodio.estado" => EstadoAuditado(valorNuevo) is { } estado
@@ -617,6 +650,7 @@ public sealed class EpisodioService(
         "episodio.anular" => "Episodio anulado",
         "episodio.reabrir" => "Episodio reabierto",
         "episodio.reconciliar_nn" => "Identidad NN reconciliada",
+        "episodio.abrir_traspaso" => "Episodio abierto por traspaso",
         _ => accion,
     };
 

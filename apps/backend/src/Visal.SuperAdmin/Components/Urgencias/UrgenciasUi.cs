@@ -283,6 +283,11 @@ internal static class UrgenciasUi
         ["urgencias.reconsulta_misma_causa"] = "Reconsulta marcada por el medico",
         ["urgencias.observacion_pasar"] = "Pasa a observacion",
         ["urgencias.reabrir_ingreso_anulado"] = "Vuelve a urgencias: se anulo el ingreso a hospitalizacion",
+        // IMP-141: acciones auditadas sobre el episodio que salian con la clave cruda en el historial.
+        ["urgencias.cerrar_ingreso_cama"] = "Ingreso a cama de hospitalizacion (cierra urgencias)",
+        ["urgencias.comunicacion_familia"] = "Comunicacion a la familia registrada",
+        ["urgencias.entrega_cuerpo"] = "Entrega del cuerpo registrada",
+        ["urgencias.prealerta.desviar"] = "Prealerta desviada a otro hospital",
     };
 
     /// <summary>Ola 5B (D-5A-11): las claves de codigo del tablero y del DTO se muestran con el nombre del catalogo.</summary>

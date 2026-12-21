@@ -120,7 +120,10 @@ public sealed record AsignacionMiniDto(
     string ServicioId, string? Modulo,
     // Consecutivo del LOTE (asignacion_lotes.Consecutivo) para mostrar el codigo
     // publico AS-xxxxxx en la tarjeta. Null si el lote no tiene consecutivo asignado.
-    long? Consecutivo);
+    long? Consecutivo,
+    // IMP-143: agrupar la tarjeta del paquete y mostrar a donde se suma un servicio tardio.
+    Guid LoteId, Guid? PaqueteInstanciaId, string? PaqueteCodigo, string? PaqueteNombre,
+    bool EsAdicionalPaquete, bool AutorizacionPendiente, bool EsFolio);
 
 /// <summary>Fila del grid "Servicios No Asignados" en /coordinacion. Incluye paciente y contrato.
 /// TurnosCoordinados es la suma de Cantidad de los AsignacionTurnos creados para esta
@@ -406,7 +409,11 @@ public sealed record CrearLoteRequest(
     string? PdfAutorizacionHash = null,
     // Modulo por el que se crea el lote (para la trazabilidad de autorizacion cargada en el
     // alta). Null/vacio => "Asignaciones"; Agendas pasa "Asignacion por agendas".
-    string? OrigenModulo = null);
+    string? OrigenModulo = null,
+    // IMP-143: asignacion ya guardada a cuyo LOTE se suman los items (null = lote nuevo).
+    // Si es de un paquete, entran al mismo paquete sin valor pactado. Autorizacion, PDF,
+    // sede y folio se toman de esa asignacion, no de este request.
+    Guid? AgregarAAsignacionId = null);
 
 /// <summary>Filtros del tab "Listado" en /asignacion. Todos opcionales; los null/vacios
 /// simplemente no aplican. Fecha_inicial y fecha_final aplican sobre FechaInicio de la
@@ -492,6 +499,8 @@ public interface IAsignacionService
     Task<IReadOnlyList<ServicioCatalogoDto>> ServiciosPorContratoAsync(Guid contratoId, string? tipo, CancellationToken ct = default);
 
     /// <summary>Ultimas N asignaciones del paciente (para la columna del centro).</summary>
+    /// <summary>Servicios de los ultimos <c>n</c> LOTES del paciente (IMP-143: por lote y no
+    /// por servicio, para que un paquete nunca llegue partido a la tarjeta).</summary>
     Task<IReadOnlyList<AsignacionMiniDto>> UltimasAsignacionesAsync(Guid pacienteId, int n, CancellationToken ct = default);
 
     /// <summary>Crea un lote + N asignaciones en una sola transaccion. Estado = Pendiente.</summary>

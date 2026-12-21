@@ -81,7 +81,7 @@
                 <div class="ase-f ase-f-wide"><label>Municipio</label><input class="form-control form-control-sm asg-ro" readonly value="@_paciente?.Ciudad" /></div>
                 <div class="ase-f ase-f-wide">
                     <label>Contratos</label>
-                    <select class="form-select form-select-sm" value="@_contratoIdSel" @onchange="OnContratoChanged" disabled="@(_paciente == null)">
+                    <select class="form-select form-select-sm" value="@_contratoIdSel" @onchange="OnContratoChanged" disabled="@(_paciente == null || _destino is not null)">
                         @if (_paciente is null)
                         {
                             <option value="">Carga un paciente primero</option>
@@ -97,6 +97,11 @@
                             {
                                 var c = _paciente.Contratos[i];
                                 <option value="@c.ContratoId">@(i + 1). @c.CodigoContrato - @c.AseguradoraNombre</option>
+                            }
+                            @* Contrato tomado de una tarjeta vieja que ya no esta en la lista del paciente. *@
+                            @if (_contratoSel is not null && !_paciente.Contratos.Any(c => c.ContratoId == _contratoSel.ContratoId))
+                            {
+                                <option value="@_contratoSel.ContratoId">@_contratoSel.CodigoContrato - @_contratoSel.AseguradoraNombre</option>
                             }
                         }
                     </select>
@@ -131,7 +136,7 @@
             <div class="ase-form">
                 <div class="ase-f ase-f-full">
                     <label>Paquete</label>
-                    <select class="form-select form-select-sm" @bind="_paqueteSel" @bind:after="OnPaqueteChanged">
+                    <select class="form-select form-select-sm" @bind="_paqueteSel" @bind:after="OnPaqueteChanged" disabled="@PaqueteBloqueado">
                         <option value="">(todos)</option>
                         @foreach (var p in _paquetesDisponibles)
                         {
@@ -251,51 +256,84 @@
             <div class="ase-card-h">Ultimo servicios agregados</div>
             <div class="asg-historico">
                 @if (_ultimas.Count == 0) { <div class="ase-empty">@(_paciente == null ? "Selecciona un paciente." : "Sin asignaciones previas.")</div> }
-                @foreach (var u in _ultimas)
+                @foreach (var t in Tarjetas())
                 {
-                    var puedeEditar = !string.Equals(u.Estado, "Asignado", StringComparison.OrdinalIgnoreCase)
-                                    && !string.Equals(u.Estado, "Cerrado", StringComparison.OrdinalIgnoreCase);
-                    var puedeBorrar = puedeEditar;
-                    <div class="asg-hist @(u.Id == _editandoId ? "asg-hist-editing" : "")">
-                        <div class="asg-hist-h">
-                            <div class="asg-hist-nm">@u.NombreServicio</div>
-                            <div class="dropdown asg-hist-menu-wrap">
-                                <button class="asg-hist-menu-btn" title="Acciones"
-                                        @onclick="() => ToggleHistMenu(u.Id)" @onclick:stopPropagation="true">⋮</button>
-                                @if (_menuHistAbierto == u.Id)
+                    var u = t[0];
+                    var esDestino = _destino is not null && ClaveTarjeta(_destino) == ClaveTarjeta(u);
+                    if (u.PaqueteInstanciaId is Guid inst)
+                    {
+                        // IMP-143: un paquete = UNA tarjeta, con sus servicios desplegables.
+                        var abierto = _paquetesAbiertos.Contains(inst);
+                        <div class="asg-hist asg-hist-paq @(esDestino ? "asg-hist-destino" : "")" @key="ClaveTarjeta(u)">
+                            <div class="asg-hist-h">
+                                <span class="asg-hist-paq-badge">Paquete @ServicioCodigo.Mostrar(u.PaqueteCodigo ?? "")</span>
+                                <button type="button" class="asg-hist-ver" @onclick="() => TogglePaquete(inst)">
+                                    @(abierto ? "Ocultar servicios" : t.Count == 1 ? "Ver 1 servicio" : $"Ver {t.Count} servicios")
+                                </button>
+                            </div>
+                            <div class="asg-hist-nm">@(u.PaqueteNombre ?? "Paquete")</div>
+                            <div class="asg-hist-sub">
+                                <span>@(t.Count == 1 ? "1 servicio" : $"{t.Count} servicios")</span>
+                                @foreach (var g in t.GroupBy(x => x.Estado).OrderBy(g => g.Key))
                                 {
-                                    <div class="asg-hist-menu" @onclick:stopPropagation="true">
-                                        <button class="asg-hist-menu-item" disabled="@(!puedeEditar)"
-                                                title="@(puedeEditar ? "Editar esta asignacion" : "Ya esta tomada por Coordinacion - no se puede editar")"
-                                                @onclick="() => EditarAsignacion(u)">
-                                            <span>&#9998;</span> Editar
-                                        </button>
-                                        <button class="asg-hist-menu-item" @onclick="() => CopiarProgramacion(u)">
-                                            <span>&#128203;</span> Copiar programacion
-                                        </button>
-                                        <button class="asg-hist-menu-item asg-hist-menu-danger" disabled="@(!puedeBorrar)"
-                                                title="@(puedeBorrar ? "Eliminar asignacion" : "Ya esta tomada por Coordinacion - no se puede eliminar desde aqui")"
-                                                @onclick="() => EliminarUltimaAsync(u)">
-                                            <span>&#128465;</span> Eliminar
-                                        </button>
-                                    </div>
+                                    <span class="asg-state asg-st-@g.Key.ToLower()">@g.Count() @g.Key</span>
                                 }
                             </div>
-                        </div>
-                        <div class="asg-hist-sub">
-                            <span class="asg-pill">@u.TipoServicio</span>
-                            <span>Cant: @u.Cantidad</span>
-                            <span>@u.FechaInicio.ToString("dd MMM")</span>
-                            <span class="asg-state asg-st-@u.Estado.ToLower()">@u.Estado</span>
-                        </div>
-                        <div class="asg-hist-sub2">
-                            @if (u.Consecutivo is long _cns)
+                            <div class="asg-hist-sub2">
+                                @TextoAutorizacion(t) &middot; @u.ContratoCodigo &middot; @t.Min(x => x.CreadoEn).LocalDateTime.ToString("dd MMM yyyy HH:mm")
+                            </div>
+                            @if (abierto)
                             {
-                                <code class="asg-hist-cod" title="Codigo de asignacion">@CodigoPublico.Asignacion(_cns)</code><span> · </span>
+                                @foreach (var x in t)
+                                {
+                                    <div class="asg-hist-det @(x.Id == _editandoId ? "asg-hist-editing" : "")" @key="x.Id">
+                                        <div class="asg-hist-h">
+                                            <div class="asg-hist-det-nm">
+                                                @x.NombreServicio
+                                                @if (x.EsAdicionalPaquete) { <span class="asg-adic-badge">Adicional</span> }
+                                            </div>
+                                            @MenuHist(x)
+                                        </div>
+                                        <div class="asg-hist-sub">
+                                            <span class="asg-pill">@x.TipoServicio</span>
+                                            <span>Cant: @x.Cantidad</span>
+                                            <span>@x.FechaInicio.ToString("dd MMM")</span>
+                                            <span class="asg-state asg-st-@x.Estado.ToLower()">@x.Estado</span>
+                                            @if (x.Consecutivo is long cx) { <code class="asg-hist-cod" title="Codigo de asignacion">@CodigoPublico.Asignacion(cx)</code> }
+                                        </div>
+                                    </div>
+                                }
                             }
-                            @u.ContratoCodigo · @u.CreadoEn.LocalDateTime.ToString("dd MMM yyyy HH:mm")
+                            @CasillaDestino(t, esDestino)
                         </div>
-                    </div>
+                    }
+                    else
+                    {
+                        <div class="asg-hist @(u.Id == _editandoId ? "asg-hist-editing" : "") @(esDestino ? "asg-hist-destino" : "")" @key="ClaveTarjeta(u)">
+                            <div class="asg-hist-h">
+                                <div class="asg-hist-nm">@u.NombreServicio</div>
+                                @MenuHist(u)
+                            </div>
+                            <div class="asg-hist-sub">
+                                <span class="asg-pill">@u.TipoServicio</span>
+                                <span>Cant: @u.Cantidad</span>
+                                <span>@u.FechaInicio.ToString("dd MMM")</span>
+                                <span class="asg-state asg-st-@u.Estado.ToLower()">@u.Estado</span>
+                            </div>
+                            <div class="asg-hist-sub2">
+                                @if (u.Consecutivo is long _cns)
+                                {
+                                    <code class="asg-hist-cod" title="Codigo de asignacion">@CodigoPublico.Asignacion(_cns)</code><span> &middot; </span>
+                                }
+                                @u.ContratoCodigo &middot; @u.CreadoEn.LocalDateTime.ToString("dd MMM yyyy HH:mm")
+                            </div>
+                            @CasillaDestino(t, esDestino)
+                        </div>
+                    }
+                }
+                @if (_ultimas.Select(x => x.LoteId).Distinct().Count() >= _histLotes)
+                {
+                    <button type="button" class="btn btn-outline-secondary btn-sm w-100" @onclick="VerMasAntiguas">Ver asignaciones anteriores</button>
                 }
             </div>
         </div>
@@ -311,6 +349,13 @@
                 <button class="btn btn-primary btn-sm" title="Eliminar items seleccionados" @onclick="EliminarSeleccionados" disabled="@(_carrito.Count == 0)">Eliminar items</button>
                 <button class="btn btn-danger btn-sm" title="Limpiar carrito" @onclick="LimpiarCarrito" disabled="@(_carrito.Count == 0)">Limpiar items</button>
             </div>
+            @if (_destino is not null)
+            {
+                <div class="asg-destino">
+                    <span>Se suma a <strong>@NombreDestino</strong>. No se crea un lote nuevo.</span>
+                    <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="() => CambiarDestino(_destino, false)">Quitar</button>
+                </div>
+            }
             <div class="asg-carrito">
                 @if (_carrito.Count == 0) { <div class="ase-empty">Sin servicios en el lote.</div> }
                 @foreach (var c in _carrito)
@@ -370,7 +415,7 @@
                 @* Asistente de autorizacion ANTES del numero: abre el modal grande (visor
                    del PDF + datos del paciente); al subir el PDF la IA extrae el numero y lo
                    trae a la caja. Gated: el contrato exige PDF y no es "pendiente". *@
-                @if (_contratoSel is not null && _contratoSel.RequierePdfAutorizacion && !_autorizacionPendiente)
+                @if (_contratoSel is not null && _contratoSel.RequierePdfAutorizacion && !_autorizacionPendiente && _destino is null)
                 {
                     <div class="ase-f ase-f-wide">
                         <label>
@@ -393,19 +438,20 @@
                     </div>
                 }
                 <div class="ase-f"><label>Autorizacion</label>
-                    <input class="form-control form-control-sm" @bind="_autorizacion" disabled="@(_paciente == null || _autorizacionPendiente)" />
-                    @if (!_autorizacionPendiente) { <div class="asg-hint">La llena el asistente al subir el PDF (editable).</div> }
+                    <input class="form-control form-control-sm" @bind="_autorizacion" disabled="@(_paciente == null || _autorizacionPendiente || _destino is not null)" />
+                    @if (_destino is not null) { <div class="asg-hint">Es la de la asignaci&oacute;n marcada, con su mismo PDF. No se cambia aqu&iacute;.</div> }
+                    else if (!_autorizacionPendiente) { <div class="asg-hint">La llena el asistente al subir el PDF (editable).</div> }
                 </div>
                 <div class="ase-f ase-f-wide">
                     <label class="asg-chk">
-                        <input type="checkbox" @bind="_autorizacionPendiente" disabled="@(_paciente == null)" />
+                        <input type="checkbox" @bind="_autorizacionPendiente" disabled="@(_paciente == null || _destino is not null)" />
                         <span>Autorizaci&oacute;n pendiente</span>
                     </label>
                     <div class="asg-hint">Guarda el registro sin n&uacute;mero ni PDF; queda marcado para completar despu&eacute;s desde el tab <b>Listado</b>.</div>
                 </div>
                 <div class="ase-f ase-f-wide">
                     <label class="asg-chk">
-                        <input type="checkbox" @bind="_esFolio" disabled="@(_paciente == null)" />
+                        <input type="checkbox" @bind="_esFolio" disabled="@(_paciente == null || _destino is not null)" />
                         <span>Es folio</span>
                     </label>
                     <div class="asg-hint">Marca estos servicios como <b>folio</b>: NO se incluyen en el snapshot de facturaci&oacute;n (Snapshots).</div>
@@ -470,7 +516,7 @@
                         @if (_editandoId is null)
                         {
                             <button class="btn btn-primary btn-sm" @onclick="Agregar" disabled="@(_servicioSel == null)" title="@(_servicioSel == null ? "Selecciona primero un servicio en la grilla" : "Agregar al lote")">Agregar</button>
-                            <button class="btn btn-primary btn-sm asg-guardar-btn" @onclick="Guardar" disabled="@(_busy || _carrito.Count == 0 || _paciente == null)">@(_busy ? "Guardando..." : "Guardar registro")</button>
+                            <button class="btn btn-primary btn-sm asg-guardar-btn" @onclick="Guardar" disabled="@(_busy || _carrito.Count == 0 || _paciente == null)">@(_busy ? "Guardando..." : _destino is not null ? "Agregar al lote marcado" : "Guardar registro")</button>
                         }
                         else
                         {
@@ -1066,6 +1112,19 @@ else
     .asg-pkg-cant { display: inline-block; width: 70px; margin-left: 4px; }
     .asg-pkg-opt-tag { margin-left: 8px; padding: 1px 8px; background: #fef3c7;
                        color: #92400e; border-radius: 999px; font-size: 10.5px; font-weight: 700; }
+    /* IMP-143: tarjeta unica por paquete (morado, distinta del azul del carrito) y destino marcado. */
+    .asg-hist-paq { border-color:#c4b5fd; border-left:4px solid #7c3aed; background:#f5f3ff; }
+    .asg-hist-paq-badge { background:#7c3aed; color:#fff; border-radius:999px; padding:2px 10px; font-size:11px; font-weight:700; white-space:nowrap; }
+    .asg-hist-paq > .asg-hist-h { flex-wrap:wrap; }
+    .asg-destino .btn { white-space:nowrap; flex-shrink:0; }
+    .asg-hist-ver { background:none; border:0; padding:0; font-size:12px; font-weight:600; color:#6d28d9; cursor:pointer; text-decoration:underline; white-space:nowrap; }
+    .asg-hist-paq > .asg-hist-nm { margin-top:6px; }
+    .asg-hist-det { border-top:1px solid #ddd6fe; margin-top:8px; padding-top:8px; }
+    .asg-hist-det-nm { font-size:12.5px; color:#0f172a; overflow-wrap:anywhere; }
+    .asg-hist-destino { outline:2px solid #1565c0; outline-offset:-1px; }
+    .asg-hist-agregar { display:flex; align-items:center; gap:6px; margin-top:8px; font-size:12.5px; font-weight:600; color:#1565c0; cursor:pointer; width:fit-content; }
+    .asg-hist-agregar input:disabled + span { color:#94a3b8; cursor:not-allowed; }
+    .asg-destino { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:8px; padding:8px 12px; border:1px solid #93c5fd; border-radius:8px; background:#eff6ff; color:#1e3a8a; font-size:12.5px; overflow-wrap:anywhere; }
     .asg-hist-h { display:flex; justify-content:space-between; align-items:flex-start; gap:8px; }
     .asg-hist-menu-wrap { position:relative; }
     .asg-hist-menu-btn { background:transparent; border:0; font-size:18px; line-height:1; color:#64748b; padding:0 6px; cursor:pointer; border-radius:4px; }
@@ -1078,12 +1137,12 @@ else
     .asg-hist-menu-danger:hover:not(:disabled) { background:#fee2e2; }
     .asg-cart-row { display: flex; gap: 10px; align-items: flex-start; }
     .asg-cart-info { flex: 1; }
-    .asg-hist-nm, .asg-cart-nm { font-size: 13px; font-weight: 600; color: #0f172a; }
+    .asg-hist-nm, .asg-cart-nm { font-size: 13px; font-weight: 600; color: #0f172a; overflow-wrap: anywhere; }
     .asg-cart-meta { font-size: 11.5px; color: #475569; margin-top: 3px; }
     .asg-cart-meta code { background:#f1f5f9; padding:1px 4px; border-radius:3px; font-size: 11px; }
     .asg-cart-obs { font-style: italic; color: #64748b; }
     .asg-hist-sub, .asg-cart-sub { display: flex; gap: 10px; font-size: 11px; color: #64748b; margin-top: 6px; align-items: center; flex-wrap: wrap; }
-    .asg-hist-sub2 { font-size: 11px; color: #94a3b8; margin-top: 2px; }
+    .asg-hist-sub2 { font-size: 11px; color: #64748b; margin-top: 2px; overflow-wrap: anywhere; }
     .asg-hist-cod { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; background:#eef2ff; color:#3730a3; padding:1px 6px; border-radius:4px; font-size:10.5px; font-weight:700; }
     .asg-pill { background: #dbeafe; color: #1e40af; padding: 1px 8px; border-radius: 999px; font-size: 10px; font-weight: 600; }
     .asg-state { font-size: 10px; font-weight: 700; padding: 1px 8px; border-radius: 999px; }
@@ -1594,6 +1653,10 @@ else
             _docBusqueda = "";
             return;
         }
+        // El destino es del paciente anterior: lo agregado para ese lote no pasa a este.
+        if (_destino is not null) { LimpiarCarrito(); QuitarDestino(); }
+        _histLotes = HistLotesPaso;
+        _paquetesAbiertos.Clear();
         _paciente = p;
         _docBusqueda = p.NumeroDocumento;
         _servicios = new(); _modulos = new(); _moduloSel = ""; _servicioSel = null;
@@ -1609,7 +1672,7 @@ else
         {
             _contratoIdSel = "";
         }
-        _ultimas = (await Svc.UltimasAsignacionesAsync(p.Id, 10)).ToList();
+        await CargarUltimas();
         _modal = false;
     }
 
@@ -1701,12 +1764,12 @@ else
         var esServicioDePaqueteCheck = _servicioSel?.PaqueteId is not null
             && !(_adicionalPaquete && !string.Equals(_servicioSel.PaqueteCodigo, _paqueteSel, StringComparison.OrdinalIgnoreCase));
         if (_cantidad < 0) { _error = "La cantidad no puede ser negativa."; return; }
-        if (_cantidad < 1 && !esServicioDePaqueteCheck) { _error = "Debe indicar cantidad de servicios."; return; }
+        if (_cantidad < 1 && (!esServicioDePaqueteCheck || _destino is not null)) { _error = "Debe indicar cantidad de servicios."; return; }
         if (string.IsNullOrWhiteSpace(_contratoIdSel)) { _error = "Debe seleccionar un contrato."; return; }
         if (string.IsNullOrWhiteSpace(_moduloSel)) { _error = "Debe seleccionar un tipo de servicio (modulo)."; return; }
         // Cuando se marca "Autorizacion pendiente" NO se exige el numero de orden aqui:
         // el registro se guarda sin autorizacion y se completa despues desde el Listado.
-        if (!_autorizacionPendiente && string.IsNullOrWhiteSpace(_autorizacion)) { _error = "Debe indicar un Numero de Orden / Autorizacion."; return; }
+        if (_destino is null && !_autorizacionPendiente && string.IsNullOrWhiteSpace(_autorizacion)) { _error = "Debe indicar un Numero de Orden / Autorizacion."; return; }
         if (_fechaInicio is not DateOnly fi) { _error = "Debe indicar una Fecha de Inicio."; return; }
         if (_fechaFinal is not DateOnly ff) { _error = "Debe indicar una Fecha Final."; return; }
         if (_mesVig < 1 || _mesVig > 12) { _error = "Debe indicar un Mes de Vigencia."; return; }
@@ -1734,6 +1797,11 @@ else
         var esServicioDePaquete = !esAdicional
                                   && _servicioSel.PaqueteId is not null
                                   && !string.IsNullOrWhiteSpace(_servicioSel.PaqueteCodigo);
+        if (_destino is not null)
+        {
+            // IMP-143: el paquete, si lo hay, lo pone la tarjeta marcada (AplicarDestino).
+            esAdicional = esServicioDePaquete = false;
+        }
         if (esAdicional)
         {
             var base_ = _carrito.FirstOrDefault(c => c.PaqueteCodigo == _paqueteSel && !c.EsAdicionalPaquete);
@@ -1800,10 +1868,13 @@ else
             RipsViaIngresoCodigo = viaSel?.Codigo,
             RipsViaIngresoNombre = viaSel?.Nombre
         });
+        AplicarDestino(_carrito[^1]);
         // Limpieza posterior al estilo legacy: deja listo para preseleccionar/agregar otro.
         _servicioSel = null;
         _cantidad = 1;
-        _ok = esAdicional
+        _ok = _destino is not null
+            ? $"Servicio listo para sumarse a {NombreDestino}. Presiona Agregar al lote marcado para guardarlo."
+            : esAdicional
             ? $"Servicio adicional agregado al lote del paquete {paqueteCodigo}."
             : esServicioDePaquete
             ? $"Servicio agregado al lote (paquete {paqueteCodigo}). Agrega manualmente los demas servicios del paquete que apliquen."
@@ -1819,6 +1890,189 @@ else
         _carrito = new();
         _paqueteServiciosCache.Clear();
     }
+
+    // ---- IMP-143: tarjeta unica por paquete y "Agregar servicios aqui" ----
+
+    // Cuantos lotes del paciente se traen; "Ver asignaciones anteriores" suma de a 10.
+    private const int HistLotesPaso = 10;
+    private int _histLotes = HistLotesPaso;
+    private readonly HashSet<Guid> _paquetesAbiertos = new();
+    // Tarjeta marcada: lo que se guarde se suma a SU lote. Una sola a la vez (null = lote nuevo).
+    private AsignacionMiniDto? _destino;
+    // Cambia en cada intento de marcar para que la casilla vuelva a pintar el estado real
+    // cuando el usuario cancela (el navegador la deja marcada si Blazor no ve cambio).
+    private int _destinoVersion;
+
+    private static Guid ClaveTarjeta(AsignacionMiniDto u) => u.PaqueteInstanciaId ?? u.Id;
+
+    private List<List<AsignacionMiniDto>> Tarjetas() =>
+        _ultimas.GroupBy(ClaveTarjeta).Select(g => g.ToList()).ToList();
+
+    private static string TextoAutorizacion(List<AsignacionMiniDto> t)
+    {
+        if (t.Any(x => x.AutorizacionPendiente)) { return "Autorizacion pendiente"; }
+        var auts = t.Select(x => x.CodigoAutorizacion?.Trim()).Where(x => !string.IsNullOrEmpty(x)).Distinct().ToList();
+        return auts.Count switch { 0 => "Sin autorizacion", 1 => $"Aut. {auts[0]}", _ => $"{auts.Count} autorizaciones" };
+    }
+
+    private string NombreDestino => _destino is not { } d ? ""
+        : d.PaqueteInstanciaId is not null ? $"paquete {ServicioCodigo.Mostrar(d.PaqueteCodigo ?? "")}"
+        : d.Consecutivo is long c ? $"{CodigoPublico.Asignacion(c)} ({d.NombreServicio})" : d.NombreServicio;
+
+    // Con un paquete como destino el filtro queda fijo en ese paquete; con una suelta no se
+    // ofrecen servicios de paquete (irian a otro lote).
+    private bool PaqueteBloqueado => _destino is not null
+        && (_destino.PaqueteInstanciaId is null || string.Equals(_paqueteSel, _destino.PaqueteCodigo, StringComparison.OrdinalIgnoreCase));
+
+    private void TogglePaquete(Guid inst)
+    {
+        if (!_paquetesAbiertos.Remove(inst)) { _paquetesAbiertos.Add(inst); }
+    }
+
+    private async Task CargarUltimas()
+    {
+        if (_paciente is null) { _ultimas = new(); return; }
+        _ultimas = (await Svc.UltimasAsignacionesAsync(_paciente.Id, _histLotes)).ToList();
+    }
+
+    private async Task VerMasAntiguas()
+    {
+        _histLotes += HistLotesPaso;
+        await CargarUltimas();
+    }
+
+    private RenderFragment CasillaDestino(List<AsignacionMiniDto> t, bool esDestino) => __builder =>
+    {
+        var cerrada = t.Any(x => string.Equals(x.Estado, "Cerrado", StringComparison.OrdinalIgnoreCase));
+        var motivo = cerrada ? "La asignacion esta cerrada"
+            : _editandoId is not null ? "Termina o cancela la edicion primero"
+            : "Lo que agregues entra a este mismo lote, con su autorizacion";
+        <label class="asg-hist-agregar" title="@motivo" @key="(ClaveTarjeta(t[0]), _destinoVersion)">
+            <input type="checkbox" checked="@esDestino" disabled="@(cerrada || _editandoId is not null || _busy)"
+                   @onchange="e => CambiarDestino(t[0], e.Value is true)" />
+            <span>Agregar servicios aqui</span>
+        </label>
+    };
+
+    private async Task CambiarDestino(AsignacionMiniDto u, bool marcar)
+    {
+        _destinoVersion++;
+        _error = _ok = null;
+        _menuHistAbierto = null;
+
+        ContratoMiniDto? contrato = null;
+        if (marcar)
+        {
+            contrato = _todosContratos.FirstOrDefault(c =>
+                string.Equals(c.CodigoContrato, u.ContratoCodigo, StringComparison.OrdinalIgnoreCase));
+            if (contrato is null)
+            {
+                _error = $"El contrato {u.ContratoCodigo} de esa asignacion ya no esta activo; no se le pueden agregar servicios.";
+                return;
+            }
+        }
+
+        // Lo agregado sin guardar se conserva solo si cabe en el nuevo destino: mismo contrato, y
+        // el destino es un paquete o todo lo agregado es suelto.
+        if (_carrito.Count > 0)
+        {
+            var cabe = marcar && contrato!.ContratoId.ToString() == _contratoIdSel
+                && (u.PaqueteInstanciaId is not null || _carrito.All(c => c.PaqueteInstanciaId is null));
+            if (!cabe)
+            {
+                var ok = await JS.InvokeAsync<bool>("confirm",
+                    $"Tienes {_carrito.Count} servicio(s) agregados sin guardar que se van a quitar. Continuar?");
+                if (!ok) { _destinoVersion++; return; }
+                LimpiarCarrito();
+            }
+        }
+
+        if (!marcar) { QuitarDestino(); return; }
+
+        _destino = u;
+        if (_contratoIdSel != contrato!.ContratoId.ToString())
+        {
+            _contratoIdSel = contrato.ContratoId.ToString();
+            await CargarServiciosDelContrato();
+        }
+        _servicioSel = null;
+        _adicionalPaquete = false;
+        _paqueteSel = u.PaqueteInstanciaId is not null
+            ? _paquetesDisponibles.FirstOrDefault(p => string.Equals(p.Codigo, u.PaqueteCodigo, StringComparison.OrdinalIgnoreCase))?.Codigo ?? ""
+            : "";
+        _moduloSel = ModuloTodos;
+
+        // Del destino: autorizacion, folio y el periodo (el periodo se puede ajustar).
+        LimpiarPdf();
+        _autorizacion = u.CodigoAutorizacion;
+        _autorizacionPendiente = u.AutorizacionPendiente;
+        _esFolio = u.EsFolio;
+        _fechaInicio = u.FechaInicio;
+        _fechaFinal = u.FechaFinal;
+        if (u.AnioServicio is short an) { _anio = an.ToString(); }
+        if (u.MesVigencia is short mv) { _mesVig = mv; }
+        _mesFin = u.MesFinal ?? 0;
+        foreach (var c in _carrito) { AplicarDestino(c); }
+        _ok = "Selecciona el servicio, revisa las fechas y presiona Agregar.";
+    }
+
+    private void AplicarDestino(CartItem c)
+    {
+        if (_destino is null) { return; }
+        c.Autorizacion = _destino.CodigoAutorizacion;
+        c.PaqueteInstanciaId = _destino.PaqueteInstanciaId;
+        c.PaqueteCodigo = _destino.PaqueteCodigo;
+        c.PaqueteValorPactado = null;
+        c.EsAdicionalPaquete = _destino.PaqueteInstanciaId is not null
+            && !string.Equals(c.Servicio.PaqueteCodigo, _destino.PaqueteCodigo, StringComparison.OrdinalIgnoreCase);
+    }
+
+    // Vuelve al flujo normal (lote nuevo) sin arrastrar la autorizacion del destino.
+    private void QuitarDestino()
+    {
+        if (_destino is null) { return; }
+        _destino = null;
+        _autorizacion = null;
+        _autorizacionPendiente = false;
+        _esFolio = false;
+        _servicioSel = null;
+        _paqueteSel = "";
+        _adicionalPaquete = false;
+        LimpiarPdf();
+    }
+
+    // Menu de acciones de un servicio; lo usan la tarjeta suelta y cada servicio del paquete.
+    private RenderFragment MenuHist(AsignacionMiniDto u) => __builder =>
+    {
+        var libre = !string.Equals(u.Estado, "Asignado", StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(u.Estado, "Cerrado", StringComparison.OrdinalIgnoreCase);
+        // Editar y copiar cambian contrato y autorizacion del formulario, que con destino son fijos.
+        var conDestino = _destino is not null;
+        <div class="dropdown asg-hist-menu-wrap">
+            <button class="asg-hist-menu-btn" title="Acciones"
+                    @onclick="() => ToggleHistMenu(u.Id)" @onclick:stopPropagation="true">&#8942;</button>
+            @if (_menuHistAbierto == u.Id)
+            {
+                <div class="asg-hist-menu" @onclick:stopPropagation="true">
+                    <button class="asg-hist-menu-item" disabled="@(!libre || conDestino)"
+                            title="@(conDestino ? "Desmarca primero Agregar servicios aqui" : libre ? "Editar esta asignacion" : "Ya esta tomada por Coordinacion - no se puede editar")"
+                            @onclick="() => EditarAsignacion(u)">
+                        <span>&#9998;</span> Editar
+                    </button>
+                    <button class="asg-hist-menu-item" disabled="@conDestino"
+                            title="@(conDestino ? "Desmarca primero Agregar servicios aqui" : "Copiar los datos de programacion al formulario")"
+                            @onclick="() => CopiarProgramacion(u)">
+                        <span>&#128203;</span> Copiar programacion
+                    </button>
+                    <button class="asg-hist-menu-item asg-hist-menu-danger" disabled="@(!libre || conDestino)"
+                            title="@(conDestino ? "Desmarca primero Agregar servicios aqui" : libre ? "Eliminar asignacion" : "Ya esta tomada por Coordinacion - no se puede eliminar desde aqui")"
+                            @onclick="() => EliminarUltimaAsync(u)">
+                        <span>&#128465;</span> Eliminar
+                    </button>
+                </div>
+            }
+        </div>
+    };
 
     // ---- Menu ⋮ de cada tarjeta del historico (col 2: "Ultimo servicios agregados") ----
 
@@ -1979,7 +2233,7 @@ else
             _editandoId = null;
             if (_paciente is not null)
             {
-                _ultimas = (await Svc.UltimasAsignacionesAsync(_paciente.Id, 10)).ToList();
+                await CargarUltimas();
             }
             _servicioSel = null;
         }
@@ -2016,7 +2270,7 @@ else
             if (_carrito.Count == 0) { _error = "Agrega al menos un servicio."; return; }
             // Contrato exige PDF? bloquear si no fue cargado — salvo que se guarde
             // explicitamente como "autorizacion pendiente".
-            if (!_autorizacionPendiente && _contratoSel.RequierePdfAutorizacion && string.IsNullOrWhiteSpace(_pdfAutorizacionUrl))
+            if (_destino is null && !_autorizacionPendiente && _contratoSel.RequierePdfAutorizacion && string.IsNullOrWhiteSpace(_pdfAutorizacionUrl))
             {
                 _error = $"El contrato {_contratoSel.CodigoContrato} exige adjuntar el PDF de autorizacion antes de guardar.";
                 return;
@@ -2025,7 +2279,7 @@ else
             // Control anti-duplicados del ALTA: si el archivo (hash) o el numero ya estan en
             // uso en otra asignacion del tenant, avisa y pide doble confirmacion (no bloquea).
             // Cubre el asistente (hash + numero) y el registro directo (numero tecleado sin PDF).
-            if (!_autorizacionPendiente && !_altaDupConfirmado
+            if (_destino is null && !_autorizacionPendiente && !_altaDupConfirmado
                 && (!string.IsNullOrWhiteSpace(_autorizacion) || !string.IsNullOrWhiteSpace(_pdfAutorizacionHash)))
             {
                 try
@@ -2048,7 +2302,7 @@ else
             // esto perderiamos el valor cuando el filtro Cantidad>0 lo excluya.
             // IMP-121: un adicional sin ningun servicio del paquete en su lote (porque se
             // quitaron) no tiene a que sumarse.
-            var huerfano = _carrito.FirstOrDefault(a => a.EsAdicionalPaquete && a.Cantidad > 0
+            var huerfano = _destino is not null ? null : _carrito.FirstOrDefault(a => a.EsAdicionalPaquete && a.Cantidad > 0
                 && !_carrito.Any(c => !c.EsAdicionalPaquete && c.Cantidad > 0 && c.PaqueteInstanciaId == a.PaqueteInstanciaId));
             if (huerfano is not null)
             {
@@ -2097,9 +2351,12 @@ else
             var req = new CrearLoteRequest(_paciente.Id, _contratoSel.CodigoContrato, _paciente.Sede ?? "-", items,
                 _pdfAutorizacionUrl,
                 _tipoPago, _categoriaPago, _valorPagoSugerido, _valorPagoReal,
-                _autorizacionPendiente, _esFolio, _pdfAutorizacionHash);
+                _autorizacionPendiente, _esFolio, _pdfAutorizacionHash,
+                AgregarAAsignacionId: _destino?.Id);
             var r = await Svc.CrearLoteAsync(req, await Actor());
-            _ok = _autorizacionPendiente
+            _ok = _destino is not null
+                ? $"{r.CantidadServicios} servicio(s) agregados a {NombreDestino}. Si ese periodo ya tiene snapshot de facturacion, vuelve a generarlo."
+                : _autorizacionPendiente
                 ? $"Lote guardado: {r.CantidadServicios} servicio(s). Quedaron con AUTORIZACION PENDIENTE (complétalas en el tab Listado)."
                 : $"Lote guardado: {r.CantidadServicios} servicio(s) asignados.";
             _carrito = new();
@@ -2109,7 +2366,8 @@ else
             _autorizacionPendiente = false;
             _esFolio = false;
             _altaDupConfirmado = false;
-            _ultimas = (await Svc.UltimasAsignacionesAsync(_paciente.Id, 10)).ToList();
+            QuitarDestino();
+            await CargarUltimas();
         }
         catch (InvalidOperationException ex) { _error = UiError.Negocio("ASG", 100, ex.Message); }
         catch (Exception ex) { _error = UiError.Tecnico("ASG", 900, ex); }
@@ -2118,6 +2376,8 @@ else
 
     private void Reset()
     {
+        QuitarDestino();
+        _histLotes = HistLotesPaso;
         _docBusqueda = ""; _paciente = null; _contratoIdSel = "";
         _servicios = new(); _modulos = new(); _moduloSel = ""; _servicioSel = null;
         _ultimas = new(); _carrito = new();

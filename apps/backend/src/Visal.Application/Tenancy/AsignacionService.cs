@@ -266,16 +266,32 @@ public sealed class AsignacionService(ITenantContext tenant, IAuditWriter audit,
         if (n <= 0) { n = 10; }
         // El codigo publico AS-xxxxxx sale del consecutivo POR SERVICIO (asignacion),
         // no del lote: cada servicio tiene el suyo.
+        // IMP-143: se eligen los ultimos n LOTES (por su servicio mas reciente) y se traen
+        // completos; cortar por servicio partia los paquetes grandes.
+        var lotes = await db.Asignaciones.AsNoTracking()
+            .Where(a => a.PacienteId == pacienteId)
+            .GroupBy(a => a.LoteId)
+            .Select(g => new { LoteId = g.Key, Ultimo = g.Max(x => x.CreatedAt) })
+            .OrderByDescending(x => x.Ultimo)
+            .Take(n)
+            .Select(x => x.LoteId)
+            .ToListAsync(ct);
+        if (lotes.Count == 0) { return Array.Empty<AsignacionMiniDto>(); }
         var q = from a in db.Asignaciones.AsNoTracking()
-                where a.PacienteId == pacienteId
-                orderby a.CreatedAt descending
+                where a.PacienteId == pacienteId && lotes.Contains(a.LoteId)
+                orderby a.CreatedAt descending, a.Consecutivo descending
                 select new AsignacionMiniDto(
                     a.Id, a.NombreServicio, a.TipoServicio, a.Cantidad,
                     a.FechaInicio, a.FechaFinal, a.Estado.ToString(), a.ContratoCodigo, a.CreatedAt,
                     a.CodigoAutorizacion, a.AnioServicio, a.MesVigencia, a.MesFinal, a.Observaciones,
                     a.ServicioId, a.Modulo,
-                    (long?)a.Consecutivo);
-        return await q.Take(n).ToListAsync(ct);
+                    (long?)a.Consecutivo,
+                    a.LoteId, a.PaqueteInstanciaId, a.PaqueteCodigo,
+                    a.PaqueteCodigo != null
+                        ? db.Paquetes.Where(p => p.Codigo == a.PaqueteCodigo).Select(p => p.Nombre).FirstOrDefault()
+                        : null,
+                    a.EsAdicionalPaquete, a.AutorizacionPendiente, a.EsFolio);
+        return await q.ToListAsync(ct);
     }
 
     public async Task<LoteCreadoDto> CrearLoteAsync(CrearLoteRequest req, Guid actor, CancellationToken ct = default)
@@ -301,6 +317,11 @@ public sealed class AsignacionService(ITenantContext tenant, IAuditWriter audit,
         // Validar que el paciente exista en el tenant.
         var paciente = await db.Pacientes.FirstOrDefaultAsync(p => p.Id == req.PacienteId, ct)
             ?? throw new InvalidOperationException("Paciente no encontrado en el tenant activo.");
+
+        if (req.AgregarAAsignacionId is Guid destinoId)
+        {
+            return await AgregarALoteAsync(db, req, destinoId, actor, ct);
+        }
 
         var lote = new AsignacionLote
         {
@@ -434,6 +455,131 @@ public sealed class AsignacionService(ITenantContext tenant, IAuditWriter audit,
         return new LoteCreadoDto(lote.Id, req.Items.Count);
     }
 
+    /// <summary>
+    /// IMP-143: suma servicios a un lote que ya existe. La asignacion elegida manda: de ella (o
+    /// de la fila con el valor pactado, si es un paquete) salen autorizacion, PDF, sede, EPS y
+    /// folio. RelacionFacturas agrupa el paquete por autorizacion, por eso no se deja otra: el
+    /// servicio saldria como un segundo paquete sin valor.
+    /// </summary>
+    private async Task<LoteCreadoDto> AgregarALoteAsync(
+        IApplicationDbContext db, CrearLoteRequest req, Guid destinoId, Guid actor, CancellationToken ct)
+    {
+        var elegida = await db.Asignaciones.AsNoTracking()
+            .FirstOrDefaultAsync(a => a.Id == destinoId && a.PacienteId == req.PacienteId, ct)
+            ?? throw new InvalidOperationException(
+                "La asignacion a la que quieres agregar ya no existe. Vuelve a cargar el paciente.");
+        if (!string.Equals(elegida.ContratoCodigo, req.ContratoCodigo, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                $"Solo puedes agregar servicios del contrato {elegida.ContratoCodigo}, el de esa asignacion.");
+        }
+
+        var filas = elegida.PaqueteInstanciaId is Guid inst
+            ? await db.Asignaciones.AsNoTracking()
+                .Where(a => a.LoteId == elegida.LoteId && a.PaqueteInstanciaId == inst)
+                .OrderBy(a => a.CreatedAt).ThenBy(a => a.Consecutivo)
+                .ToListAsync(ct)
+            : new List<Asignacion> { elegida };
+        if (filas.Any(a => a.Estado == AsignacionEstado.Cerrado))
+        {
+            throw new InvalidOperationException("No se puede agregar: la asignacion esta cerrada.");
+        }
+        var origen = filas.FirstOrDefault(a => a.PaqueteValorPactado is not null)
+            ?? filas.FirstOrDefault(a => !a.EsAdicionalPaquete)
+            ?? elegida;
+        var esPaquete = origen.PaqueteInstanciaId is not null;
+
+        // Codigo y paquete de cada servicio segun el contrato: deciden el codigo RIPS y si el
+        // servicio es del paquete o un adicional (IMP-121), sin depender de lo que mande la UI.
+        var ids = req.Items
+            .Select(i => Guid.TryParse(i.ServicioId, out var g) ? (Guid?)g : null)
+            .Where(g => g.HasValue).Select(g => g!.Value).Distinct().ToList();
+        var servicios = await db.ServiciosContrato.AsNoTracking()
+            .Where(s => ids.Contains(s.Id))
+            .Select(s => new
+            {
+                s.Id,
+                s.CodigoServicio,
+                Paquete = s.PaqueteId != null
+                    ? db.Paquetes.Where(p => p.Id == s.PaqueteId).Select(p => p.Codigo).FirstOrDefault()
+                    : null
+            })
+            .ToListAsync(ct);
+        var codigosPorId = servicios.ToDictionary(s => s.Id, s => (string?)s.CodigoServicio);
+        var paquetePorId = servicios.ToDictionary(s => s.Id, s => s.Paquete);
+
+        if (!esPaquete && req.Items.Any(i => i.PaqueteInstanciaId is not null || i.EsAdicionalPaquete))
+        {
+            throw new InvalidOperationException(
+                "Un servicio de paquete no se suma a una asignacion suelta. Marca la tarjeta de su paquete o guardalo como lote nuevo.");
+        }
+
+        var nuevas = new List<Asignacion>();
+        foreach (var it in req.Items)
+        {
+            var paqueteDelServicio = Guid.TryParse(it.ServicioId, out var sid)
+                ? paquetePorId.GetValueOrDefault(sid) : null;
+            nuevas.Add(new Asignacion
+            {
+                TenantId = origen.TenantId,
+                LoteId = origen.LoteId,
+                PacienteId = origen.PacienteId,
+                Sucursal = origen.Sucursal,
+                ServicioId = it.ServicioId,
+                NombreServicio = it.NombreServicio,
+                CodigoRips = CalcularCodigoRips(it.ServicioId, codigosPorId),
+                TipoServicio = it.TipoServicio,
+                Modulo = it.Modulo,
+                Cantidad = it.Cantidad,
+                ContratoCodigo = origen.ContratoCodigo,
+                AseguradoraNombre = origen.AseguradoraNombre,
+                CodigoAutorizacion = origen.CodigoAutorizacion,
+                NumeroSiniestro = origen.NumeroSiniestro,
+                AnioServicio = it.AnioServicio,
+                MesVigencia = it.MesVigencia,
+                MesFinal = it.MesFinal,
+                FechaInicio = it.FechaInicio,
+                FechaFinal = it.FechaFinal,
+                Observaciones = it.Observaciones,
+                FormatoHistoria = it.FormatoHistoria,
+                PdfAutorizacionUrl = origen.PdfAutorizacionUrl,
+                PdfAutorizacionHash = origen.PdfAutorizacionHash,
+                TipoPago = req.TipoPago,
+                CategoriaCopago = req.CategoriaCopago,
+                ValorPagoSugerido = req.ValorPagoSugerido,
+                ValorPagoReal = req.ValorPagoReal,
+                Estado = AsignacionEstado.Pendiente,
+                AutorizacionPendiente = origen.AutorizacionPendiente,
+                AutorizacionCargadaPorUserId = origen.AutorizacionCargadaPorUserId,
+                AutorizacionCargadaPorNombre = origen.AutorizacionCargadaPorNombre,
+                AutorizacionOrigenModulo = origen.AutorizacionOrigenModulo,
+                AutorizacionCargadaEn = origen.AutorizacionCargadaEn,
+                EsFolio = origen.EsFolio,
+                PaqueteInstanciaId = origen.PaqueteInstanciaId,
+                PaqueteCodigo = origen.PaqueteCodigo,
+                PaqueteValorPactado = null, // el valor ya lo lleva una fila del paquete
+                EsAdicionalPaquete = esPaquete && !string.Equals(
+                    paqueteDelServicio, origen.PaqueteCodigo, StringComparison.OrdinalIgnoreCase),
+                RipsViaIngresoCodigo = it.RipsViaIngresoCodigo,
+                RipsViaIngresoNombre = it.RipsViaIngresoNombre
+            });
+        }
+        db.Asignaciones.AddRange(nuevas);
+        audit.Write(db, actor, "Asignacion.AgregadaALote", "AsignacionLote", origen.LoteId,
+            previousValue: null,
+            newValue: new
+            {
+                asignacionOrigenId = origen.Id,
+                pacienteId = origen.PacienteId,
+                contratoCodigo = origen.ContratoCodigo,
+                paqueteCodigo = origen.PaqueteCodigo,
+                servicios = nuevas.Select(n => new { n.Id, n.NombreServicio, n.Cantidad, n.EsAdicionalPaquete }).ToList()
+            },
+            tenantId: origen.TenantId);
+        await db.SaveChangesAsync(ct);
+        return new LoteCreadoDto(origen.LoteId, nuevas.Count);
+    }
+
     /// <summary>Resuelve el codigo RIPS (CUPS sin sufijo d/f) de un item a partir de su
     /// ServicioId. Si es GUID, usa el CodigoServicio del ServicioContrato precargado;
     /// si es un codigo suelto (paquete/legacy), le quita el sufijo directamente.</summary>
@@ -485,6 +631,7 @@ public sealed class AsignacionService(ITenantContext tenant, IAuditWriter audit,
             .FirstOrDefaultAsync(ct);
         long? cons = a.Consecutivo;   // consecutivo por SERVICIO (AS-xxxxxx)
         audit.Write(
+            db, // IMP-144: el contexto que guarda; sin el, el registro se pierde
             actorUserId: actor,
             actionName: "Asignacion.Eliminada",
             entityName: "Asignacion",
@@ -2335,7 +2482,7 @@ public sealed class AsignacionService(ITenantContext tenant, IAuditWriter audit,
         // Auditoria de accion destructiva (quien/cuando/que) — se agrega al mismo
         // contexto para persistir dentro de la transaccion del delete.
         var snapshot = await SnapshotCoordinacionAsync(db, asig, turnoIds.Count, conservadas, null, ct);
-        audit.Write(actor, "coordinacion.delete", nameof(Asignacion), asignacionId,
+        audit.Write(db, actor, "coordinacion.delete", nameof(Asignacion), asignacionId,
             previousValue: snapshot, newValue: null, tenantId: tenant.TenantId);
 
         await EpisodioAsignacion.DesligarAsync(db, asig.Id, ct);
@@ -2458,7 +2605,7 @@ public sealed class AsignacionService(ITenantContext tenant, IAuditWriter audit,
         var conservadas = await BorrarTurnosConCascadaAsync(db, asig, turnoIds, actor, "este profesional de la coordinacion", ct);
 
         var snapshot = await SnapshotCoordinacionAsync(db, asig, turnoIds.Count, conservadas, new[] { profesionalId }, ct);
-        audit.Write(actor, "coordinacion.delete-profesional", nameof(Asignacion), asignacionId,
+        audit.Write(db, actor, "coordinacion.delete-profesional", nameof(Asignacion), asignacionId,
             previousValue: snapshot, newValue: null, tenantId: tenant.TenantId);
 
         // Si el profesional era el ultimo (la coordinacion se queda sin turnos),
@@ -2496,7 +2643,7 @@ public sealed class AsignacionService(ITenantContext tenant, IAuditWriter audit,
         var conservadas = await BorrarTurnosConCascadaAsync(db, asig, turnoIds, actor, "los profesionales seleccionados de la coordinacion", ct);
 
         var snapshot = await SnapshotCoordinacionAsync(db, asig, turnoIds.Count, conservadas, idsSel, ct);
-        audit.Write(actor, "coordinacion.delete-profesional", nameof(Asignacion), asignacionId,
+        audit.Write(db, actor, "coordinacion.delete-profesional", nameof(Asignacion), asignacionId,
             previousValue: snapshot, newValue: null, tenantId: tenant.TenantId);
 
         // Si se eliminaron TODOS los profesionales (no quedan turnos), se borra

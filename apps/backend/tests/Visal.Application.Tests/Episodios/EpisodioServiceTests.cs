@@ -344,6 +344,42 @@ public class EpisodioServiceTests
     }
 
     [Fact]
+    public async Task Timeline_de_urgencias_incluye_la_solicitud_de_cama_y_la_reserva()
+    {
+        // IMP-141 (punto 17): la solicitud de cama y su reserva se auditan sobre la solicitud, no sobre el episodio de origen.
+        var k = Kit();
+        var suc = k.Sucursal();
+        var a = await k.ArbolAsync(suc);
+        var pac = k.Paciente();
+        var e = await k.AbrirUrgenciasAsync(pac.Id, suc.Id, a.Boxes[0]);
+        var sol = new SolicitudIngreso
+        {
+            TenantId = EpisodiosTestKit.TenantA, EpisodioId = Guid.NewGuid(), PacienteId = pac.Id, SucursalId = suc.Id,
+            EpisodioOrigenId = e.Id, ServicioSolicitado = "Medicina interna", SolicitadaEn = DateTimeOffset.UtcNow,
+        };
+        k.Db.SolicitudesIngreso.Add(sol);
+        var ajena = new SolicitudIngreso
+        {
+            TenantId = EpisodiosTestKit.TenantA, EpisodioId = Guid.NewGuid(), PacienteId = pac.Id, SucursalId = suc.Id,
+            EpisodioOrigenId = Guid.NewGuid(), ServicioSolicitado = "Cirugia", SolicitadaEn = DateTimeOffset.UtcNow,
+        };
+        k.Db.SolicitudesIngreso.Add(ajena);
+        var cama = a.Camas[0];
+        k.Db.SuperAdminAuditLogs.AddRange(
+            new SuperAdminAuditLog { TenantId = EpisodiosTestKit.TenantA, ActionName = "hospitalizacion.solicitar", EntityName = nameof(SolicitudIngreso), EntityId = sol.Id, ActorUserId = Guid.NewGuid() },
+            new SuperAdminAuditLog { TenantId = EpisodiosTestKit.TenantA, ActionName = "hospitalizacion.asignar_cama", EntityName = nameof(SolicitudIngreso), EntityId = sol.Id, ActorUserId = Guid.NewGuid(),
+                NewValue = "{\"Estado\":\"CamaAsignada\",\"CamaLocationId\":\"" + cama + "\"}", Reason = "nota" },
+            new SuperAdminAuditLog { TenantId = EpisodiosTestKit.TenantA, ActionName = "hospitalizacion.solicitar", EntityName = nameof(SolicitudIngreso), EntityId = ajena.Id, ActorUserId = Guid.NewGuid() });
+        await k.Db.SaveChangesAsync();
+
+        var t = await k.Episodios.GetTimelineAsync(e.Id);
+        Assert.Single(t, x => x.Titulo == "hospitalizacion.solicitar"); // la solicitud de otro episodio no entra
+        var reserva = Assert.Single(t, x => x.Titulo == "hospitalizacion.asignar_cama");
+        Assert.StartsWith("Cama ", reserva.Detalle);
+        Assert.EndsWith(" - nota", reserva.Detalle);
+    }
+
+    [Fact]
     public async Task Timeline_de_episodio_cerrado_sin_auditoria_muestra_el_cierre()
     {
         // Ola 4: los domiciliarios que el ETL creo ya cerrados no tienen auditoria de cierre.

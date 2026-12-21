@@ -586,6 +586,24 @@ public sealed class EpisodioService(
         foreach (var a in logs)
             items.Add(new(a.CreatedAt, "estado", TituloAccion(a.ActionName, a.NewValue), a.Reason, a.ActorUserId));
 
+        // IMP-141 (punto 17): la decision de hospitalizar y la reserva de cama se auditan sobre la solicitud de ingreso,
+        // no sobre el episodio de origen; se suman aqui para que el historial de urgencias no termine en la atencion.
+        var solicitudes = await db.SolicitudesIngreso.AsNoTracking().Where(x => x.EpisodioOrigenId == e.Id).Select(x => x.Id).ToListAsync(ct);
+        if (solicitudes.Count > 0)
+        {
+            var solLogs = await db.SuperAdminAuditLogs.AsNoTracking()
+                .Where(x => x.TenantId == tenantId && x.EntityName == nameof(SolicitudIngreso) && x.EntityId != null && solicitudes.Contains(x.EntityId.Value))
+                .ToListAsync(ct);
+            var camaIds = solLogs.Select(x => CamaAuditada(x.NewValue) ?? CamaAuditada(x.PreviousValue)).OfType<Guid>().Distinct().ToList();
+            var camas = await db.Locations.AsNoTracking().Where(l => camaIds.Contains(l.Id)).ToDictionaryAsync(l => l.Id, l => l.Codigo ?? l.Nombre, ct);
+            foreach (var x in solLogs)
+            {
+                var cama = (CamaAuditada(x.NewValue) ?? CamaAuditada(x.PreviousValue)) is Guid c && camas.TryGetValue(c, out var cod) ? "Cama " + cod : null;
+                var detalle = string.Join(" - ", new[] { cama, x.Reason }.Where(t => !string.IsNullOrWhiteSpace(t)));
+                items.Add(new(x.CreatedAt, "estado", x.ActionName, detalle.Length == 0 ? null : detalle, x.ActorUserId));
+            }
+        }
+
         // Episodios cerrados sin auditoria de cierre (los que creo el ETL homecare ya cerrados): el cierre se
         // deduce de FechaFin y TipoEgreso para que la linea de tiempo no termine en el inicio.
         if (e.FechaFin is { } fin && !logs.Any(a => a.ActionName == "episodio.cerrar"))
@@ -653,6 +671,22 @@ public sealed class EpisodioService(
         "episodio.abrir_traspaso" => "Episodio abierto por traspaso",
         _ => accion,
     };
+
+    /// <summary>IMP-141: CamaLocationId de la auditoria de una solicitud de ingreso (JSON web, sin distinguir mayusculas).</summary>
+    private static Guid? CamaAuditada(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try
+        {
+            if (JsonNode.Parse(json) is not JsonObject o) return null;
+            foreach (var kv in o)
+                if (string.Equals(kv.Key, "CamaLocationId", StringComparison.OrdinalIgnoreCase)
+                    && kv.Value is JsonValue v && v.TryGetValue<string>(out var t) && Guid.TryParse(t, out var g))
+                    return g;
+        }
+        catch (System.Text.Json.JsonException) { }
+        return null;
+    }
 
     /// <summary>Lee el Estado del valor nuevo de una auditoria "episodio.estado" (JSON web, sin distinguir mayusculas).</summary>
     private static EpisodioEstado? EstadoAuditado(string? json)

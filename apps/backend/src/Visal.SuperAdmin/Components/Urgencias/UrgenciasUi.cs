@@ -288,6 +288,17 @@ internal static class UrgenciasUi
         ["urgencias.comunicacion_familia"] = "Comunicacion a la familia registrada",
         ["urgencias.entrega_cuerpo"] = "Entrega del cuerpo registrada",
         ["urgencias.prealerta.desviar"] = "Prealerta desviada a otro hospital",
+        // IMP-141 (punto 17): acciones de la solicitud de cama pedida desde este episodio.
+        ["hospitalizacion.solicitar"] = "Decision de hospitalizar: cama pedida",
+        ["hospitalizacion.asignar_cama"] = "Cama reservada",
+        ["hospitalizacion.contingencia_forzada"] = "Cama de contingencia asignada",
+        ["hospitalizacion.liberar_reserva"] = "Reserva de cama liberada",
+        ["hospitalizacion.renovar_reserva"] = "Reserva de cama renovada",
+        ["hospitalizacion.solicitud_prioridad"] = "Prioridad de la solicitud de cama cambiada",
+        ["hospitalizacion.solicitud_requisitos"] = "Requisitos de la solicitud de cama cambiados",
+        ["hospitalizacion.solicitud_cancelar"] = "Solicitud de cama cancelada",
+        ["hospitalizacion.solicitud_rechazar"] = "Solicitud de cama rechazada",
+        ["hospitalizacion.ingresar"] = "Ingreso a la cama de hospitalizacion",
     };
 
     /// <summary>Ola 5B (D-5A-11): las claves de codigo del tablero y del DTO se muestran con el nombre del catalogo.</summary>

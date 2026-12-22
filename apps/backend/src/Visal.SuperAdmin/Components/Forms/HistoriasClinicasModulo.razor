@@ -1220,6 +1220,7 @@
     .aud-bar-fill { height:100%; background:linear-gradient(90deg,#6366f1,#0ea5e9); transition:width 1s linear; }
     .aud-time { text-align:right; font-size:11px; color:#64748b; padding:0 22px 14px; }
     .aud-ok-wrap { text-align:center; padding:30px 22px; }
+    .aud-ok-obs { text-align:left; margin-top:14px; }
     .aud-ok-check { width:64px; height:64px; margin:0 auto 12px; border-radius:50%; background:#16a34a; color:#fff;
                     font-size:34px; display:flex; align-items:center; justify-content:center; animation:aud-pop .45s ease-out; }
     @@keyframes aud-pop { 0% { transform:scale(.3); opacity:0; } 80% { transform:scale(1.1); } 100% { transform:scale(1); opacity:1; } }
@@ -1341,6 +1342,16 @@
                 <div class="aud-title">Aprobada por el auditor IA</div>
                 <div class="aud-sub">Confianza @((_audRes.Confianza * 100m).ToString("0"))%. @(_audCerradaOk ? "Historia cerrada." : "Cerrando la historia...")</div>
                 @if (!string.IsNullOrWhiteSpace(_audRes.Nota)) { <div class="aud-nota">@_audRes.Nota</div> }
+                @* IMP-147: en la aprobacion tambien se listan las observaciones, con su campo y tipo. *@
+                @if (_audRes.Observaciones.Count > 0)
+                {
+                    <div class="aud-ok-obs">
+                        <div class="aud-sec aud-sec-obs">Para mejorar <span>(no impidi&oacute; el cierre)</span></div>
+                        <ul class="aud-obs">
+                            @foreach (var ob in _audRes.Observaciones) { <li><HallazgoIaCampo Detalle="_audRes.Detalle" Texto="@ob" EsObservacion="true" />@ob</li> }
+                        </ul>
+                    </div>
+                }
                 @AudFeedback
             </div>
             @if (_audCerradaOk)

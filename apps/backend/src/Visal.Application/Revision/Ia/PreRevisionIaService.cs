@@ -918,7 +918,9 @@ public sealed class PreRevisionIaService : IPreRevisionIaService
         sb.AppendLine("  'tipo' = UNO de estos codigos: copia (texto copiado de otra atencion), vacio (campo requerido vacio o");
         sb.AppendLine("  dato faltante), valor_imposible (valor inverosimil o fuera de rango), fechas (fechas u horas");
         sb.AppendLine("  incongruentes), contradiccion (dos datos del documento se contradicen), diagnostico_manejo (el");
-        sb.AppendLine("  diagnostico no corresponde al manejo o tratamiento), redaccion (texto confuso, ambiguo o ilegible),");
+        sb.AppendLine("  diagnostico no corresponde al manejo o tratamiento), falta_conducta (evento o hallazgo clinico");
+        sb.AppendLine("  registrado sin la conducta, valoracion, aviso o seguimiento correspondiente), redaccion (texto");
+        sb.AppendLine("  confuso, ambiguo o ilegible),");
         sb.AppendLine("  otro. 'texto' = el hallazgo con las mismas reglas de siempre (concreto y verificable).");
         sb.AppendLine("- NO son hallazgos (a lo sumo una observacion, y solo si es relevante): los dias entre la atencion y");
         sb.AppendLine("  la apertura o el cierre del registro, el estado 'Abierta' de la historia, el numero del campo");

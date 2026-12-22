@@ -1231,6 +1231,8 @@ public sealed class PreRevisionIaServiceTests
     [InlineData("diagnostico vs manejo", TiposErrorIa.DiagnosticoManejo)]
     [InlineData("incongruencia", TiposErrorIa.Contradiccion)]
     [InlineData("dato faltante", TiposErrorIa.Vacio)]
+    [InlineData("falta_conducta", TiposErrorIa.FaltaConducta)]
+    [InlineData("Evento sin conducta ni aviso al medico", TiposErrorIa.FaltaConducta)]
     [InlineData("", TiposErrorIa.Otro)]
     [InlineData("cualquier cosa", TiposErrorIa.Otro)]
     public void Imp147_tipo_de_error_se_normaliza(string entrada, string esperado) => Assert.Equal(esperado, TiposErrorIa.Normalizar(entrada));

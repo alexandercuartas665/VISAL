@@ -32,7 +32,8 @@ public sealed record HallazgoIaDetalle(string Texto, IReadOnlyList<string> Campo
     public string TipoEtiqueta => TiposErrorIa.Etiqueta(Tipo);
 }
 
-/// <summary>IMP-147: los 8 tipos de error que puede reportar el agente (lista fija decidida por el usuario).</summary>
+/// <summary>IMP-147: los 9 tipos de error que puede reportar el agente (lista fija decidida por el usuario;
+/// "falta_conducta" agregado el 2026-12-22).</summary>
 public static class TiposErrorIa
 {
     public const string Copia = "copia";
@@ -41,6 +42,7 @@ public static class TiposErrorIa
     public const string Fechas = "fechas";
     public const string Contradiccion = "contradiccion";
     public const string DiagnosticoManejo = "diagnostico_manejo";
+    public const string FaltaConducta = "falta_conducta";
     public const string Redaccion = "redaccion";
     public const string Otro = "otro";
 
@@ -52,6 +54,7 @@ public static class TiposErrorIa
         (Fechas, "Fechas y horas"),
         (Contradiccion, "Contradicci\u00f3n"),
         (DiagnosticoManejo, "Diagn\u00f3stico vs manejo"),
+        (FaltaConducta, "Falta conducta o seguimiento"),
         (Redaccion, "Redacci\u00f3n poco clara"),
         (Otro, "Otro"),
     ];
@@ -59,7 +62,7 @@ public static class TiposErrorIa
     public static string Etiqueta(string? codigo)
         => Todos.FirstOrDefault(t => t.Codigo == codigo).Etiqueta ?? "Otro";
 
-    /// <summary>Lleva lo que escribio el modelo a uno de los 8 codigos (acepta codigo, etiqueta o
+    /// <summary>Lleva lo que escribio el modelo a uno de los 9 codigos (acepta codigo, etiqueta o
     /// variantes razonables). Cualquier otra cosa = otro.</summary>
     public static string Normalizar(string? valor)
     {
@@ -69,6 +72,7 @@ public static class TiposErrorIa
         {
             if (t == codigo.Replace('_', ' ') || t == Simplificar(etiqueta)) { return codigo; }
         }
+        if (t.Contains("conducta") || t.Contains("seguimiento") || t.Contains("sin aviso") || t.Contains("sin valoracion")) { return FaltaConducta; }
         if (t.Contains("copi") || t.Contains("plantilla de otra") || t.Contains("otra atencion")) { return Copia; }
         if (t.Contains("vacio") || t.Contains("falta") || t.Contains("faltante") || t.Contains("incomplet") || t.Contains("ausente")) { return Vacio; }
         if (t.Contains("imposible") || t.Contains("inverosimil") || t.Contains("fuera de rango") || t.Contains("valor")) { return ValorImposible; }

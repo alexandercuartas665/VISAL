@@ -198,6 +198,8 @@ app.UseHttpsRedirection();
 // Sirve archivos subidos en tiempo de ejecucion (logos de agencias en wwwroot/uploads).
 app.UseStaticFiles();
 app.UseAuthentication();
+// IMP-149: retoma la autorizacion OAuth del MCP despues del login (antes de la autorizacion).
+Visal.SuperAdmin.Mcp.McpOAuthEndpoints.UseMcpOAuthRetomar(app);
 app.UseAuthorization();
 app.UseAntiforgery();
 
@@ -676,6 +678,7 @@ app.MapPost("/auth/logout", async (HttpContext http) =>
 
 // IMP-146: servidor MCP de VISAL (token personal "Conectar IA"; Formularios y Snapshots).
 Visal.SuperAdmin.Mcp.McpVisalEndpoints.MapMcpVisalEndpoints(app);
+Visal.SuperAdmin.Mcp.McpOAuthEndpoints.MapMcpOAuthEndpoints(app);
 
 // API publica de ingestion de leads por agencia. Auth por API key (header X-Api-Key) que resuelve
 // el tenant. Permite crear un lead y llenar cualquier campo del embudo desde sistemas externos.

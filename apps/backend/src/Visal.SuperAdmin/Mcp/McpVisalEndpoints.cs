@@ -170,7 +170,9 @@ public static class McpVisalEndpoints
 
     private static IResult NoAutorizado(HttpContext http, string mensaje)
     {
-        http.Response.Headers.WWWAuthenticate = $"Bearer realm=\"{Realm}\"";
+        // IMP-149: resource_metadata lleva a los clientes OAuth (ChatGPT, Claude web) al descubrimiento.
+        var meta = McpOAuthEndpoints.BaseUrl(http.Request) + "/.well-known/oauth-protected-resource";
+        http.Response.Headers.WWWAuthenticate = $"Bearer realm=\"{Realm}\", resource_metadata=\"{meta}\"";
         return Results.Json(new { error = mensaje }, Json, statusCode: StatusCodes.Status401Unauthorized);
     }
 

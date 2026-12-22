@@ -1,0 +1,212 @@
+@using System.Security.Claims
+@using Visal.Application.Common
+@using Visal.Application.Mcp
+@using Visal.SuperAdmin.Mcp
+@inject IMcpTokenService Tokens
+@inject ITenantContext Tenant
+@inject IJSRuntime JS
+@inject NavigationManager Nav
+
+@* IMP-149: icono de conexion en la barra superior. Abre una ventana con la conexion de cada cliente IA al servidor MCP
+   de VISAL: Claude Code, Claude Desktop y Antigravity con token personal; Claude web/movil y ChatGPT con OAuth. *@
+
+<button type="button" class="cib-btn" title="Conectar IA (Claude, ChatGPT, Antigravity)" aria-label="Conectar IA" @onclick="Abrir">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2v6"/><path d="M15 2v6"/><path d="M6 8h12v3a6 6 0 0 1-12 0z"/><path d="M12 17v5"/></svg>
+</button>
+
+@if (_abierto)
+{
+    <div class="cib-backdrop" @onclick="Cerrar"></div>
+    <div class="cib-modal" role="dialog" aria-modal="true" aria-label="Conectar IA">
+        <div class="cib-head">
+            <div>
+                <div class="cib-title">Conectar IA a Visal</div>
+                <div class="cib-sub">La IA act&uacute;a como t&uacute;, con los permisos de tu rol (Formularios y Snapshots de facturaci&oacute;n). Todo queda auditado.</div>
+            </div>
+            <button type="button" class="cib-x" aria-label="Cerrar" @onclick="Cerrar">&times;</button>
+        </div>
+
+        <div class="cib-tabs" role="tablist">
+            @foreach (var (id, nombre) in Clientes)
+            {
+                <button type="button" role="tab" class="cib-tab @(_tab == id ? "is-on" : "")" @onclick="() => Elegir(id)">@nombre</button>
+            }
+        </div>
+
+        <div class="cib-body">
+            @if (_sinEntidad)
+            {
+                <div class="cib-alert">Entra con una entidad (agencia) para conectar la IA.</div>
+            }
+            else if (EsOAuth(_tab))
+            {
+                <p class="cib-p">Direcci&oacute;n del servidor:</p>
+                <div class="cib-copy"><code>@Url</code><button type="button" class="btn btn-outline-secondary btn-sm" @onclick="() => CopiarAsync(Url)">Copiar</button></div>
+                @if (_tab == "chatgpt")
+                {
+                    <ol class="cib-steps">
+                        <li>En ChatGPT: <b>Configuraci&oacute;n &gt; Aplicaciones &gt; Configuraci&oacute;n avanzada</b> y activa el <b>Modo desarrollador</b> (en planes de empresa lo habilita el administrador).</li>
+                        <li>Crea una aplicaci&oacute;n: nombre <b>Visal</b>, la direcci&oacute;n de arriba y autenticaci&oacute;n <b>OAuth</b>.</li>
+                        <li>ChatGPT abre Visal: inicia sesi&oacute;n si hace falta y pulsa <b>Autorizar</b>.</li>
+                    </ol>
+                }
+                else
+                {
+                    <ol class="cib-steps">
+                        <li>En claude.ai: <b>Configuraci&oacute;n &gt; Conectores &gt; Agregar conector personalizado</b>.</li>
+                        <li>Nombre <b>Visal</b> y la direcci&oacute;n de arriba; pulsa <b>Conectar</b>.</li>
+                        <li>Claude abre Visal: inicia sesi&oacute;n si hace falta y pulsa <b>Autorizar</b>. Queda disponible tambi&eacute;n en la app del celular.</li>
+                    </ol>
+                }
+                <p class="cib-note">No necesitas copiar tokens: la conexi&oacute;n dura @McpOAuth.VigenciaDias d&iacute;as y aparece en tus tokens como &quot;@(_tab == "chatgpt" ? "ChatGPT" : "Claude") (OAuth)&quot;.</p>
+                @if (!_puedeConectar) { <div class="cib-alert">Tu rol no tiene el permiso <b>Conectar IA</b>: al autorizar te lo pedir&aacute;. P&iacute;deselo al administrador.</div> }
+            }
+            else if (!_puedeConectar)
+            {
+                <div class="cib-alert">Tu rol no tiene el permiso <b>Conectar IA</b>. P&iacute;deselo al administrador de tu entidad para generar un token.</div>
+            }
+            else
+            {
+                @if (_emitido is null)
+                {
+                    <p class="cib-p">Genera un token personal para <b>@NombreCliente(_tab)</b>. Se muestra una sola vez.</p>
+                    <div class="cib-row">
+                        <select class="form-select form-select-sm cib-sel" @bind="_vigencia">
+                            <option value="90">Vence en 90 d&iacute;as</option>
+                            <option value="30">Vence en 30 d&iacute;as</option>
+                            <option value="0">Sin vencimiento</option>
+                        </select>
+                        <button type="button" class="btn btn-primary btn-sm" disabled="@_busy" @onclick="GenerarAsync">Generar token</button>
+                    </div>
+                }
+                else
+                {
+                    <div class="cib-ok">Token &quot;@_emitido.Info.Nombre&quot; creado. C&oacute;pialo ahora: no se vuelve a mostrar.</div>
+                    @switch (_tab)
+                    {
+                        case "code":
+                            <p class="cib-p">En una terminal:</p>
+                            <pre class="cib-pre">@McpClientesConfig.ComandoClaudeCode(Url, _emitido.Token)</pre>
+                            <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="() => CopiarAsync(McpClientesConfig.ComandoClaudeCode(Url, _emitido.Token))">Copiar comando</button>
+                            break;
+                        case "desktop":
+                            <p class="cib-p">En <code>claude_desktop_config.json</code> (Claude Desktop &gt; Configuraci&oacute;n &gt; Desarrollador &gt; Editar configuraci&oacute;n), y reinicia Claude:</p>
+                            <pre class="cib-pre">@McpClientesConfig.ConfigClaudeDesktop(Url, _emitido.Token)</pre>
+                            <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="() => CopiarAsync(McpClientesConfig.ConfigClaudeDesktop(Url, _emitido.Token))">Copiar configuraci&oacute;n</button>
+                            break;
+                        default:
+                            <p class="cib-p">En Antigravity abre la configuraci&oacute;n MCP (<code>mcp_config.json</code>: panel del agente &gt; MCP Servers &gt; Manage &gt; View raw config) y agrega:</p>
+                            <pre class="cib-pre">@McpClientesConfig.ConfigAntigravity(Url, _emitido.Token)</pre>
+                            <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="() => CopiarAsync(McpClientesConfig.ConfigAntigravity(Url, _emitido.Token))">Copiar configuraci&oacute;n</button>
+                            break;
+                    }
+                }
+            }
+            @if (_copiado) { <span class="cib-copied">Copiado</span> }
+            @if (_error is not null) { <div class="cib-alert">@_error</div> }
+        </div>
+
+        <div class="cib-foot">
+            <a href="/conectar-ia" class="cib-link" @onclick="Cerrar">Ver y revocar mis tokens</a>
+            <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="Cerrar">Cerrar</button>
+        </div>
+    </div>
+}
+
+<style>
+    .cib-btn { width:34px; height:34px; border-radius:8px; border:1px solid #e2e8f0; background:#fff; color:#0369a1; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; margin-right:8px; }
+    .cib-btn:hover { background:#e0f2fe; }
+    .cib-btn svg { width:18px; height:18px; }
+    /* La barra superior tiene backdrop-filter (atrapa los position:fixed) y z-index 5: mientras la ventana esta abierta se quitan. */
+    .visal-topbar:has(.cib-modal) { backdrop-filter:none; -webkit-backdrop-filter:none; z-index:2000; }
+    .cib-backdrop { position:fixed; inset:0; background:rgba(15,23,42,.45); z-index:2000; }
+    .cib-modal { position:fixed; left:50%; top:50%; transform:translate(-50%,-50%); width:min(640px, 94vw); max-height:88vh; display:flex; flex-direction:column; background:#fff; border-radius:12px; box-shadow:0 20px 50px rgba(15,23,42,.3); z-index:2001; overflow:hidden; text-align:left; }
+    .cib-head { display:flex; justify-content:space-between; gap:12px; padding:16px 20px 10px; }
+    .cib-title { font-weight:700; font-size:1.05rem; color:#0f172a; }
+    .cib-sub { font-size:.84rem; color:#64748b; margin-top:2px; }
+    .cib-x { border:0; background:transparent; font-size:1.5rem; line-height:1; color:#64748b; cursor:pointer; }
+    .cib-tabs { display:flex; gap:4px; padding:0 20px; border-bottom:1px solid #e2e8f0; overflow-x:auto; flex-shrink:0; }
+    .cib-tab { border:0; background:transparent; padding:8px 10px; font-size:.86rem; color:#475569; border-bottom:2px solid transparent; white-space:nowrap; cursor:pointer; }
+    .cib-tab.is-on { color:#0369a1; border-bottom-color:#0369a1; font-weight:600; }
+    .cib-body { padding:14px 20px; overflow-y:auto; flex:1 1 auto; min-height:0; font-size:.88rem; color:#334155; }
+    .cib-p { margin:0 0 8px; }
+    .cib-copy { display:flex; gap:8px; align-items:center; margin-bottom:12px; }
+    .cib-copy code { flex:1; background:#f1f5f9; padding:6px 8px; border-radius:6px; word-break:break-all; }
+    .cib-steps { padding-left:20px; margin:0 0 10px; }
+    .cib-steps li { margin-bottom:6px; }
+    .cib-note { font-size:.8rem; color:#64748b; margin:0 0 8px; }
+    .cib-row { display:flex; gap:8px; align-items:center; }
+    .cib-sel { width:auto; }
+    .cib-pre { background:#0f172a; color:#e2e8f0; padding:10px 12px; border-radius:8px; font-size:.78rem; white-space:pre-wrap; word-break:break-all; margin:0 0 8px; }
+    .cib-ok { background:#dcfce7; color:#166534; padding:8px 10px; border-radius:8px; margin-bottom:10px; }
+    .cib-alert { background:#fef3c7; color:#92400e; padding:8px 10px; border-radius:8px; margin-top:8px; }
+    .cib-copied { color:#15803d; font-size:.8rem; margin-left:8px; }
+    .cib-foot { display:flex; justify-content:space-between; align-items:center; padding:10px 20px; border-top:1px solid #e2e8f0; background:#f8fafc; flex-shrink:0; }
+    .cib-link { font-size:.84rem; }
+</style>
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState>? AuthState { get; set; }
+
+    private static readonly (string Id, string Nombre)[] Clientes =
+    {
+        ("code", "Claude Code"),
+        ("desktop", "Claude Desktop"),
+        ("claudeweb", "Claude web y m\u00f3vil"),
+        ("chatgpt", "ChatGPT"),
+        ("antigravity", "Antigravity")
+    };
+
+    private bool _abierto;
+    private bool _cargado;
+    private bool _sinEntidad;
+    private bool _puedeConectar;
+    private bool _busy;
+    private bool _copiado;
+    private string _tab = "code";
+    private int _vigencia = 90;
+    private string? _error;
+    private Guid _actor;
+    private McpTokenEmitido? _emitido;
+
+    private string Url => McpClientesConfig.UrlServidor(Nav.BaseUri);
+
+    private static bool EsOAuth(string tab) => tab is "chatgpt" or "claudeweb";
+
+    private static string NombreCliente(string tab) => Clientes.First(c => c.Id == tab).Nombre;
+
+    private async Task Abrir()
+    {
+        if (!_cargado && AuthState is not null)
+        {
+            var st = await AuthState;
+            _actor = Guid.TryParse(st.User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var g) ? g : Guid.Empty;
+            _puedeConectar = PermisoMenu.Puede(st.User, McpTokenService.PermisoConectarIa);
+            _sinEntidad = Tenant.TenantId is null || _actor == Guid.Empty;
+            _cargado = true;
+        }
+        _abierto = true;
+    }
+
+    private void Cerrar() { _abierto = false; _emitido = null; _error = null; _copiado = false; }
+
+    private void Elegir(string id) { _tab = id; _emitido = null; _error = null; _copiado = false; }
+
+    private async Task GenerarAsync()
+    {
+        _busy = true; _error = null; _copiado = false;
+        try
+        {
+            var nombre = $"{NombreCliente(_tab)} {DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(-5)):dd/MM/yyyy HH:mm}";
+            _emitido = await Tokens.EmitirAsync(_actor, nombre, _vigencia == 0 ? null : _vigencia);
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+        finally { _busy = false; }
+    }
+
+    private async Task CopiarAsync(string texto)
+    {
+        try { await JS.InvokeVoidAsync("navigator.clipboard.writeText", texto); _copiado = true; }
+        catch (JSException) { _error = "No se pudo copiar; selecci\u00f3nalo y c\u00f3pialo a mano."; }
+    }
+}

@@ -1,0 +1,105 @@
+@page "/oauth/autorizar"
+@layout EmptyLayout
+@attribute [Authorize]
+@using System.Security.Claims
+@using Visal.Application.Mcp
+@using Visal.SuperAdmin.Components.Shared
+@using Visal.SuperAdmin.Mcp
+
+@* IMP-149: consentimiento OAuth del servidor MCP (ChatGPT y Claude web/movil). Pagina estatica (SSR); el formulario
+   va a POST /oauth/autorizar, que vuelve a validar todo y emite el codigo. *@
+
+<PageTitle>Autorizar conexion - Visal</PageTitle>
+
+<div class="oa-wrap">
+    <div class="oa-card">
+        <div class="oa-plug" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2v6"/><path d="M15 2v6"/><path d="M6 8h12v3a6 6 0 0 1-12 0z"/><path d="M12 17v5"/></svg>
+        </div>
+        @if (_cliente is null)
+        {
+            <h1 class="oa-title">Solicitud no valida</h1>
+            <p class="oa-sub">La aplicacion que te envio aqui no esta permitida o la solicitud esta incompleta. Solo se pueden conectar ChatGPT y Claude.</p>
+            <a class="btn btn-outline-secondary btn-sm" href="/">Ir a Visal</a>
+        }
+        else
+        {
+            <h1 class="oa-title">@_cliente quiere conectarse a Visal</h1>
+            <p class="oa-sub">Actuara como <strong>@_usuario</strong>, con los permisos de tu rol. Cada cambio queda auditado a tu nombre.</p>
+
+            @if (!_puedeConectar)
+            {
+                <div class="oa-alert">Tu rol no tiene el permiso <strong>Conectar IA</strong>. P&iacute;deselo al administrador de tu entidad.</div>
+            }
+            else
+            {
+                <ul class="oa-list">
+                    @if (_puedeFormularios) { <li><strong>Formularios:</strong> crear y editar (nunca borrar); cada guardado sube la versi&oacute;n.</li> }
+                    @if (_puedeSnapshots) { <li><strong>Snapshots de facturaci&oacute;n:</strong> editar solo los Vigentes.</li> }
+                    @if (!_puedeFormularios && !_puedeSnapshots) { <li>Tu rol no tiene Formularios ni Snapshots: la conexion no tendra herramientas.</li> }
+                </ul>
+                <p class="oa-note">La conexi&oacute;n dura @McpOAuth.VigenciaDias d&iacute;as. Puedes revocarla cuando quieras en <a href="/conectar-ia">Conectar IA</a>.</p>
+            }
+
+            <form method="post" action="/oauth/autorizar" class="oa-actions">
+                <AntiforgeryToken />
+                <input type="hidden" name="client_id" value="@client_id" />
+                <input type="hidden" name="redirect_uri" value="@redirect_uri" />
+                <input type="hidden" name="code_challenge" value="@code_challenge" />
+                <input type="hidden" name="state" value="@state" />
+                <button type="submit" name="decision" value="cancelar" class="btn btn-outline-secondary">Cancelar</button>
+                @if (_puedeConectar)
+                {
+                    <button type="submit" name="decision" value="autorizar" class="btn btn-primary">Autorizar</button>
+                }
+            </form>
+        }
+    </div>
+</div>
+
+<style>
+    .oa-wrap { min-height:100vh; display:flex; align-items:center; justify-content:center; background:#f1f5f9; padding:20px; }
+    .oa-card { width:min(460px, 100%); background:#fff; border-radius:14px; box-shadow:0 10px 30px rgba(15,23,42,.12); padding:28px 26px; text-align:center; }
+    .oa-plug { width:56px; height:56px; margin:0 auto 12px; border-radius:50%; background:#e0f2fe; color:#0369a1; display:flex; align-items:center; justify-content:center; }
+    .oa-plug svg { width:28px; height:28px; }
+    .oa-title:focus { outline:none; }
+    .oa-title { font-size:1.2rem; font-weight:700; color:#0f172a; margin:0 0 6px; }
+    .oa-sub { color:#475569; font-size:.92rem; margin:0 0 14px; }
+    .oa-list { text-align:left; font-size:.9rem; color:#334155; padding-left:18px; margin:0 0 10px; }
+    .oa-note { font-size:.82rem; color:#64748b; margin:0 0 16px; }
+    .oa-alert { background:#fef3c7; color:#92400e; border-radius:8px; padding:10px 12px; font-size:.88rem; margin-bottom:14px; text-align:left; }
+    .oa-actions { display:flex; gap:10px; justify-content:center; }
+</style>
+
+@code {
+    [CascadingParameter] public HttpContext? HttpContext { get; set; }
+
+    [SupplyParameterFromQuery] public string? response_type { get; set; }
+    [SupplyParameterFromQuery] public string? client_id { get; set; }
+    [SupplyParameterFromQuery] public string? redirect_uri { get; set; }
+    [SupplyParameterFromQuery] public string? code_challenge { get; set; }
+    [SupplyParameterFromQuery] public string? code_challenge_method { get; set; }
+    [SupplyParameterFromQuery] public string? state { get; set; }
+
+    private string? _cliente;
+    private string _usuario = "";
+    private bool _puedeConectar;
+    private bool _puedeFormularios;
+    private bool _puedeSnapshots;
+
+    protected override void OnInitialized()
+    {
+        var valido = response_type == "code"
+            && !string.IsNullOrWhiteSpace(client_id) && client_id.Length <= 200
+            && !string.IsNullOrWhiteSpace(code_challenge) && code_challenge.Length <= 200
+            && code_challenge_method == "S256"
+            && (state is null || state.Length <= 1000);
+        _cliente = valido ? McpOAuth.ClientePorRedirect(redirect_uri) : null;
+
+        var user = HttpContext?.User ?? new ClaimsPrincipal();
+        _usuario = user.Identity?.Name ?? "";
+        _puedeConectar = user.FindFirst("tenant_id") is not null && PermisoMenu.Puede(user, McpTokenService.PermisoConectarIa);
+        _puedeFormularios = PermisoMenu.Puede(user, "formularios");
+        _puedeSnapshots = PermisoMenu.Puede(user, "facturacion.snapshots");
+    }
+}

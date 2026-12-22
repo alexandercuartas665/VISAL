@@ -6,6 +6,7 @@
 @using Visal.Application.Common
 @using Visal.Application.Mcp
 @using Visal.SuperAdmin.Components.Shared
+@using Visal.SuperAdmin.Mcp
 @inject IMcpTokenService Tokens
 @inject ITenantContext Tenant
 @inject IJSRuntime JS
@@ -71,6 +72,9 @@ else
                 <h6 class="mt-3">Claude Desktop (claude_desktop_config.json)</h6>
                 <pre class="cia-pre">@ConfigDesktop(em.Token)</pre>
                 <button class="btn btn-outline-secondary btn-sm" @onclick="() => CopiarAsync(ConfigDesktop(em.Token))">Copiar configuracion</button>
+                <h6 class="mt-3">Antigravity (mcp_config.json)</h6>
+                <pre class="cia-pre">@McpClientesConfig.ConfigAntigravity(UrlServidor, em.Token)</pre>
+                <button class="btn btn-outline-secondary btn-sm" @onclick="() => CopiarAsync(McpClientesConfig.ConfigAntigravity(UrlServidor, em.Token))">Copiar configuracion</button>
                 <div class="mt-3"><button class="btn btn-primary btn-sm" @onclick="() => _emitido = null">Listo, ya lo guarde</button></div>
             </div>
         </div>
@@ -170,7 +174,7 @@ else
     private McpTokenEmitido? _emitido;
     private IReadOnlyList<McpTokenDto> _tokens = Array.Empty<McpTokenDto>();
 
-    private string UrlServidor => Nav.BaseUri.TrimEnd('/') + "/api/mcp";
+    private string UrlServidor => McpClientesConfig.UrlServidor(Nav.BaseUri);
 
     protected override async Task OnInitializedAsync()
     {
@@ -219,12 +223,9 @@ else
         catch (JSException) { _error = "No se pudo copiar; seleccionalo y copialo a mano."; }
     }
 
-    private string ComandoClaudeCode(string token)
-        => $"claude mcp add --transport http visal {UrlServidor} --header \"Authorization: Bearer {token}\"";
+    private string ComandoClaudeCode(string token) => McpClientesConfig.ComandoClaudeCode(UrlServidor, token);
 
-    private string ConfigDesktop(string token)
-        => "{\n  \"mcpServers\": {\n    \"visal\": {\n      \"command\": \"npx\",\n      \"args\": [\"-y\", \"mcp-remote\", \"" + UrlServidor
-           + "\", \"--header\", \"Authorization:Bearer " + token + "\"]\n    }\n  }\n}";
+    private string ConfigDesktop(string token) => McpClientesConfig.ConfigClaudeDesktop(UrlServidor, token);
 
     private static string F(DateTimeOffset d) => d.ToOffset(Bogota).ToString("dd/MM/yyyy HH:mm");
 }

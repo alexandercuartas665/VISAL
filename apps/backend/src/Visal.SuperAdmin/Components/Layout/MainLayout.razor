@@ -70,6 +70,8 @@
                             </div>
                         </div>
                     }
+                    @* IMP-149: conexion de clientes IA (Claude, ChatGPT, Antigravity) al servidor MCP. *@
+                    <Visal.SuperAdmin.Components.Shared.ConectarIaBoton @rendermode="@(new InteractiveServerRenderMode(prerender: false))" />
                     <span class="visal-user-chip">@(context.User.FindFirst("platform_role") is not null ? "Operador" : "Agencia") · <strong>@context.User.Identity?.Name</strong></span>
                     <form method="post" action="/auth/logout" class="m-0">
                         <button type="submit" class="btn btn-sm btn-outline-secondary">Salir</button>

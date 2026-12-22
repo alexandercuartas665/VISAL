@@ -452,4 +452,51 @@ public sealed class McpVisalTests
         Assert.False(bien.IsError, bien.Json);
         Assert.Equal(1, Json(bien).GetProperty("filas_cambiadas").GetInt32());
     }
+
+    // ------------------------------------------------------------------ IMP-149 OAuth
+
+    [Theory]
+    [InlineData("https://chatgpt.com/connector_platform_oauth_redirect", "ChatGPT")]
+    [InlineData("https://chat.openai.com/aip/x/oauth/callback", "ChatGPT")]
+    [InlineData("https://claude.ai/api/mcp/auth_callback", "Claude")]
+    [InlineData("https://claude.com/api/mcp/auth_callback", "Claude")]
+    [InlineData("http://chatgpt.com/cb", null)]
+    [InlineData("https://chatgpt.com.evil.com/cb", null)]
+    [InlineData("https://evil.com/chatgpt.com", null)]
+    [InlineData("https://user@claude.ai/cb", null)]
+    [InlineData("https://claude.ai:8443/cb", null)]
+    [InlineData("http://localhost:3000/cb", null)]
+    [InlineData("", null)]
+    public void Imp149_solo_retornos_https_de_ChatGPT_y_Claude(string uri, string? esperado)
+        => Assert.Equal(esperado, McpOAuth.ClientePorRedirect(uri));
+
+    [Fact]
+    public void Imp149_pkce_s256()
+    {
+        // Ejemplo del RFC 7636 (apendice B).
+        const string verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        const string challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+        Assert.True(McpOAuth.VerificarPkce(verifier, challenge));
+        Assert.False(McpOAuth.VerificarPkce(verifier + "x", challenge));
+        Assert.False(McpOAuth.VerificarPkce("corto", challenge));
+        Assert.False(McpOAuth.VerificarPkce(null, challenge));
+    }
+
+    [Fact]
+    public async Task Imp149_token_oauth_dura_90_dias_y_reemplaza_el_anterior_del_mismo_cliente()
+    {
+        var e = Nuevo(TenantA);
+        var (pu, _) = await SembrarUsuario(e, TenantA, TenantRole.Advisor, "conectar-ia", "formularios");
+        var manual = await e.Tokens.EmitirAsync(pu, "Claude de mi PC", null);
+
+        var primero = await e.Tokens.EmitirOAuthAsync(pu, McpOAuth.NombreToken("ChatGPT"));
+        var segundo = await e.Tokens.EmitirOAuthAsync(pu, McpOAuth.NombreToken("ChatGPT"));
+
+        Assert.Equal("ChatGPT (OAuth)", segundo.Info.Nombre);
+        Assert.NotNull(segundo.Info.ExpiraEn);
+        Assert.InRange((segundo.Info.ExpiraEn!.Value - DateTimeOffset.UtcNow).TotalDays, 89.9, 90.1);
+        Assert.Null(await e.Tokens.ResolverAsync(primero.Token));
+        Assert.NotNull(await e.Tokens.ResolverAsync(segundo.Token));
+        Assert.NotNull(await e.Tokens.ResolverAsync(manual.Token));
+    }
 }

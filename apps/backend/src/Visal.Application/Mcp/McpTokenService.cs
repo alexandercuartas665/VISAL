@@ -32,6 +32,12 @@ public interface IMcpTokenService
     /// <summary>Emite un token para el usuario actual. <paramref name="diasVigencia"/> null = sin vencimiento.</summary>
     Task<McpTokenEmitido> EmitirAsync(Guid platformUserId, string nombre, int? diasVigencia, CancellationToken ct = default);
 
+    /// <summary>
+    /// IMP-149: token emitido por OAuth (ChatGPT / Claude web). Vigencia fija de <see cref="McpOAuth.VigenciaDias"/> dias;
+    /// revoca antes los tokens activos del usuario con el mismo nombre (cada autorizacion reemplaza a la anterior).
+    /// </summary>
+    Task<McpTokenEmitido> EmitirOAuthAsync(Guid platformUserId, string nombre, CancellationToken ct = default);
+
     /// <summary>Revoca un token propio. False si no existe o no es del usuario.</summary>
     Task<bool> RevocarAsync(Guid platformUserId, Guid tokenId, CancellationToken ct = default);
 
@@ -97,6 +103,28 @@ public sealed class McpTokenService(IApplicationDbContextFactory dbFactory, ITen
         await db.SaveChangesAsync(ct);
         return new McpTokenEmitido(
             new McpTokenDto(entity.Id, entity.Nombre, entity.Prefijo, entity.CreatedAt, entity.ExpiraEn, null, null), token);
+    }
+
+    public async Task<McpTokenEmitido> EmitirOAuthAsync(Guid platformUserId, string nombre, CancellationToken ct = default)
+    {
+        using (var db = dbFactory.Create())
+        {
+            var tu = await UsuarioActualAsync(db, platformUserId, ct)
+                ?? throw new InvalidOperationException("No se encontro tu usuario en esta entidad.");
+            var ahora = DateTimeOffset.UtcNow;
+            var previos = await db.McpTokensPersonales
+                .Where(t => t.TenantUserId == tu.Id && t.Nombre == nombre && t.RevocadoEn == null && (t.ExpiraEn == null || t.ExpiraEn > ahora))
+                .ToListAsync(ct);
+            foreach (var t in previos)
+            {
+                t.RevocadoEn = ahora;
+                t.RevocadoPor = platformUserId;
+                audit.Write(db, platformUserId, "mcp.token.revocar", nameof(McpTokenPersonal), t.Id,
+                    previousValue: null, newValue: new { t.Nombre, t.Prefijo, motivo = "reemplazado por nueva autorizacion OAuth" }, tenantId: t.TenantId);
+            }
+            if (previos.Count > 0) { await db.SaveChangesAsync(ct); }
+        }
+        return await EmitirAsync(platformUserId, nombre, McpOAuth.VigenciaDias, ct);
     }
 
     public async Task<bool> RevocarAsync(Guid platformUserId, Guid tokenId, CancellationToken ct = default)

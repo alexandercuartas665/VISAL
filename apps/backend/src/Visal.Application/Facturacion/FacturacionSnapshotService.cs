@@ -5,6 +5,7 @@ using System.Text.Json;
 using ClosedXML.Excel;
 using Microsoft.EntityFrameworkCore;
 using Visal.Application.Common;
+using Visal.Domain.Common;
 using Visal.Domain.Entities;
 using Visal.Domain.Enums;
 
@@ -583,7 +584,7 @@ public sealed class FacturacionSnapshotService(
         var nuevo = new Dictionary<string, object?>(StringComparer.Ordinal);
         foreach (var kv in dict)
         {
-            nuevo[kv.Key] = kv.Key == columna ? valorLimpio : ExtraerValor(kv.Value);
+            nuevo[kv.Key] = kv.Key == columna ? ValorTipado(kv.Value, valorLimpio) : ExtraerValor(kv.Value);
         }
         // Si la columna no existia en la fila original, la agregamos ahora.
         if (!nuevo.ContainsKey(columna)) { nuevo[columna] = valorLimpio; }
@@ -713,7 +714,7 @@ public sealed class FacturacionSnapshotService(
             var nuevo = new Dictionary<string, object?>(StringComparer.Ordinal);
             foreach (var kv in dict)
             {
-                nuevo[kv.Key] = kv.Key == columna ? valorLimpio : ExtraerValor(kv.Value);
+                nuevo[kv.Key] = kv.Key == columna ? ValorTipado(kv.Value, valorLimpio) : ExtraerValor(kv.Value);
             }
             if (!nuevo.ContainsKey(columna)) { nuevo[columna] = valorLimpio; }
 
@@ -798,6 +799,183 @@ public sealed class FacturacionSnapshotService(
     /// una columna estructurada. Devuelve null si el filtro no lo trae o no es
     /// parseable — el snapshot se persiste con AseguradoraId NULL.
     /// </summary>
+    // ---------------------------------------------------------------------------------------------
+    // IMP-146: agregar / quitar filas (servidor MCP). Solo snapshots Vigentes; traza por fila.
+    // ---------------------------------------------------------------------------------------------
+
+    /// <summary>Columna "ficticia" de la traza para las filas agregadas / quitadas.</summary>
+    public const string ColumnaFilaAgregada = "(fila agregada)";
+    public const string ColumnaFilaQuitada = "(fila quitada)";
+
+    public async Task<AgregarFilasResultado> AgregarFilasDesdeHcAsync(
+        Guid snapshotId, IReadOnlyList<Guid> historiaClinicaIds, Guid actor, string motivo,
+        bool permitirDuplicadas = false, CancellationToken ct = default)
+    {
+        if (tenant.TenantId is not Guid tid) { throw new InvalidOperationException("Sin tenant activo."); }
+        if (string.IsNullOrWhiteSpace(motivo)) { throw new InvalidOperationException("El motivo es obligatorio."); }
+        var ids = historiaClinicaIds.Where(i => i != Guid.Empty).Distinct().ToList();
+        if (ids.Count == 0) { throw new InvalidOperationException("Indica al menos una historia clinica."); }
+        if (ids.Count > 200) { throw new InvalidOperationException("Maximo 200 historias por llamada."); }
+
+        using var db = dbFactory.Create();
+        var snap = await db.FacturacionSnapshots.FirstOrDefaultAsync(x => x.Id == snapshotId, ct)
+            ?? throw new InvalidOperationException("Snapshot no encontrado.");
+        if (snap.Estado != EstadoSnapshot.Vigente)
+        {
+            throw new InvalidOperationException($"Solo se pueden agregar filas a snapshots Vigentes. Estado actual: {snap.Estado}.");
+        }
+        var builder = builders.FirstOrDefault(b => b.TipoAplicable == snap.Tipo)
+            ?? throw new InvalidOperationException($"No hay builder registrado para el tipo {snap.Tipo}.");
+
+        // Filtros del snapshot reducidos a lo que define la fila (EPS y origen de los datos de contacto)
+        // + las HC puntuales. Sin periodo, sedes, contratos ni pacientes: la HC ya se eligio a mano.
+        var filtros = new Dictionary<string, object?>();
+        using (var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(snap.FiltrosJson) ? "{}" : snap.FiltrosJson))
+        {
+            foreach (var key in new[] { "aseguradoraIds", "aseguradoraId", "usarDatosPaciente" })
+            {
+                if (doc.RootElement.TryGetProperty(key, out var v)) { filtros[key] = v.Clone(); }
+            }
+        }
+        filtros["historiaClinicaIds"] = ids.Select(i => i.ToString()).ToList();
+        var filtrosJson = JsonSerializer.Serialize(filtros);
+
+        // HC ya presentes en el snapshot (columna "HC No.").
+        var existentes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!permitirDuplicadas)
+        {
+            var datos = await db.FacturacionSnapshotFilas.AsNoTracking()
+                .Where(f => f.SnapshotId == snapshotId).Select(f => f.DatosJson).ToListAsync(ct);
+            foreach (var d in datos)
+            {
+                if (LeerTexto(d, "HC N\u00b0") is string hcExistente) { existentes.Add(hcExistente); }
+            }
+        }
+
+        var maxNumero = await db.FacturacionSnapshotFilas.Where(f => f.SnapshotId == snapshotId)
+            .Select(f => (int?)f.NumeroFila).MaxAsync(ct) ?? 0;
+        var agregadas = new List<FilaAgregadaDto>();
+        var omitidas = new List<string>();
+        var hcConFila = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var motivoLimpio = Truncate(motivo.Trim(), 1000);
+
+        await foreach (var fila in builder.ConstruirAsync(filtrosJson, ct).WithCancellation(ct))
+        {
+            var hc = fila.TryGetValue("HC N\u00b0", out var hv) ? hv?.ToString() : null;
+            if (hc is not null) { hcConFila.Add(hc); }
+            if (hc is not null && existentes.Contains(hc))
+            {
+                omitidas.Add($"{hc}: ya tiene fila en el snapshot (usa permitir_duplicadas si de verdad va dos veces).");
+                continue;
+            }
+            maxNumero++;
+            var nueva = new FacturacionSnapshotFila
+            {
+                TenantId = tid,
+                SnapshotId = snapshotId,
+                NumeroFila = maxNumero,
+                DatosJson = JsonSerializer.Serialize(fila, JsonOpts),
+                CreatedBy = actor
+            };
+            db.FacturacionSnapshotFilas.Add(nueva);
+            var asig = fila.TryGetValue("C\u00f3d. Asignaci\u00f3n", out var av) ? av?.ToString() : null;
+            db.FacturacionSnapshotFilaCambios.Add(new FacturacionSnapshotFilaCambio
+            {
+                TenantId = tid,
+                SnapshotId = snapshotId,
+                FilaId = nueva.Id,
+                NumeroFila = nueva.NumeroFila,
+                ColumnaOriginal = ColumnaFilaAgregada,
+                ValorAntes = null,
+                ValorDespues = Truncate($"{hc} {asig}".Trim(), 4000),
+                ActorUserId = actor,
+                Motivo = motivoLimpio,
+                CreatedBy = actor
+            });
+            agregadas.Add(new FilaAgregadaDto(nueva.Id, nueva.NumeroFila, hc, asig,
+                fila.TryGetValue("Descripci\u00f3n del procedimiento (Factura)", out var sv) ? sv?.ToString() : null,
+                fila.TryGetValue("Valor Total", out var vt) ? vt : null));
+        }
+
+        // HC pedidas que no produjeron ninguna fila: el builder las descarto por las reglas del snapshot.
+        var pedidas = await db.HistoriasClinicas.AsNoTracking()
+            .Where(h => ids.Contains(h.Id)).Select(h => new { h.Id, h.Consecutivo, h.Estado }).ToListAsync(ct);
+        foreach (var id in ids)
+        {
+            var h = pedidas.FirstOrDefault(x => x.Id == id);
+            if (h is null) { omitidas.Add($"{id}: la historia no existe en esta entidad."); continue; }
+            var codigo = CodigoPublico.Hc(h.Consecutivo);
+            if (hcConFila.Contains(codigo)) { continue; }
+            omitidas.Add(h.Estado != HistoriaClinicaEstado.Cerrada
+                ? $"{codigo}: la historia no esta cerrada."
+                : $"{codigo}: no entra con las reglas del snapshot (otra EPS o contrato, sede que exige revision aprobada, o sin contrato resoluble).");
+        }
+
+        if (agregadas.Count > 0)
+        {
+            snap.TotalFilas += agregadas.Count;
+            snap.UpdatedBy = actor;
+            await db.SaveChangesAsync(ct);
+        }
+        return new AgregarFilasResultado(agregadas, omitidas);
+    }
+
+    public async Task<string> QuitarFilaAsync(Guid snapshotId, Guid filaId, Guid actor, string motivo, CancellationToken ct = default)
+    {
+        if (tenant.TenantId is not Guid tid) { throw new InvalidOperationException("Sin tenant activo."); }
+        if (string.IsNullOrWhiteSpace(motivo) || motivo.Trim().Length < 10)
+        {
+            throw new InvalidOperationException("El motivo es obligatorio (minimo 10 caracteres).");
+        }
+        using var db = dbFactory.Create();
+        var snap = await db.FacturacionSnapshots.FirstOrDefaultAsync(x => x.Id == snapshotId, ct)
+            ?? throw new InvalidOperationException("Snapshot no encontrado.");
+        if (snap.Estado != EstadoSnapshot.Vigente)
+        {
+            throw new InvalidOperationException($"Solo se pueden quitar filas de snapshots Vigentes. Estado actual: {snap.Estado}.");
+        }
+        var fila = await db.FacturacionSnapshotFilas.FirstOrDefaultAsync(x => x.Id == filaId && x.SnapshotId == snapshotId, ct)
+            ?? throw new InvalidOperationException("Fila no encontrada en el snapshot.");
+
+        db.FacturacionSnapshotFilaCambios.Add(new FacturacionSnapshotFilaCambio
+        {
+            TenantId = tid,
+            SnapshotId = snapshotId,
+            FilaId = fila.Id,
+            NumeroFila = fila.NumeroFila,
+            ColumnaOriginal = ColumnaFilaQuitada,
+            ValorAntes = Truncate(fila.DatosJson, 4000),
+            ValorDespues = null,
+            ActorUserId = actor,
+            Motivo = Truncate(motivo.Trim(), 1000),
+            CreatedBy = actor
+        });
+        db.FacturacionSnapshotFilas.Remove(fila);
+        snap.TotalFilas = Math.Max(0, snap.TotalFilas - 1);
+        snap.UpdatedBy = actor;
+        await db.SaveChangesAsync(ct);
+        return fila.DatosJson;
+    }
+
+    /// <summary>IMP-146: si la celda era numerica y el valor nuevo es un numero (punto decimal, sin separador de
+    /// miles), se guarda como numero para no romper totales ni el Excel. Si no, se guarda como texto (como antes).</summary>
+    private static object? ValorTipado(JsonElement antes, string? limpio)
+        => limpio is not null && antes.ValueKind == JsonValueKind.Number
+           && decimal.TryParse(limpio, System.Globalization.NumberStyles.AllowDecimalPoint | System.Globalization.NumberStyles.AllowLeadingSign,
+               System.Globalization.CultureInfo.InvariantCulture, out var d)
+            ? d
+            : limpio;
+
+    private static string? LeerTexto(string datosJson, string columna)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(datosJson);
+            return doc.RootElement.TryGetProperty(columna, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+        }
+        catch (JsonException) { return null; }
+    }
+
     private static Guid? ExtraerAseguradoraIdDeFiltros(string? filtrosJson)
     {
         if (string.IsNullOrWhiteSpace(filtrosJson)) { return null; }

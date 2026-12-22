@@ -1161,7 +1161,8 @@ public sealed class FormDefinitionService : IFormDefinitionService
 
     public async Task<CopiarSeccionesResultDto?> CopiarSeccionesAsync(
         Guid destinoId, Guid origenId, IReadOnlyList<string> seccionIds,
-        Guid actorUserId, CancellationToken cancellationToken = default)
+        Guid actorUserId, CancellationToken cancellationToken = default,
+        string? nuevaVersion = null)
     {
         if (seccionIds.Count == 0) { throw new InvalidOperationException("Debes seleccionar al menos una seccion para copiar."); }
 
@@ -1252,6 +1253,8 @@ public sealed class FormDefinitionService : IFormDefinitionService
 
         destino.SchemaJson = destinoSchema.ToJson();
         destino.PrefillRoutesJson = destinoRutas.Routes.Count == 0 ? null : destinoRutas.ToJson();
+        // IMP-146: el servidor MCP sube la version en el MISMO guardado (una sola copia de la version anterior).
+        if (!string.IsNullOrWhiteSpace(nuevaVersion)) { destino.Version = nuevaVersion.Trim(); }
         _audit.Write(db, actorUserId, "form-definition.copiar-secciones", nameof(FormDefinition), destino.Id,
             previousValue: new { destino = destino.Codigo, origen = origen.Codigo },
             newValue: new { seccionesCopiadas = seccionesEncontradas.Count, camposCopiados, rutasCopiadas, rutasOmitidas },

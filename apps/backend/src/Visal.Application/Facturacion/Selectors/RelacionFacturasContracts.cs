@@ -30,7 +30,11 @@ public sealed record RelacionFacturasFiltros(
     // ContratoIds, no aplica el gate de revision por sede, no excluye folios y no arma la linea
     // de cabecera de paquete (una fila por HC). Las HC sin contrato resoluble salen con
     // Contrato/Aseguradora null. Default false => comportamiento del Snapshot sin cambios.
-    bool ModoAtenciones = false);
+    bool ModoAtenciones = false,
+    // IMP-146: agregar filas a un snapshot existente desde HC puntuales (servidor MCP). Con alguna HC el
+    // selector trae SOLO esas HC (cerradas), sin mirar el periodo; el resto de reglas del snapshot (EPS,
+    // contrato, gate de revision, paquetes) se aplican igual. Vacio/null => comportamiento sin cambios.
+    IReadOnlyList<Guid>? HistoriaClinicaIds = null);
 
 /// <summary>
 /// "Hecho facturable" resuelto por el selector — todo lo que el builder de

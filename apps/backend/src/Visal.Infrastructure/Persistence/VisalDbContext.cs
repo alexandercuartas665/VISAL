@@ -90,6 +90,7 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
     public DbSet<GoogleAuthConfig> GoogleAuthConfigs => Set<GoogleAuthConfig>();
     public DbSet<TenantApiConfig> TenantApiConfigs => Set<TenantApiConfig>();
     public DbSet<BitacoraIaApiConfig> BitacoraIaApiConfigs => Set<BitacoraIaApiConfig>();
+    public DbSet<McpTokenPersonal> McpTokensPersonales => Set<McpTokenPersonal>();
     public DbSet<TenantFormWebhookConfig> TenantFormWebhookConfigs => Set<TenantFormWebhookConfig>();
     public DbSet<FormWebhookEvent> FormWebhookEvents => Set<FormWebhookEvent>();
     public DbSet<PasswordResetToken> PasswordResetTokens => Set<PasswordResetToken>();
@@ -520,6 +521,17 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
             b.Property(x => x.ApiKeyHash).HasMaxLength(80);
             b.HasIndex(x => x.ApiKeyHash);
             b.HasIndex(x => x.TenantId).IsUnique();
+        });
+
+        // IMP-146: tokens personales del servidor MCP. Busqueda por hash (unica lectura cross-tenant).
+        modelBuilder.Entity<McpTokenPersonal>(b =>
+        {
+            b.ToTable("mcp_tokens_personales");
+            b.Property(x => x.Nombre).HasMaxLength(80).IsRequired();
+            b.Property(x => x.TokenHash).HasMaxLength(80).IsRequired();
+            b.Property(x => x.Prefijo).HasMaxLength(16).IsRequired();
+            b.HasIndex(x => x.TokenHash).IsUnique();
+            b.HasIndex(x => new { x.TenantId, x.TenantUserId });
         });
 
         modelBuilder.Entity<TenantFormWebhookConfig>(b =>

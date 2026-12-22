@@ -402,11 +402,23 @@ public sealed class SnapshotRelacionFacturasBuilder(
             && (udp.ValueKind == JsonValueKind.True
                 || (udp.ValueKind == JsonValueKind.String && bool.TryParse(udp.GetString(), out var b) && b));
 
+        // IMP-146: HC puntuales para agregar filas a un snapshot existente (servidor MCP). Ausente => sin cambio.
+        List<Guid>? hcIds = null;
+        if (root.TryGetProperty("historiaClinicaIds", out var hce) && hce.ValueKind == JsonValueKind.Array)
+        {
+            hcIds = new List<Guid>();
+            foreach (var e in hce.EnumerateArray())
+            {
+                if (e.ValueKind == JsonValueKind.String && Guid.TryParse(e.GetString(), out var g)) { hcIds.Add(g); }
+            }
+        }
+
         // Un filtro por aseguradora, compartiendo el resto de parametros. El selector
         // intersecta la lista blanca de contratos con los de CADA EPS, asi que pasar la
         // union de contratos marcados es correcto (cada EPS solo ve los suyos).
         return asegIds
-            .Select(a => new RelacionFacturasFiltros(a, sedes, fechaIni, fechaFin, pacienteQueriesFinal, usarDatosPaciente, contratos))
+            .Select(a => new RelacionFacturasFiltros(a, sedes, fechaIni, fechaFin, pacienteQueriesFinal, usarDatosPaciente, contratos,
+                HistoriaClinicaIds: hcIds))
             .ToList();
     }
 }

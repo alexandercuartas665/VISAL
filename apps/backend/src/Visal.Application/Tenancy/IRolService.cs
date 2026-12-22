@@ -129,6 +129,9 @@ public static class ModuloCatalogo
         // IMP-72: bitacora del auditor IA (que reviso, intentos, hallazgos, contexto). Contiene datos
         // clinicos. Owner/Admin lo tienen implicito; la llave de la API solo la generan ellos.
         new(PermisosUsuario.BitacoraIa, "Bitacora del auditor IA", "Infraestructura & IA"),
+        // IMP-146: generar el token personal con el que una IA externa usa el servidor MCP de VISAL (/api/mcp).
+        // Lo que la IA puede hacer despues lo deciden los demas permisos del rol (formularios, facturacion.snapshots).
+        new("conectar-ia", "Conectar IA (token personal del servidor MCP)", "Infraestructura & IA"),
         new("automatizaciones", "Automatizaciones", "Infraestructura & IA"),
         new("metricas", "Metricas", "Infraestructura & IA"),
         // Capa 20 Ola 1 (doc 3 seccion 22): centro de operaciones + tab Auditoria de lectura. Owner/Admin y SuperAdmin

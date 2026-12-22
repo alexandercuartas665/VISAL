@@ -103,11 +103,19 @@ public sealed class RelacionFacturasSelector(IApplicationDbContextFactory dbFact
         var bogota = TimeSpan.FromHours(-5);
         var inicio = new DateTimeOffset(filtros.FechaInicio.ToDateTime(TimeOnly.MinValue), bogota).ToUniversalTime();
         var fin = new DateTimeOffset(filtros.FechaFin.AddDays(1).ToDateTime(TimeOnly.MinValue), bogota).ToUniversalTime();
-        var hcs = await db.HistoriasClinicas.AsNoTracking()
-            .Where(h => h.Estado == HistoriaClinicaEstado.Cerrada
-                     && h.FechaCierre != null
-                     && (h.FechaAtencion ?? h.FechaCierre) >= inicio
-                     && (h.FechaAtencion ?? h.FechaCierre) < fin)
+        // IMP-146: con HC puntuales (agregar fila desde el MCP) se traen solo esas HC cerradas, sin periodo.
+        var hcsQuery = db.HistoriasClinicas.AsNoTracking()
+            .Where(h => h.Estado == HistoriaClinicaEstado.Cerrada && h.FechaCierre != null);
+        if (filtros.HistoriaClinicaIds is { Count: > 0 } hcPuntuales)
+        {
+            hcsQuery = hcsQuery.Where(h => hcPuntuales.Contains(h.Id));
+        }
+        else
+        {
+            hcsQuery = hcsQuery.Where(h => (h.FechaAtencion ?? h.FechaCierre) >= inicio
+                                        && (h.FechaAtencion ?? h.FechaCierre) < fin);
+        }
+        var hcs = await hcsQuery
             .OrderBy(h => h.FechaAtencion ?? h.FechaCierre)
             .ToListAsync(ct);
         if (hcs.Count == 0) { return Array.Empty<RelacionFacturasHecho>(); }

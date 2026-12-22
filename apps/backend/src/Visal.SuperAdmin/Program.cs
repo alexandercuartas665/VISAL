@@ -674,6 +674,9 @@ app.MapPost("/auth/logout", async (HttpContext http) =>
     return Results.Redirect("/login");
 }).DisableAntiforgery();
 
+// IMP-146: servidor MCP de VISAL (token personal "Conectar IA"; Formularios y Snapshots).
+Visal.SuperAdmin.Mcp.McpVisalEndpoints.MapMcpVisalEndpoints(app);
+
 // API publica de ingestion de leads por agencia. Auth por API key (header X-Api-Key) que resuelve
 // el tenant. Permite crear un lead y llenar cualquier campo del embudo desde sistemas externos.
 app.MapPost("/api/public/leads", async (

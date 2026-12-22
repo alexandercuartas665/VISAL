@@ -113,7 +113,8 @@ public interface IFormDefinitionService
     /// </summary>
     Task<CopiarSeccionesResultDto?> CopiarSeccionesAsync(
         Guid destinoId, Guid origenId, IReadOnlyList<string> seccionIds,
-        Guid actorUserId, CancellationToken cancellationToken = default);
+        Guid actorUserId, CancellationToken cancellationToken = default,
+        string? nuevaVersion = null);
 
     /// <summary>Listado ligero para el selector "Copiar desde otro formulario":
     /// codigo + nombre + tipo. No incluye el schema para que el request sea liviano.</summary>

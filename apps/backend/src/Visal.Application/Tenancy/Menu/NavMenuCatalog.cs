@@ -98,6 +98,8 @@ public static class NavMenuCatalog
         new("metricas", "Metricas", "metricas", "grafico", "metricas", "Infraestructura & IA"),
         new("ai-usage", "Auditoria uso IA", "admin/ai-usage", "medidor", "admin.ai-usage", "Infraestructura & IA"),
         new("bitacora-ia", "Bitacora auditor IA", "revision/bitacora-ia", "check-doc", "revision.bitacora-ia", "Infraestructura & IA"),
+        // IMP-146: tokens personales del servidor MCP (Formularios y Snapshots por IA).
+        new("conectar-ia", "Conectar IA", "conectar-ia", "robot", "conectar-ia", "Infraestructura & IA"),
         new("cfg-voz", "Voz IA (llamadas)", "config/voz-ia", "telefono", "cfg-voz", "Infraestructura & IA"),
         // Capa 20 Ola 1 (IMP-13 parcial): centro de operaciones de la plataforma clinica (/admin/plataforma).
         new("plataforma", "Centro de operaciones", "admin/plataforma", "escudo", "plataforma", "Infraestructura & IA"),

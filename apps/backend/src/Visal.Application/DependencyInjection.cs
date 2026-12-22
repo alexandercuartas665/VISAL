@@ -282,6 +282,9 @@ public static class DependencyInjection
         services.AddScoped<Revision.Ia.IPreRevisionIaService, Revision.Ia.PreRevisionIaService>();
         // IMP-72: bitacora del auditor IA (modulo + API de solo lectura).
         services.AddScoped<Revision.Bitacora.IBitacoraIaService, Revision.Bitacora.BitacoraIaService>();
+        // IMP-146: servidor MCP de VISAL (tokens personales + herramientas de Formularios y Snapshots).
+        services.AddScoped<Mcp.IMcpTokenService, Mcp.McpTokenService>();
+        services.AddScoped<Mcp.IVisalMcpToolset, Mcp.VisalMcpToolset>();
         // Metricas del dashboard Kanban de /ordenes (Ola 7 RC7a).
         services.AddScoped<Revision.IRevisionDashboardService, Revision.RevisionDashboardService>();
         // Notificador WA al profesional cuando su HC es rechazada (Ola 8 RC8c).

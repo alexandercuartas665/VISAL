@@ -276,7 +276,29 @@ public interface IFacturacionSnapshotService
     /// </summary>
     Task<IReadOnlyList<PacienteSnapshotDto>> ListarPacientesSnapshotAsync(
         Guid snapshotId, CancellationToken ct = default);
+
+    /// <summary>
+    /// IMP-146 (servidor MCP): agrega al snapshot Vigente las filas de las HC indicadas, armadas con el MISMO
+    /// builder y las mismas reglas del snapshot (EPS del snapshot, contrato, gate de revision, paquetes), sin
+    /// mirar el periodo. Por defecto omite las HC que ya tienen fila (columna "HC No."). Cada fila agregada
+    /// deja traza en facturacion_snapshot_fila_cambios. No toca la HC ni la asignacion.
+    /// </summary>
+    Task<AgregarFilasResultado> AgregarFilasDesdeHcAsync(
+        Guid snapshotId, IReadOnlyList<Guid> historiaClinicaIds, Guid actor, string motivo,
+        bool permitirDuplicadas = false, CancellationToken ct = default);
+
+    /// <summary>
+    /// IMP-146 (servidor MCP): quita una fila de un snapshot Vigente. Exige motivo. La traza guarda la fila
+    /// completa como valor anterior (recortada a 4000 caracteres; la copia completa va en la auditoria).
+    /// </summary>
+    Task<string> QuitarFilaAsync(Guid snapshotId, Guid filaId, Guid actor, string motivo, CancellationToken ct = default);
 }
+
+/// <summary>IMP-146: fila agregada a un snapshot desde una HC.</summary>
+public sealed record FilaAgregadaDto(Guid FilaId, int NumeroFila, string? Hc, string? CodAsignacion, string? Servicio, object? ValorTotal);
+
+/// <summary>IMP-146: resultado de agregar filas desde HC (las omitidas llevan la razon en texto).</summary>
+public sealed record AgregarFilasResultado(IReadOnlyList<FilaAgregadaDto> Agregadas, IReadOnlyList<string> Omitidas);
 
 /// <summary>
 /// Archivo binario producto de un export. La capa de presentacion lo devuelve al cliente

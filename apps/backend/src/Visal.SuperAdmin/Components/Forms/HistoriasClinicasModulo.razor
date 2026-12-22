@@ -1221,6 +1221,11 @@
     .aud-time { text-align:right; font-size:11px; color:#64748b; padding:0 22px 14px; }
     .aud-ok-wrap { text-align:center; padding:30px 22px; }
     .aud-ok-obs { text-align:left; margin-top:14px; }
+    .aud-modal > .aud-ok-wrap { flex:1 1 auto; min-height:0; overflow-y:auto; }
+    .aud-modal > .aud-foot { flex-shrink:0; }
+    .aud-foot-ok { justify-content:space-between; align-items:flex-start; }
+    .aud-foot-fb { flex:1; min-width:0; }
+    .aud-foot-fb .aud-fb { margin-top:0; padding-top:0; border-top:0; }
     .aud-ok-check { width:64px; height:64px; margin:0 auto 12px; border-radius:50%; background:#16a34a; color:#fff;
                     font-size:34px; display:flex; align-items:center; justify-content:center; animation:aud-pop .45s ease-out; }
     @@keyframes aud-pop { 0% { transform:scale(.3); opacity:0; } 80% { transform:scale(1.1); } 100% { transform:scale(1); opacity:1; } }
@@ -1352,14 +1357,15 @@
                         </ul>
                     </div>
                 }
-                @AudFeedback
             </div>
-            @if (_audCerradaOk)
-            {
-                <div class="aud-foot">
+            @* IMP-147: pie fijo (la valoracion y "Listo" siempre a la vista aunque la nota y las observaciones sean largas). *@
+            <div class="aud-foot aud-foot-ok">
+                <div class="aud-foot-fb">@AudFeedback</div>
+                @if (_audCerradaOk)
+                {
                     <button class="btn btn-primary btn-sm" @onclick="CerrarModalAuditoriaAsync">Listo</button>
-                </div>
-            }
+                }
+            </div>
         }
         else if (_audFase == "rechazada" && _audRes is not null)
         {

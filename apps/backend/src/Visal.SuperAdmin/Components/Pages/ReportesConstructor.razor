@@ -343,6 +343,14 @@ else
                                 </div>
                             }
 
+                            @if (ReporteServiciosPrestados.Es(hoja.EntidadKey))
+                            {
+                                <div class="rc-hint">
+                                    Una fila por tipo de historia (historias, evoluciones y notas) y una columna por mes. Cada historia cerrada cuenta como un servicio prestado.
+                                    Solo se filtra por fecha de atenci&oacute;n y sede; de las columnas solo se usan los t&iacute;tulos. Sin filtro de fecha sale el a&ntilde;o en curso.
+                                </div>
+                            }
+
                             @if (hoja.Modo == "Detalle")
                             {
                                 <div class="rc-block">
@@ -1053,7 +1061,8 @@ else
         string.Equals(entidadKey, ReporteAtenciones.EntidadKey, StringComparison.OrdinalIgnoreCase);
 
     // Conjuntos virtuales (no salen del generador SQL): solo admiten Detalle.
-    private static bool SoloDetalle(string? entidadKey) => EsAtenciones(entidadKey) || ReporteMorbilidad.Es(entidadKey);
+    private static bool SoloDetalle(string? entidadKey) =>
+        EsAtenciones(entidadKey) || ReporteMorbilidad.Es(entidadKey) || ReporteServiciosPrestados.Es(entidadKey);
 
     private static void ToggleCol(List<ColSel> lista, string reff)
     {

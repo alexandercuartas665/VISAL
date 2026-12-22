@@ -70,10 +70,10 @@ public static class CensoBlueprint
     // Codigo del FormDefinition de la escala Barthel (destino de la relacion de formularios).
     private const string CodigoBarthel = "PP-FO-46";
 
-    // Hoja "Base de Pacientes": mapea 1:1 las 36 columnas del Excel canonico (A..AJ). El Excel la
+    // Hoja "Base de Pacientes": mapea las columnas del Excel canonico, menos C "Mes Ingreso" y F
+    // "Contrato" (quitadas por decision del usuario 2026-12-22). El Excel la
     // divide en 3 pestanas por region (Valle/Cauca/Popayan); aqui es UNA sola hoja filtrable por la
     // Sede (y su Departamento operativo) via el parametro de ejecucion. Columnas derivadas/denormalizadas:
-    //  - C Mes Ingreso = ano-mes de Fecha Ingreso (derivado, hora local, sin columna nueva).
     //  - Q Puntaje Barthel = BarthelTotal (denormalizado desde la escala PP-FO-46 al cerrarla).
     //  - V Medicamento Controlado = nombre del catalogo "Med Contratado" (SI/NO) de la admision.
     //  - AC Nombre Familiar Responsable = ContactoEmergencia (contacto principal del paciente).
@@ -85,10 +85,8 @@ public static class CensoBlueprint
             [
                 new("numero_documento", "ID"),                   // A
                 new("fecha_ingreso", "Fecha Ingreso"),           // B
-                new("mes_ingreso", "Mes Ingreso"),               // C (derivado)
                 new("fecha_egreso", "Fecha De Egreso"),          // D
                 new("estado", "Estado Paciente"),                // E
-                new("contrato_principal", "Contrato"),           // F
                 new("ips_comenta.nombre", "IPS que comenta"),    // F2 (cruce a aseguradora)
                 new("clasif_paciente.nombre", "Clasificacion"),  // G
                 new("condicion", "Condicion"),                   // H
@@ -147,7 +145,8 @@ public static class CensoBlueprint
 
     // Hoja "Ingreso de Pacientes": sale del HISTORICO de referencias (una fila por evento = una
     // referencia + su ingreso), no de la ficha del paciente (que solo guarda la copia del vigente).
-    // Mapea 1:1 las columnas del Excel canonico (A..AB). Rutas de cruce:
+    // Mapea las columnas del Excel canonico (B..AB; la A "Mes" se quito por decision del usuario
+    // 2026-12-22). Rutas de cruce:
     //  - referencia: fechas, partes de hora/minuto (hora local), Mins (SLA), IPS que comenta y el
     //    Contrato DEL EVENTO (cruce "contrato" = aseguradora con la que llego esa referencia).
     //  - ingreso (cruce inverso 1:1, el ingreso guarda ReferenciaId): Ingreso SI/NO, motivo de no
@@ -160,7 +159,6 @@ public static class CensoBlueprint
         ReporteHojaDef.Detalle("Ingreso de Pacientes", "referencia_paciente",
             columnas:
             [
-                new("mes_comentan", "Mes"),                       // A
                 new("sla_minutos", "Mins"),                       // B
                 new("fecha_comentan", "Fecha Comentan Paciente"), // C
                 new("comentan_hora", "Comentan (24 H)"),         // D

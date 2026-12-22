@@ -219,24 +219,27 @@ public sealed class CensoBlueprintTests
     [Fact]
     public void La_columna_contrato_sale_del_contrato_principal_de_la_lista_no_del_escalar_en_desuso()
     {
-        var req = CensoBlueprint.Crear();
-        var gen = Generador();
-
-        // "Base de Pacientes" ya NO lee la columna escalar contrato_principal (en desuso / nula): trae
+        // El campo contrato_principal de paciente NO lee la columna escalar (en desuso / nula): trae
         // el codigo del contrato principal (orden=1) via subconsulta a paciente_contratos ->
         // contratos_aseguradora, acotada por tenant. ("Ingreso de Pacientes" muestra el contrato DEL
         // EVENTO de cada referencia: ver La_hoja_de_ingreso_sale_del_historico_de_referencias.)
-        foreach (var nombre in new[] { "Base de Pacientes" })
-        {
-            var hoja = req.Hojas.Single(h => h.Nombre == nombre);
-            var sql = gen.Generar(hoja).Sql;
-            Assert.Contains("paciente_contratos", sql);
-            Assert.Contains("contratos_aseguradora", sql);
-            Assert.Contains("codigo_contrato", sql);      // codigo del contrato (ContratoAseguradora)
-            Assert.Contains("LIMIT 1", sql);              // un solo contrato por fila (no multiplica)
-            // Ya no lee el escalar en desuso Paciente.ContratoPrincipal.
-            Assert.DoesNotContain("contrato_principal", sql);
-        }
+        var hoja = ReporteHojaDef.Detalle("Contratos", "paciente", [new("contrato_principal", "Contrato")], []);
+        var sql = Generador().Generar(hoja).Sql;
+        Assert.Contains("paciente_contratos", sql);
+        Assert.Contains("contratos_aseguradora", sql);
+        Assert.Contains("codigo_contrato", sql);      // codigo del contrato (ContratoAseguradora)
+        Assert.Contains("LIMIT 1", sql);              // un solo contrato por fila (no multiplica)
+        // Ya no lee el escalar en desuso Paciente.ContratoPrincipal.
+        Assert.DoesNotContain("contrato_principal", sql);
+    }
+
+    [Fact]
+    public void Base_de_pacientes_no_lleva_mes_de_ingreso_ni_contrato()
+    {
+        var hoja = CensoBlueprint.Crear().Hojas.Single(h => h.Nombre == "Base de Pacientes");
+        Assert.Equal(["numero_documento", "fecha_ingreso", "fecha_egreso", "estado", "ips_comenta.nombre"],
+            hoja.Columnas.Take(5).Select(c => c.CampoRef));
+        Assert.DoesNotContain(hoja.Columnas, c => c.CampoRef is "mes_ingreso" or "contrato_principal");
     }
 
     [Fact]
@@ -247,6 +250,8 @@ public sealed class CensoBlueprintTests
         // acotado por tenant y el contrato es el del evento (contrato_aseguradora_id), no el de la ficha.
         var hoja = CensoBlueprint.Crear().Hojas.Single(h => h.Nombre == "Ingreso de Pacientes");
         Assert.Equal("referencia_paciente", hoja.EntidadKey);
+        Assert.Equal("sla_minutos", hoja.Columnas[0].CampoRef); // la hoja arranca en Mins: sin la columna "Mes"
+        Assert.DoesNotContain(hoja.Columnas, c => c.CampoRef == "mes_comentan");
         var sql = Generador().Generar(hoja).Sql;
 
         Assert.Contains("FROM \"paciente_referencias\" AS t0", sql);

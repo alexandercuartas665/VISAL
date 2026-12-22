@@ -157,6 +157,7 @@ public sealed class ReportePlantillaPlataformaService(
         ("censo-2026", CensoBlueprint.Crear),
         ("atenciones-hc-cerradas", AtencionesBlueprint.Crear),
         ("indice-morbilidad", MorbilidadBlueprint.Crear),
+        ("servicios-prestados-historia", ServiciosPrestadosBlueprint.Crear),
     ];
 
     public IReadOnlyList<PlantillaPlataformaDto> Catalogo() =>

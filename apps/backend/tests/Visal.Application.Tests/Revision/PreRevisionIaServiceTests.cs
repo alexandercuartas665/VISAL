@@ -1142,6 +1142,99 @@ public sealed class PreRevisionIaServiceTests
 
     // ---- Fakes ----
 
+    // ---- IMP-147: campo y tipo de error por hallazgo ----
+
+    private const string SchemaCampos =
+        "{\"children\":[{\"id\":\"s1\",\"type\":\"section\",\"label\":\"Datos\",\"children\":["
+        + "{\"id\":\"c1\",\"type\":\"field\",\"fieldType\":\"textarea\",\"name\":\"evolucion\",\"label\":\"Evoluci\u00f3n\"},"
+        + "{\"id\":\"c2\",\"type\":\"field\",\"fieldType\":\"textarea\",\"name\":\"plan\",\"label\":\"Plan de manejo\"}]}]}";
+
+    private const string BodyConCampos = """
+        {"resultado":"Rechazado","confianza":0.8,"nota":"Hay problemas.",
+         "hallazgos":[
+           {"campos":["EVOLUCION","Plan de manejo"],"tipo":"contradiccion","texto":"La evolucion contradice el plan."},
+           {"campos":["Campo inventado"],"tipo":"Copia de otra atenci\u00f3n","texto":"Texto copiado de la HC-000001."},
+           {"campos":[],"tipo":"verificado","texto":"Verificado sin hallazgo: la fecha coincide."}],
+         "observaciones":[{"campos":["plan"],"tipo":"redaccion","texto":"El plan es poco claro."}],
+         "sugerencias":[]}
+        """;
+
+    private static async Task SetSchemaAsync(Fixture fx, string schemaJson)
+    {
+        using var db = new VisalDbContext(fx.Opts, new FakeTenantContext { TenantId = TenantA, UserId = Actor });
+        var hc = await db.HistoriasClinicas.SingleAsync(h => h.Id == fx.HcId);
+        var form = await db.FormDefinitions.SingleAsync(f => f.Id == hc.FormDefinitionId);
+        form.SchemaJson = schemaJson;
+        await db.SaveChangesAsync();
+    }
+
+    [Fact]
+    public async Task Imp147_hallazgos_con_campo_y_tipo_se_validan_contra_el_formato_y_se_guardan_por_campo()
+    {
+        var fx = await BuildAsync(TenantA, OkResponse(BodyConCampos), crearRevision: false, estadoHc: HistoriaClinicaEstado.Abierta);
+        await SetSchemaAsync(fx, SchemaCampos);
+        await SetValoresAsync(fx, "{\"evolucion\":\"x\",\"plan\":\"y\"}");
+
+        var a = await fx.Svc.AuditarHcAsync(fx.HcId, null, default, OpcionesAuditoriaIa.Cierre);
+        Assert.True(a.Ok, a.Error);
+        Assert.Contains("\"campos\"", fx.AiClient.LastSystemPrompt);
+        // Los textos siguen igual para los lectores de siempre (sin la validacion positiva).
+        Assert.Equal(["La evolucion contradice el plan.", "Texto copiado de la HC-000001."], a.Hallazgos);
+        Assert.Equal(["El plan es poco claro."], a.Observaciones);
+
+        Assert.Equal(3, a.Detalle.Count);
+        Assert.Equal(["Evoluci\u00f3n", "Plan de manejo"], a.Detalle[0].Campos);
+        Assert.Equal(TiposErrorIa.Contradiccion, a.Detalle[0].Tipo);
+        Assert.Empty(a.Detalle[1].Campos);                                 // etiqueta inventada: no se muestra
+        Assert.Equal(["Campo inventado"], a.Detalle[1].CamposNoReconocidos);
+        Assert.Equal(TiposErrorIa.Copia, a.Detalle[1].Tipo);
+        Assert.True(a.Detalle[2].EsObservacion);
+        Assert.Equal(["Plan de manejo"], a.Detalle[2].Campos);              // citado por nombre interno
+
+        var logId = await fx.Svc.GuardarLogIntentoCierreAsync(a);
+        Assert.NotNull(logId);
+        var filas = await fx.Db.RevisionHallazgosIa.AsNoTracking().OrderBy(f => f.EsObservacion).ThenBy(f => f.Orden).ThenBy(f => f.CampoEtiqueta).ToListAsync();
+        Assert.Equal(4, filas.Count);
+        Assert.All(filas, f => Assert.Equal(logId, f.RevisionAgenteLogId));
+        Assert.Equal(("Evoluci\u00f3n", "evolucion", 1), (filas[0].CampoEtiqueta, filas[0].CampoNombre, filas[0].Orden));
+        Assert.Equal(("Plan de manejo", "plan", 1), (filas[1].CampoEtiqueta, filas[1].CampoNombre, filas[1].Orden));
+        Assert.Equal((CamposFormato.SinCampo, "Campo inventado", 2), (filas[2].CampoEtiqueta, filas[2].CampoCitado, filas[2].Orden));
+        Assert.True(filas[3].EsObservacion);
+        Assert.Equal("Rechazado", filas[0].Resultado);
+        Assert.Equal("Cierre", filas[0].Origen);
+
+        // Sin cambios: se reutiliza el concepto y trae el mismo detalle (desde la tabla), sin filas nuevas.
+        var a2 = await fx.Svc.AuditarHcAsync(fx.HcId, null, default, OpcionesAuditoriaIa.Cierre);
+        Assert.NotNull(a2.ReutilizadaDe);
+        Assert.Equal(a.Detalle.Select(d => (d.Texto, string.Join("|", d.Campos), d.Tipo, d.EsObservacion)),
+            a2.Detalle.Select(d => (d.Texto, string.Join("|", d.Campos), d.Tipo, d.EsObservacion)));
+        Assert.Equal(4, await fx.Db.RevisionHallazgosIa.CountAsync());
+    }
+
+    [Fact]
+    public void Imp147_respuesta_vieja_de_solo_textos_sigue_funcionando()
+    {
+        var d = PreRevisionIaService.ParsearDetalle("""{"resultado":"Rechazado","confianza":0.7,"nota":"n","hallazgos":["Falta el plan."],"observaciones":["Observacion: letra pequena."]}""");
+        Assert.Equal(2, d.Count);
+        Assert.Equal(("Falta el plan.", 0, TiposErrorIa.Otro, false), (d[0].Texto, d[0].Campos.Count, d[0].Tipo, d[0].EsObservacion));
+        Assert.True(d[1].EsObservacion);
+        var (h, o) = PreRevisionIaService.ParsearHallazgos("""{"resultado":"Rechazado","hallazgos":[{"campo":"Plan","tipo":"vacio","texto":"Falta el plan."}]}""");
+        Assert.Equal(["Falta el plan."], h);
+        Assert.Empty(o);
+    }
+
+    [Theory]
+    [InlineData("copia", TiposErrorIa.Copia)]
+    [InlineData("Copia de otra atenci\u00f3n", TiposErrorIa.Copia)]
+    [InlineData("VALOR_IMPOSIBLE", TiposErrorIa.ValorImposible)]
+    [InlineData("Fechas y horas", TiposErrorIa.Fechas)]
+    [InlineData("diagnostico vs manejo", TiposErrorIa.DiagnosticoManejo)]
+    [InlineData("incongruencia", TiposErrorIa.Contradiccion)]
+    [InlineData("dato faltante", TiposErrorIa.Vacio)]
+    [InlineData("", TiposErrorIa.Otro)]
+    [InlineData("cualquier cosa", TiposErrorIa.Otro)]
+    public void Imp147_tipo_de_error_se_normaliza(string entrada, string esperado) => Assert.Equal(esperado, TiposErrorIa.Normalizar(entrada));
+
     private sealed class FakeAiClient : IAiProviderClient
     {
         private readonly AiChatResult _respuesta;

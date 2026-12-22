@@ -57,6 +57,8 @@ public sealed record RevisionAgenteLogDto(
 {
     /// <summary>IMP-73: observaciones menores (no impiden aprobar), separadas de los hallazgos.</summary>
     public IReadOnlyList<string> Observaciones { get; init; } = Array.Empty<string>();
+    /// <summary>IMP-147: hallazgos y observaciones con campo y tipo (solo corridas desde IMP-147).</summary>
+    public IReadOnlyList<Visal.Application.Revision.Ia.HallazgoIaDetalle> Detalle { get; init; } = Array.Empty<Visal.Application.Revision.Ia.HallazgoIaDetalle>();
 }
 
 /// <summary>Comando para abrir el ciclo. Si ya existe una revision viva para la HC, la devuelve.</summary>

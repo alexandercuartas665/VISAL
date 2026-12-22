@@ -1,0 +1,23 @@
+@* IMP-147: antepone a un hallazgo del auditor IA el campo del formato (en negrita) y la etiqueta del
+   tipo de error. Busca el detalle por texto; si la corrida es anterior a IMP-147 no pinta nada. *@
+@using Visal.Application.Revision.Ia
+@if (_d is not null)
+{
+    @if (_d.Campos.Count > 0)
+    {
+        <b class="hia-campo">@string.Join(", ", _d.Campos)</b>
+    }
+    <span class="hia-tipo hia-@_d.Tipo">@_d.TipoEtiqueta</span>
+    <span class="hia-sep">&mdash;</span>
+}
+
+@code {
+    [Parameter] public IReadOnlyList<HallazgoIaDetalle>? Detalle { get; set; }
+    [Parameter] public string? Texto { get; set; }
+    [Parameter] public bool EsObservacion { get; set; }
+
+    private HallazgoIaDetalle? _d;
+
+    protected override void OnParametersSet()
+        => _d = Detalle?.FirstOrDefault(x => x.EsObservacion == EsObservacion && x.Texto == Texto);
+}

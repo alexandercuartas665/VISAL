@@ -10,7 +10,7 @@ using Visal.Domain.Enums;
 namespace Visal.Application.Revision.Bitacora;
 
 /// <summary>IMP-72. Ver <see cref="IBitacoraIaService"/>.</summary>
-public sealed class BitacoraIaService : IBitacoraIaService
+public sealed partial class BitacoraIaService : IBitacoraIaService
 {
     private static readonly TimeSpan Bogota = TimeSpan.FromHours(-5);
     /// <summary>Tope de historias que se analizan para el filtro "solo con alertas" y el KPI.</summary>
@@ -128,7 +128,18 @@ public sealed class BitacoraIaService : IBitacoraIaService
         var logs = await Proyectar(q.OrderByDescending(l => l.CreatedAt).ThenByDescending(l => l.Id)
             .Skip((page - 1) * size).Take(size)).ToListAsync(ct);
         var usuarios = await NombresUsuariosAsync(db, logs, ct);
-        return new BitacoraPagina<BitacoraCorridaDto>(logs.Select(l => ToDto(l, usuarios)).ToList(), total, page, size);
+        var items = await ConDetalleAsync(db, tenantId, logs.Select(l => ToDto(l, usuarios)).ToList(), ct);
+        return new BitacoraPagina<BitacoraCorridaDto>(items, total, page, size);
+    }
+
+    /// <summary>IMP-147: agrega a cada corrida sus hallazgos con campo y tipo (si los tiene).</summary>
+    private static async Task<IReadOnlyList<BitacoraCorridaDto>> ConDetalleAsync(IApplicationDbContext db, Guid tenantId,
+        IReadOnlyList<BitacoraCorridaDto> corridas, CancellationToken ct)
+    {
+        var det = await HallazgosIaDetalleStore.PorLogsAsync(
+            db.RevisionHallazgosIa.IgnoreQueryFilters().Where(f => f.TenantId == tenantId),
+            corridas.Select(c => c.Id).ToList(), ct);
+        return corridas.Select(c => det.TryGetValue(c.Id, out var d) ? c with { Detalle = d } : c).ToList();
     }
 
     public async Task<BitacoraHcDetalleDto?> DetalleHistoriaAsync(Guid tenantId, string hcRef, CancellationToken ct = default)
@@ -138,7 +149,7 @@ public sealed class BitacoraIaService : IBitacoraIaService
         if (hcId is null) { return null; }
         var datos = await CargarHistoriasAsync(db, tenantId, [hcId.Value], ct);
         if (!datos.TryGetValue(hcId.Value, out var d)) { return null; }
-        return new BitacoraHcDetalleDto(d.Fila, d.Corridas, d.Analisis);
+        return new BitacoraHcDetalleDto(d.Fila, await ConDetalleAsync(db, tenantId, d.Corridas, ct), d.Analisis);
     }
 
     public async Task<BitacoraCorridaCompletaDto?> CorridaAsync(Guid tenantId, Guid logId, CancellationToken ct = default)
@@ -153,7 +164,7 @@ public sealed class BitacoraIaService : IBitacoraIaService
         var usuarios = await NombresUsuariosAsync(db, [lite], ct);
         var consecutivo = await db.HistoriasClinicas.IgnoreQueryFilters().AsNoTracking()
             .Where(h => h.Id == l.HistoriaClinicaId).Select(h => (long?)h.Consecutivo).FirstOrDefaultAsync(ct);
-        return new BitacoraCorridaCompletaDto(ToDto(lite, usuarios),
+        return new BitacoraCorridaCompletaDto((await ConDetalleAsync(db, tenantId, [ToDto(lite, usuarios)], ct))[0],
             consecutivo is long c ? CodigoPublico.Hc(c) : "",
             l.Proveedor, l.SystemPrompt, l.ContextoEnviado, l.CamposLegiblesJson, l.ToolsJson, l.RespuestaCruda);
     }

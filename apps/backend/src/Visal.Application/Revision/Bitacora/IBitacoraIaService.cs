@@ -80,6 +80,8 @@ public sealed record BitacoraCorridaDto(
 {
     /// <summary>IMP-73: observaciones menores (no impiden aprobar); no entran al analisis.</summary>
     public IReadOnlyList<string> Observaciones { get; init; } = [];
+    /// <summary>IMP-147: hallazgos y observaciones con campo y tipo (solo corridas desde IMP-147).</summary>
+    public IReadOnlyList<HallazgoIaDetalle> Detalle { get; init; } = [];
 }
 
 public sealed record BitacoraHcDetalleDto(
@@ -129,4 +131,33 @@ public interface IBitacoraIaService
     /// <summary>Resuelve el tenant por la llave (habilitada), actualiza LastUsedAt y deja la consulta
     /// en auditoria (endpoint + parametros, sin datos). Null = llave invalida o apagada.</summary>
     Task<Guid?> ResolverLlaveAsync(string apiKey, string endpoint, string? query, CancellationToken ct = default);
+
+    /// <summary>IMP-147: ranking de campos con mas hallazgos del auditor IA, por formato.</summary>
+    Task<ErroresPorCampoDto> ErroresPorCampoAsync(Guid tenantId, ErroresCampoFiltro filtro, CancellationToken ct = default);
+
+    /// <summary>IMP-147: hallazgos de un campo de un formato (para ver las historias).</summary>
+    Task<BitacoraPagina<ErrorCampoHallazgoDto>> HallazgosDeCampoAsync(Guid tenantId, ErroresCampoFiltro filtro,
+        Guid formDefinitionId, string campo, int page, int size, CancellationToken ct = default);
 }
+
+/// <summary>IMP-147: filtros de "Errores por campo". Fechas en hora de Colombia (dia completo).</summary>
+public sealed record ErroresCampoFiltro(
+    DateOnly? Desde = null,
+    DateOnly? Hasta = null,
+    Guid? FormDefinitionId = null,
+    bool IncluirObservaciones = false);
+
+/// <summary>IMP-147: un campo del ranking. <see cref="Hallazgos"/> = hallazgos que lo nombran;
+/// <see cref="Porcentaje"/> = sobre los hallazgos del formato (un hallazgo con dos campos cuenta en ambos).</summary>
+public sealed record ErrorCampoDto(string Campo, int Hallazgos, decimal Porcentaje, int Historias, string TipoPrincipal);
+
+public sealed record ErroresFormatoDto(Guid FormDefinitionId, string Codigo, string Nombre,
+    int Hallazgos, int Historias, IReadOnlyList<ErrorCampoDto> Campos);
+
+/// <summary>IMP-147: resultado del ranking. <see cref="DatosDesde"/> = primera corrida con campo (el
+/// historico anterior a IMP-147 no se clasifico).</summary>
+public sealed record ErroresPorCampoDto(IReadOnlyList<ErroresFormatoDto> Formatos, int TotalHallazgos, DateTimeOffset? DatosDesde);
+
+/// <summary>IMP-147: un hallazgo de un campo (fila del detalle).</summary>
+public sealed record ErrorCampoHallazgoDto(Guid LogId, Guid HistoriaClinicaId, string Hc, DateTimeOffset En,
+    string? Profesional, string? Resultado, string? Origen, bool EsObservacion, string Tipo, string Texto);

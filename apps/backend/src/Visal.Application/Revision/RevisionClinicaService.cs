@@ -128,6 +128,8 @@ public sealed class RevisionClinicaService : IRevisionClinicaService
             .OrderByDescending(x => x.CreatedAt)
             .ThenByDescending(x => x.Id)
             .ToListAsync(ct);
+        var detalle = await Visal.Application.Revision.Ia.HallazgosIaDetalleStore.PorLogsAsync(
+            db.RevisionHallazgosIa, logs.Select(l => l.Id).ToList(), ct);
         return logs.Select(l => new RevisionAgenteLogDto(
             l.Id, l.CreatedAt, l.AgenteCodigo, l.Proveedor, l.Modelo, l.Ok, l.Error,
             l.Resultado, l.Confianza, l.TokensIn, l.TokensOut,
@@ -137,6 +139,7 @@ public sealed class RevisionClinicaService : IRevisionClinicaService
             l.FeedbackUtil, l.FeedbackComentario, l.FeedbackEn, l.RevisionClinicaId is null)
         {
             Observaciones = Visal.Application.Revision.Ia.HallazgosIa.Separar(l.HallazgosJson).Observaciones,
+            Detalle = detalle.TryGetValue(l.Id, out var dl) ? dl : Array.Empty<Visal.Application.Revision.Ia.HallazgoIaDetalle>(),
         })
             .ToList();
     }

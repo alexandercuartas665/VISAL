@@ -114,6 +114,7 @@ public interface IApplicationDbContext : System.IDisposable, System.IAsyncDispos
     DbSet<AutorizacionConcepto> AutorizacionConceptos { get; }
     DbSet<AutorizacionSolicitud> AutorizacionSolicitudes { get; }
     DbSet<RevisionAgenteLog> RevisionAgenteLogs { get; }
+    DbSet<RevisionHallazgoIa> RevisionHallazgosIa { get; }
     DbSet<TenantUserTipoCoordinado> TenantUserTiposCoordinados { get; }
     DbSet<FirmaPacienteRequest> FirmaPacienteRequests { get; }
     DbSet<TipologiaArchivo> TipologiaArchivos { get; }

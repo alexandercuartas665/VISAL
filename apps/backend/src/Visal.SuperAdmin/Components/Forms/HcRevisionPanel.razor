@@ -197,7 +197,7 @@ else
                             <ul class="rev-log-hall-list">
                                 @foreach (var h in log.Hallazgos)
                                 {
-                                    <li>@h</li>
+                                    <li><HallazgoIaCampo Detalle="log.Detalle" Texto="@h" />@h</li>
                                 }
                             </ul>
                         </div>
@@ -209,7 +209,7 @@ else
                             <ul class="rev-log-hall-list">
                                 @foreach (var ob in log.Observaciones)
                                 {
-                                    <li>@ob</li>
+                                    <li><HallazgoIaCampo Detalle="log.Detalle" Texto="@ob" EsObservacion="true" />@ob</li>
                                 }
                             </ul>
                         </div>

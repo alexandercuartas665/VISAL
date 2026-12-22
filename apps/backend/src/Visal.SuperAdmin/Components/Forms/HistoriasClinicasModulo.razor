@@ -1384,14 +1384,14 @@
                 {
                     <div class="aud-sec">Hallazgos</div>
                     <ol class="aud-hall">
-                        @foreach (var hz in _audRes.Hallazgos) { <li>@hz</li> }
+                        @foreach (var hz in _audRes.Hallazgos) { <li><HallazgoIaCampo Detalle="_audRes.Detalle" Texto="@hz" />@hz</li> }
                     </ol>
                 }
                 @if (_audRes.Observaciones.Count > 0)
                 {
                     <div class="aud-sec aud-sec-obs">Observaciones <span>(no impiden el cierre)</span></div>
                     <ul class="aud-obs">
-                        @foreach (var ob in _audRes.Observaciones) { <li>@ob</li> }
+                        @foreach (var ob in _audRes.Observaciones) { <li><HallazgoIaCampo Detalle="_audRes.Detalle" Texto="@ob" EsObservacion="true" />@ob</li> }
                     </ul>
                 }
                 @if (_audRes.Sugerencias.Count > 0)

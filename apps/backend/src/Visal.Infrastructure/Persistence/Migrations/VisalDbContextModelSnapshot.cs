@@ -13587,6 +13587,113 @@ namespace Visal.Infrastructure.Persistence.Migrations
                     b.ToTable("revision_clinica_eventos", (string)null);
                 });
 
+            modelBuilder.Entity("Visal.Domain.Entities.RevisionHallazgoIa", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("CampoCitado")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)")
+                        .HasColumnName("campo_citado");
+
+                    b.Property<string>("CampoEtiqueta")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)")
+                        .HasColumnName("campo_etiqueta");
+
+                    b.Property<string>("CampoNombre")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("campo_nombre");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by");
+
+                    b.Property<bool>("EsObservacion")
+                        .HasColumnType("boolean")
+                        .HasColumnName("es_observacion");
+
+                    b.Property<Guid>("FormDefinitionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("form_definition_id");
+
+                    b.Property<Guid>("HistoriaClinicaId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("historia_clinica_id");
+
+                    b.Property<int>("Orden")
+                        .HasColumnType("integer")
+                        .HasColumnName("orden");
+
+                    b.Property<string>("Origen")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("origen");
+
+                    b.Property<Guid?>("ProfesionalId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("profesional_id");
+
+                    b.Property<string>("Resultado")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("resultado");
+
+                    b.Property<Guid>("RevisionAgenteLogId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("revision_agente_log_id");
+
+                    b.Property<Guid?>("SucursalId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("sucursal_id");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<string>("Texto")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("texto");
+
+                    b.Property<string>("Tipo")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("tipo");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<Guid?>("UpdatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("updated_by");
+
+                    b.HasKey("Id")
+                        .HasName("pk_revision_hallazgos_ia");
+
+                    b.HasIndex("RevisionAgenteLogId")
+                        .HasDatabaseName("ix_revision_hallazgos_ia_revision_agente_log_id");
+
+                    b.HasIndex("TenantId", "CreatedAt")
+                        .HasDatabaseName("ix_revision_hallazgos_ia_tenant_id_created_at");
+
+                    b.HasIndex("TenantId", "FormDefinitionId", "CreatedAt")
+                        .HasDatabaseName("ix_revision_hallazgos_ia_tenant_id_form_definition_id_created_");
+
+                    b.ToTable("revision_hallazgos_ia", (string)null);
+                });
+
             modelBuilder.Entity("Visal.Domain.Entities.RevisionPolicy", b =>
                 {
                     b.Property<Guid>("Id")

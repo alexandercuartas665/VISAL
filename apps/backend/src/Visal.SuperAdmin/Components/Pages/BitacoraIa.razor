@@ -34,13 +34,14 @@ else
     <div class="az-tabs">
         <button class="az-tab @(_tab == "hc" ? "az-tab-on" : "")" @onclick="@(() => _tab = "hc")">Historias</button>
         <button class="az-tab @(_tab == "prof" ? "az-tab-on" : "")" @onclick="@(() => _tab = "prof")">Por profesional</button>
+        <button class="az-tab @(_tab == "campo" ? "az-tab-on" : "")" @onclick="AbrirErroresAsync">Errores por campo</button>
         @if (_esAdmin)
         {
             <button class="az-tab @(_tab == "api" ? "az-tab-on" : "")" @onclick="AbrirApiAsync">Conexion API</button>
         }
     </div>
 
-    @if (_tab != "api")
+    @if (_tab != "api" && _tab != "campo")
     {
         <div class="bia-filtros">
             <div><label>Desde</label><input type="date" class="form-control form-control-sm" @bind="_fDesde" /></div>
@@ -171,6 +172,89 @@ else
             </div>
         </div>
     }
+    else if (_tab == "campo")
+    {
+        @* IMP-147: campos del formulario con mas hallazgos del auditor IA. *@
+        <div class="bia-filtros">
+            <div><label>Desde</label><input type="date" class="form-control form-control-sm" @bind="_eDesde" /></div>
+            <div><label>Hasta</label><input type="date" class="form-control form-control-sm" @bind="_eHasta" /></div>
+            <div><label>Buscar formato</label><input class="form-control form-control-sm" @bind="_eBuscar" @bind:event="oninput" placeholder="codigo o nombre" /></div>
+            <div class="bia-chks">
+                <label class="az-chk"><input type="checkbox" @bind="_eObs" /> Incluir observaciones (no impiden aprobar)</label>
+            </div>
+            <div class="bia-acc">
+                <button class="btn btn-primary btn-sm" @onclick="CargarErroresAsync" disabled="@_eCargando">Aplicar</button>
+            </div>
+        </div>
+        @if (_error is not null) { <div class="ase-alert">@_error</div> }
+        <div class="bia-sm text-muted mb-2">
+            Cada hallazgo cuenta en el campo (o campos) que el auditor nombr&oacute;. El porcentaje es sobre los hallazgos del formato;
+            un hallazgo con dos campos cuenta en ambos.
+            @if (_errores?.DatosDesde is DateTimeOffset dd) { <span>Hay datos desde el @dd.ToOffset(Bogota).ToString("yyyy-MM-dd HH:mm") (antes el auditor no reportaba el campo).</span> }
+            else { <span>A&uacute;n no hay revisiones con campo: se llenan desde que el auditor empez&oacute; a reportarlo.</span> }
+        </div>
+        @if (_eCargando) { <div class="text-muted">Cargando...</div> }
+        else if (_errores is null || _errores.Formatos.Count == 0) { <div class="text-muted">Sin hallazgos con estos filtros.</div> }
+        else
+        {
+            @foreach (var fm in FormatosVisibles)
+            {
+                var todos = _eTodos.Contains(fm.FormDefinitionId);
+                <div class="ase-card mb-3">
+                    <div class="ase-card-body bia-tablewrap">
+                        <div class="bia-ef-h">
+                            <div><b>@fm.Codigo</b> <span class="text-muted">@fm.Nombre</span></div>
+                            <div class="bia-sm">@fm.Hallazgos.ToString("N0") hallazgos en @fm.Historias.ToString("N0") historias</div>
+                        </div>
+                        <table class="table table-sm bia-table">
+                            <thead><tr><th>Campo</th><th class="text-end">Hallazgos</th><th class="text-end">% del formato</th><th class="text-end">Historias</th><th>Tipo m&aacute;s com&uacute;n</th></tr></thead>
+                            <tbody>
+                                @foreach (var c in todos ? fm.Campos : fm.Campos.Take(10))
+                                {
+                                    var sel = _campoSel is { } cs && cs.Form == fm.FormDefinitionId && cs.Campo == c.Campo;
+                                    <tr class="bia-row @(sel ? "bia-row-sel" : "")" @onclick="() => AbrirCampoAsync(fm.FormDefinitionId, c.Campo)">
+                                        <td><b>@c.Campo</b></td>
+                                        <td class="text-end">@c.Hallazgos.ToString("N0")</td>
+                                        <td class="text-end"><span class="bia-bar"><span style="width:@(Math.Min(100m, c.Porcentaje).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture))%"></span></span> @c.Porcentaje.ToString("0.#")%</td>
+                                        <td class="text-end">@c.Historias.ToString("N0")</td>
+                                        <td>@c.TipoPrincipal</td>
+                                    </tr>
+                                    @if (sel)
+                                    {
+                                        <tr><td colspan="5" class="bia-ef-det">
+                                            @if (_campoPag is null) { <div class="text-muted">Cargando...</div> }
+                                            else
+                                            {
+                                                <ul class="bia-hall">
+                                                    @foreach (var hz in _campoPag.Items)
+                                                    {
+                                                        <li>
+                                                            <button class="btn btn-link btn-sm p-0 mono-s" @onclick:stopPropagation="true" @onclick="() => AbrirDetalleAsync(hz.HistoriaClinicaId)">@hz.Hc</button>
+                                                            <span class="bia-sub">@F(hz.En) &middot; @(hz.Profesional ?? "-") &middot; @(hz.Resultado ?? "-")@(hz.EsObservacion ? " \u00b7 observaci\u00f3n" : "")</span>
+                                                            <div><b>@hz.Tipo</b> &mdash; @hz.Texto</div>
+                                                        </li>
+                                                    }
+                                                </ul>
+                                                <div class="bia-pag">
+                                                    <span>@_campoPag.Total.ToString("N0") hallazgos - p&aacute;gina @_campoPag.Page de @Math.Max(1, (int)Math.Ceiling(_campoPag.Total / (double)CampoPageSize))</span>
+                                                    <button class="btn btn-outline-secondary btn-sm" disabled="@(_campoPag.Page <= 1)" @onclick:stopPropagation="true" @onclick="() => PaginaCampoAsync(-1)">Anterior</button>
+                                                    <button class="btn btn-outline-secondary btn-sm" disabled="@(_campoPag.Page * CampoPageSize >= _campoPag.Total)" @onclick:stopPropagation="true" @onclick="() => PaginaCampoAsync(1)">Siguiente</button>
+                                                </div>
+                                            }
+                                        </td></tr>
+                                    }
+                                }
+                            </tbody>
+                        </table>
+                        @if (fm.Campos.Count > 10)
+                        {
+                            <button class="btn btn-link btn-sm p-0" @onclick="() => AlternarTodos(fm.FormDefinitionId)">@(todos ? "Ver solo los 10 primeros" : $"Ver los {fm.Campos.Count} campos")</button>
+                        }
+                    </div>
+                </div>
+            }
+        }
+    }
     else if (_tab == "api")
     {
         <div class="ase-card">
@@ -286,7 +370,7 @@ else
                                         var esInsiste = h.Alerta == BitacoraIaAnalisis.AlertaRepiteTrasCorregir;
                                         <li class="@(h.Alerta is null ? "" : esInsiste ? "al-gris" : "al")">
                                             <span class="bia-est @h.Estado.ToLowerInvariant()">@h.Estado</span>
-                                            @h.Texto
+                                            <HallazgoIaCampo Detalle="c.Detalle" Texto="@h.Texto" />@h.Texto
                                             @if (h.Alerta is not null) { <div class="bia-al-t @(esInsiste ? "gris" : "")">&#9888; @BitacoraIaAnalisis.TextoAlerta(h.Alerta)@(h.CamposMencionados.Count > 0 ? " (" + string.Join(", ", h.CamposMencionados) + ")" : "")</div> }
                                             @if (h.HallazgoAnterior is not null && h.Estado == "Repetido") { <div class="bia-sm text-muted">Antes: @h.HallazgoAnterior</div> }
                                         </li>
@@ -298,7 +382,7 @@ else
                         {
                             <div class="bia-sec">
                                 <div class="bia-sec-t">Observaciones (@c.Observaciones.Count) &mdash; no impiden aprobar</div>
-                                <ul class="bia-hall res">@foreach (var ob in c.Observaciones) { <li>@ob</li> }</ul>
+                                <ul class="bia-hall res">@foreach (var ob in c.Observaciones) { <li><HallazgoIaCampo Detalle="c.Detalle" Texto="@ob" EsObservacion="true" />@ob</li> }</ul>
                             </div>
                         }
                         @if (a is { HallazgosResueltos.Count: > 0 })
@@ -418,6 +502,11 @@ else
     .cie-modal-h h3 { margin: 0; font-size: 16px; font-weight: 700; color: #0f172a; }
     .cie-modal-close { background: none; border: none; font-size: 22px; line-height: 1; cursor: pointer; color: #64748b; }
     .cie-modal-body { padding: 18px; overflow: auto; }
+    .bia-ef-h { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+    .bia-ef-det { background: #f8fafc; }
+    .bia-row-sel { background: #eff6ff; }
+    .bia-bar { display: inline-block; width: 60px; height: 6px; background: #e2e8f0; border-radius: 3px; vertical-align: middle; margin-right: 4px; overflow: hidden; }
+    .bia-bar span { display: block; height: 100%; background: #2563eb; border-radius: 3px; }
     @@media (max-width: 700px) { .bia-diff-g { grid-template-columns: 1fr; } .bia-filtros > div { min-width: 45%; } }
 </style>
 
@@ -457,6 +546,71 @@ else
     private BitacoraApiConfigDto? _api;
     private bool _verLlave;
     private bool _copiado;
+
+    // IMP-147: Errores por campo
+    private const int CampoPageSize = 20;
+    private DateTime? _eDesde;
+    private DateTime? _eHasta;
+    private bool _eObs;
+    private string? _eBuscar;
+    private bool _eCargando;
+    private ErroresPorCampoDto? _errores;
+    private readonly HashSet<Guid> _eTodos = new();
+    private (Guid Form, string Campo)? _campoSel;
+    private BitacoraPagina<ErrorCampoHallazgoDto>? _campoPag;
+
+    private IEnumerable<ErroresFormatoDto> FormatosVisibles => (_errores?.Formatos ?? [])
+        .Where(f => string.IsNullOrWhiteSpace(_eBuscar)
+            || f.Codigo.Contains(_eBuscar.Trim(), StringComparison.OrdinalIgnoreCase)
+            || f.Nombre.Contains(_eBuscar.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    private ErroresCampoFiltro FiltroErrores() => new(
+        _eDesde is { } d ? DateOnly.FromDateTime(d) : null,
+        _eHasta is { } h ? DateOnly.FromDateTime(h) : null,
+        null, _eObs);
+
+    private async Task AbrirErroresAsync()
+    {
+        _tab = "campo";
+        if (_errores is not null) { return; }
+        var hoy = DateTime.UtcNow.Add(Bogota).Date;
+        _eDesde ??= hoy.AddDays(-29);
+        _eHasta ??= hoy;
+        await CargarErroresAsync();
+    }
+
+    private async Task CargarErroresAsync()
+    {
+        _eCargando = true;
+        _error = null;
+        _campoSel = null;
+        _campoPag = null;
+        try { _errores = await Svc.ErroresPorCampoAsync(_tenantId, FiltroErrores()); }
+        catch (Exception ex) { _error = "No se pudo cargar la estadistica: " + ex.Message; }
+        finally { _eCargando = false; }
+    }
+
+    private void AlternarTodos(Guid formId)
+    {
+        if (!_eTodos.Remove(formId)) { _eTodos.Add(formId); }
+    }
+
+    private async Task AbrirCampoAsync(Guid formId, string campo)
+    {
+        if (_campoSel is { } cs && cs.Form == formId && cs.Campo == campo) { _campoSel = null; _campoPag = null; return; }
+        _campoSel = (formId, campo);
+        _campoPag = null;
+        await CargarCampoAsync(1);
+    }
+
+    private async Task PaginaCampoAsync(int delta) => await CargarCampoAsync((_campoPag?.Page ?? 1) + delta);
+
+    private async Task CargarCampoAsync(int page)
+    {
+        if (_campoSel is not { } cs) { return; }
+        try { _campoPag = await Svc.HallazgosDeCampoAsync(_tenantId, FiltroErrores(), cs.Form, cs.Campo, Math.Max(1, page), CampoPageSize); }
+        catch (Exception ex) { _error = "No se pudieron cargar los hallazgos del campo: " + ex.Message; }
+    }
 
     private int TotalPaginas => _pagina is null ? 1 : Math.Max(1, (int)Math.Ceiling(_pagina.Total / (double)PageSize));
 

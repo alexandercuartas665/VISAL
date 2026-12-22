@@ -139,6 +139,71 @@ public sealed class BitacoraIaTests
         public string Unprotect(string ciphertext) => ciphertext[4..];
     }
 
+    // ---------------------------------------------------------------- IMP-147 errores por campo
+
+    private static RevisionHallazgoIa Fila(Guid tenant, Guid hcId, Guid formId, Guid logId, int orden, string campo, string tipo,
+        bool obs = false, string texto = "hallazgo")
+        => new()
+        {
+            TenantId = tenant, RevisionAgenteLogId = logId, HistoriaClinicaId = hcId, FormDefinitionId = formId,
+            Orden = orden, CampoEtiqueta = campo, Tipo = tipo, EsObservacion = obs, Texto = texto, Resultado = "Rechazado", Origen = "Cierre",
+        };
+
+    [Fact]
+    public async Task Imp147_errores_por_campo_cuenta_hallazgos_por_formato_y_aisla_tenant()
+    {
+        using var ctx = NewCtx();
+        var hc1 = await SembrarHcAsync(ctx, Tenant, 501, "ANA PEREZ", "5001");
+        var hc2 = await SembrarHcAsync(ctx, Tenant, 502, "LUIS GOMEZ", "5002");
+        var ajena = await SembrarHcAsync(ctx, OtroTenant, 990, "OTRA", "9990");
+        var f1 = (await ctx.HistoriasClinicas.IgnoreQueryFilters().SingleAsync(h => h.Id == hc1)).FormDefinitionId;
+        var f2 = (await ctx.HistoriasClinicas.IgnoreQueryFilters().SingleAsync(h => h.Id == hc2)).FormDefinitionId;
+        var fa = (await ctx.HistoriasClinicas.IgnoreQueryFilters().SingleAsync(h => h.Id == ajena)).FormDefinitionId;
+        // hc1 y hc2 tienen formatos distintos (SembrarHcAsync crea uno por historia); se juntan en f1.
+        var hc2Ent = await ctx.HistoriasClinicas.IgnoreQueryFilters().SingleAsync(h => h.Id == hc2);
+        hc2Ent.FormDefinitionId = f1;
+        await ctx.SaveChangesAsync();
+        Guid l1 = Guid.NewGuid(), l2 = Guid.NewGuid(), l3 = Guid.NewGuid();
+        ctx.RevisionHallazgosIa.AddRange(
+            Fila(Tenant, hc1, f1, l1, 1, "Evoluci\u00f3n", TiposErrorIa.Copia),
+            Fila(Tenant, hc1, f1, l1, 2, "Evoluci\u00f3n", TiposErrorIa.Contradiccion),
+            Fila(Tenant, hc1, f1, l1, 2, "Plan", TiposErrorIa.Contradiccion),       // mismo hallazgo, dos campos
+            Fila(Tenant, hc2, f1, l2, 1, "Evoluci\u00f3n", TiposErrorIa.Copia),
+            Fila(Tenant, hc2, f1, l2, 1, "Signos", TiposErrorIa.ValorImposible, obs: true),
+            Fila(Tenant, hc1, f1, l3, 1, "Plan", TiposErrorIa.Vacio),
+            Fila(OtroTenant, ajena, fa, Guid.NewGuid(), 1, "Evoluci\u00f3n", TiposErrorIa.Copia));
+        await ctx.SaveChangesAsync();
+        foreach (var f in await ctx.RevisionHallazgosIa.IgnoreQueryFilters().ToListAsync())
+        {
+            f.ProfesionalId = (await ctx.HistoriasClinicas.IgnoreQueryFilters().SingleAsync(h => h.Id == f.HistoriaClinicaId)).ProfesionalId;
+        }
+        await ctx.SaveChangesAsync();
+        var (svc, _) = Svc(ctx);
+
+        var r = await svc.ErroresPorCampoAsync(Tenant, new ErroresCampoFiltro());
+        var fm = Assert.Single(r.Formatos);
+        Assert.Equal(f1, fm.FormDefinitionId);
+        Assert.Equal(4, fm.Hallazgos);      // l1#1, l1#2, l2#1, l3#1 (la observacion no cuenta)
+        Assert.Equal(2, fm.Historias);
+        Assert.Equal(["Evoluci\u00f3n", "Plan"], fm.Campos.Select(c => c.Campo));
+        var evo = fm.Campos[0];
+        Assert.Equal((3, 75m, 2, "Copia de otra atenci\u00f3n"), (evo.Hallazgos, evo.Porcentaje, evo.Historias, evo.TipoPrincipal));
+        Assert.Equal(2, fm.Campos[1].Hallazgos);
+        Assert.Equal(4, r.TotalHallazgos);
+        Assert.NotNull(r.DatosDesde);
+
+        var conObs = await svc.ErroresPorCampoAsync(Tenant, new ErroresCampoFiltro(IncluirObservaciones: true));
+        Assert.Contains(conObs.Formatos[0].Campos, c => c.Campo == "Signos");
+
+        var det = await svc.HallazgosDeCampoAsync(Tenant, new ErroresCampoFiltro(), f1, "Plan", 1, 20);
+        Assert.Equal(2, det.Total);
+        Assert.All(det.Items, i => Assert.Equal("HC-000501", i.Hc));
+        Assert.Contains(det.Items, i => i.Profesional == "ANA PEREZ");
+
+        var vacio = await svc.ErroresPorCampoAsync(Tenant, new ErroresCampoFiltro(Desde: DateOnly.FromDateTime(DateTime.UtcNow.AddDays(3))));
+        Assert.Empty(vacio.Formatos);
+    }
+
     private static VisalDbContext NewCtx() =>
         new(new DbContextOptionsBuilder<VisalDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options,
             new FakeTenantContext { TenantId = Tenant });

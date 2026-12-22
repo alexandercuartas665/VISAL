@@ -192,6 +192,7 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
     public DbSet<AutorizacionConcepto> AutorizacionConceptos => Set<AutorizacionConcepto>();
     public DbSet<AutorizacionSolicitud> AutorizacionSolicitudes => Set<AutorizacionSolicitud>();
     public DbSet<RevisionAgenteLog> RevisionAgenteLogs => Set<RevisionAgenteLog>();
+    public DbSet<RevisionHallazgoIa> RevisionHallazgosIa => Set<RevisionHallazgoIa>();
     public DbSet<TenantUserTipoCoordinado> TenantUserTiposCoordinados => Set<TenantUserTipoCoordinado>();
     public DbSet<FirmaPacienteRequest> FirmaPacienteRequests => Set<FirmaPacienteRequest>();
     public DbSet<TipologiaArchivo> TipologiaArchivos => Set<TipologiaArchivo>();
@@ -1319,6 +1320,22 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
             b.Property(x => x.FeedbackComentario).HasColumnType("text");
             b.HasIndex(x => new { x.TenantId, x.RevisionClinicaId });
             b.HasIndex(x => x.HistoriaClinicaId);
+            b.HasIndex(x => new { x.TenantId, x.CreatedAt });
+        });
+
+        // IMP-147: hallazgos del auditor IA por campo (estadistica "Errores por campo").
+        modelBuilder.Entity<RevisionHallazgoIa>(b =>
+        {
+            b.ToTable("revision_hallazgos_ia");
+            b.Property(x => x.Origen).HasMaxLength(20);
+            b.Property(x => x.Resultado).HasMaxLength(20);
+            b.Property(x => x.Tipo).HasMaxLength(40).IsRequired();
+            b.Property(x => x.CampoEtiqueta).HasMaxLength(300).IsRequired();
+            b.Property(x => x.CampoNombre).HasMaxLength(200);
+            b.Property(x => x.CampoCitado).HasMaxLength(300);
+            b.Property(x => x.Texto).HasColumnType("text").IsRequired();
+            b.HasIndex(x => x.RevisionAgenteLogId);
+            b.HasIndex(x => new { x.TenantId, x.FormDefinitionId, x.CreatedAt });
             b.HasIndex(x => new { x.TenantId, x.CreatedAt });
         });
 

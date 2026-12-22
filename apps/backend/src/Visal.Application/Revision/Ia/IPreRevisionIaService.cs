@@ -62,6 +62,9 @@ public sealed record AuditoriaIaResultado(
     public Guid? LogId { get; init; }
     /// <summary>IMP-73: observaciones menores/administrativas (no impiden aprobar).</summary>
     public IReadOnlyList<string> Observaciones { get; init; } = Array.Empty<string>();
+    /// <summary>IMP-147: hallazgos y observaciones con el campo del formato y el tipo de error
+    /// (vacio si el agente respondio en el formato viejo).</summary>
+    public IReadOnlyList<HallazgoIaDetalle> Detalle { get; init; } = Array.Empty<HallazgoIaDetalle>();
     /// <summary>IMP-73: si no es null, el documento no cambio y se devolvio el resultado de la corrida
     /// de esa fecha (sin llamar al proveedor ni crear otro log).</summary>
     public DateTimeOffset? ReutilizadaDe { get; init; }

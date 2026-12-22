@@ -79,7 +79,7 @@ public sealed class PreRevisionIaService : IPreRevisionIaService
         using var db = _dbFactory.Create();
         var hcExiste = await db.HistoriasClinicas.AsNoTracking()
             .Where(h => h.Id == historiaClinicaId)
-            .Select(h => new { h.ValoresJson })
+            .Select(h => new { h.ValoresJson, h.FormDefinitionId })
             .FirstOrDefaultAsync(ct);
         if (hcExiste is null) { return AuditoriaIaResultado.Fallo(historiaClinicaId, "La historia clinica no existe."); }
 
@@ -132,7 +132,9 @@ public sealed class PreRevisionIaService : IPreRevisionIaService
         if (opc.ReutilizarSiSinCambios && previo is not null
             && EsReutilizable(previo, systemPrompt, contextoJson, DateTimeOffset.UtcNow))
         {
-            return Reutilizar(historiaClinicaId, previo);
+            var reuso = Reutilizar(historiaClinicaId, previo);
+            var detPrevio = await HallazgosIaDetalleStore.PorLogsAsync(db.RevisionHallazgosIa, [previo.Id], ct);
+            return detPrevio.TryGetValue(previo.Id, out var dp) ? reuso with { Detalle = dp } : reuso;
         }
 
         var instruccion = ArmarInstruccion(memoria is not null, opc.AlCerrar);
@@ -164,12 +166,16 @@ public sealed class PreRevisionIaService : IPreRevisionIaService
                 result.InputTokens, result.OutputTokens, traza);
         }
 
+        // IMP-147: los campos que cita el agente se validan contra el formato (nunca se inventan).
+        var formato = CamposFormato.Desde(await db.FormDefinitions.AsNoTracking()
+            .Where(f => f.Id == hcExiste.FormDefinitionId).Select(f => f.SchemaJson).FirstOrDefaultAsync(ct));
         return new AuditoriaIaResultado(true, null, parsed.Resultado, parsed.Confianza, parsed.Nota,
             parsed.Hallazgos, parsed.Sugerencias, result.InputTokens, result.OutputTokens)
         {
             HistoriaClinicaId = historiaClinicaId,
             Traza = traza,
             Observaciones = parsed.Observaciones,
+            Detalle = parsed.Detalle.Select(d => d.ValidarCampos(formato)).ToList(),
         };
     }
 
@@ -446,7 +452,7 @@ public sealed class PreRevisionIaService : IPreRevisionIaService
                 ok: true, error: null, resultado: resultado.ToString(), confianza: a.Confianza,
                 a.InputTokens, a.OutputTokens, ct,
                 nota: a.Nota, hallazgos: a.Hallazgos, sugerencias: a.Sugerencias, origen: origen,
-                observaciones: a.Observaciones);
+                observaciones: a.Observaciones, detalle: a.Detalle);
         }
 
         // Ola 6 RC6c — Adopcion automatica del veredicto agente.
@@ -719,7 +725,7 @@ public sealed class PreRevisionIaService : IPreRevisionIaService
             ok: true, error: null, resultado: auditoria.Resultado.ToString(), confianza: auditoria.Confianza,
             auditoria.InputTokens, auditoria.OutputTokens, ct,
             nota: auditoria.Nota, hallazgos: auditoria.Hallazgos, sugerencias: auditoria.Sugerencias, origen: OrigenCierre,
-            observaciones: auditoria.Observaciones);
+            observaciones: auditoria.Observaciones, detalle: auditoria.Detalle);
     }
 
     public async Task<bool> RegistrarFeedbackAsync(Guid logId, bool util, string? comentario, Guid actor, CancellationToken ct = default)
@@ -880,8 +886,8 @@ public sealed class PreRevisionIaService : IPreRevisionIaService
         sb.AppendLine("  \"resultado\": \"Aprobado\" | \"Rechazado\" | \"Neutral\",");
         sb.AppendLine("  \"confianza\": number entre 0 y 1,");
         sb.AppendLine("  \"nota\": \"justificacion clara y especifica de tu decision, en 2 a 4 frases\",");
-        sb.AppendLine("  \"hallazgos\": [\"lo que el profesional DEBE corregir 1\", \"... 2\"],");
-        sb.AppendLine("  \"observaciones\": [\"detalle menor o administrativo que NO impide aprobar\"],");
+        sb.AppendLine("  \"hallazgos\": [{ \"campos\": [\"etiqueta del campo\"], \"tipo\": \"codigo del tipo\", \"texto\": \"lo que el profesional DEBE corregir\" }],");
+        sb.AppendLine("  \"observaciones\": [{ \"campos\": [\"etiqueta del campo\"], \"tipo\": \"codigo del tipo\", \"texto\": \"detalle menor o administrativo que NO impide aprobar\" }],");
         sb.AppendLine("  \"sugerencias\": [{ \"campo\": \"etiqueta del campo\", \"texto_sugerido\": \"redaccion mejorada\" }]");
         sb.AppendLine("}");
         sb.AppendLine();
@@ -904,6 +910,16 @@ public sealed class PreRevisionIaService : IPreRevisionIaService
         sb.AppendLine("  vas a reportar ('el formato no define X, por lo que no se reporta'): eso, si aporta, va en la nota.");
         sb.AppendLine("  Si el resultado es 'Rechazado' debe haber al menos un hallazgo; si solo quedan observaciones, el");
         sb.AppendLine("  resultado es 'Aprobado'.");
+        sb.AppendLine("- CAMPO Y TIPO de cada hallazgo y observacion (regla dura):");
+        sb.AppendLine("  'campos' = la(s) etiqueta(s) EXACTA(S) del campo del formato donde esta el problema, copiada(s) tal");
+        sb.AppendLine("  como aparece(n) en 'campo' del catalogo del formato (get_form_definition). Si el problema enfrenta dos");
+        sb.AppendLine("  campos (p.ej. una contradiccion), pon ambos. Si no corresponde a un campo concreto del formato (p.ej.");
+        sb.AppendLine("  el historial, las ordenes o el documento completo), deja []. NUNCA inventes ni resumas una etiqueta.");
+        sb.AppendLine("  'tipo' = UNO de estos codigos: copia (texto copiado de otra atencion), vacio (campo requerido vacio o");
+        sb.AppendLine("  dato faltante), valor_imposible (valor inverosimil o fuera de rango), fechas (fechas u horas");
+        sb.AppendLine("  incongruentes), contradiccion (dos datos del documento se contradicen), diagnostico_manejo (el");
+        sb.AppendLine("  diagnostico no corresponde al manejo o tratamiento), redaccion (texto confuso, ambiguo o ilegible),");
+        sb.AppendLine("  otro. 'texto' = el hallazgo con las mismas reglas de siempre (concreto y verificable).");
         sb.AppendLine("- NO son hallazgos (a lo sumo una observacion, y solo si es relevante): los dias entre la atencion y");
         sb.AppendLine("  la apertura o el cierre del registro, el estado 'Abierta' de la historia, el numero del campo");
         sb.AppendLine("  'Registro' del profesional, la sigla del tipo de documento, o el RIPS.");
@@ -1124,7 +1140,7 @@ public sealed class PreRevisionIaService : IPreRevisionIaService
         int tokensIn, int tokensOut, CancellationToken ct,
         string? nota = null, IReadOnlyList<string>? hallazgos = null,
         IReadOnlyList<SugerenciaTexto>? sugerencias = null, string origen = OrigenRevision,
-        IReadOnlyList<string>? observaciones = null)
+        IReadOnlyList<string>? observaciones = null, IReadOnlyList<HallazgoIaDetalle>? detalle = null)
     {
         var contexto = traza.Contexto;
         try
@@ -1170,9 +1186,67 @@ public sealed class PreRevisionIaService : IPreRevisionIaService
             };
             db.RevisionAgenteLogs.Add(log);
             await db.SaveChangesAsync(ct);
+            if (ok && detalle is { Count: > 0 })
+            {
+                await GuardarHallazgosPorCampoAsync(db, tenantId, log.Id, historiaClinicaId, origen, resultado, detalle, ct);
+            }
             return log.Id;
         }
         catch { return null; /* el log es best-effort; nunca romper la revision */ }
+    }
+
+    /// <summary>IMP-147: una fila por hallazgo-campo en revision_hallazgos_ia (estadistica "Errores por
+    /// campo"). Best-effort y en su propio guardado: si falla, el log del agente ya quedo.</summary>
+    private static async Task GuardarHallazgosPorCampoAsync(IApplicationDbContext db, Guid tenantId, Guid logId,
+        Guid historiaClinicaId, string origen, string? resultado, IReadOnlyList<HallazgoIaDetalle> detalle, CancellationToken ct)
+    {
+        try
+        {
+            var hc = await db.HistoriasClinicas.AsNoTracking()
+                .Where(h => h.Id == historiaClinicaId)
+                .Select(h => new { h.FormDefinitionId, h.ProfesionalId, h.PacienteId })
+                .FirstOrDefaultAsync(ct);
+            if (hc is null) { return; }
+            var sedeId = await db.Pacientes.AsNoTracking()
+                .Where(p => p.Id == hc.PacienteId).Select(p => p.SedeAtencionId).FirstOrDefaultAsync(ct);
+            var formato = CamposFormato.Desde(await db.FormDefinitions.AsNoTracking()
+                .Where(f => f.Id == hc.FormDefinitionId).Select(f => f.SchemaJson).FirstOrDefaultAsync(ct));
+
+            static string? Corto(string? t, int max) => string.IsNullOrWhiteSpace(t) ? null : t.Length <= max ? t : t[..max];
+            int ordenH = 0, ordenO = 0;
+            foreach (var d in detalle)
+            {
+                var orden = d.EsObservacion ? ++ordenO : ++ordenH;
+                var campos = d.Campos.Select(c => formato.Resolver(c)).Where(r => r is not null).Select(r => r!.Value)
+                    .DistinctBy(r => r.Nombre).ToList();
+                var filas = campos.Count > 0
+                    ? campos.Select(c => (Etiqueta: c.Etiqueta, Nombre: (string?)c.Nombre, Citado: (string?)null)).ToList()
+                    : [(CamposFormato.SinCampo, null, Corto(string.Join(" | ", d.CamposNoReconocidos.Concat(d.Campos)), 300))];
+                foreach (var f in filas)
+                {
+                    db.RevisionHallazgosIa.Add(new RevisionHallazgoIa
+                    {
+                        TenantId = tenantId,
+                        RevisionAgenteLogId = logId,
+                        HistoriaClinicaId = historiaClinicaId,
+                        FormDefinitionId = hc.FormDefinitionId,
+                        ProfesionalId = hc.ProfesionalId,
+                        SucursalId = sedeId,
+                        Origen = origen,
+                        Resultado = resultado,
+                        EsObservacion = d.EsObservacion,
+                        Orden = orden,
+                        Tipo = TiposErrorIa.Normalizar(d.Tipo),
+                        CampoEtiqueta = Corto(f.Etiqueta, 300)!,
+                        CampoNombre = Corto(f.Nombre, 200),
+                        CampoCitado = f.Citado,
+                        Texto = d.Texto,
+                    });
+                }
+            }
+            await db.SaveChangesAsync(ct);
+        }
+        catch { /* estadistica best-effort */ }
     }
 
     /// <summary>HC legible como JSON { "label del campo": "contenido" } cruzando ValoresJson con el
@@ -1251,7 +1325,11 @@ public sealed class PreRevisionIaService : IPreRevisionIaService
     }
 
     private sealed record VeredictoParsed(RevisionResultado Resultado, decimal Confianza, string? Nota,
-        IReadOnlyList<string> Hallazgos, IReadOnlyList<SugerenciaTexto> Sugerencias, IReadOnlyList<string> Observaciones);
+        IReadOnlyList<string> Hallazgos, IReadOnlyList<SugerenciaTexto> Sugerencias, IReadOnlyList<string> Observaciones,
+        IReadOnlyList<HallazgoIaDetalle> Detalle);
+
+    /// <summary>Solo para tests (IMP-147): hallazgos y observaciones con campo y tipo, tal como se interpretan.</summary>
+    public static IReadOnlyList<HallazgoIaDetalle> ParsearDetalle(string texto) => ParseVeredicto(texto).Detalle;
 
     /// <summary>Solo para tests: (hallazgos, observaciones) tal como se interpretan de la respuesta.</summary>
     public static (IReadOnlyList<string> Hallazgos, IReadOnlyList<string> Observaciones) ParsearHallazgos(string texto)
@@ -1283,29 +1361,60 @@ public sealed class PreRevisionIaService : IPreRevisionIaService
 
         var nota = root.TryGetProperty("nota", out var nEl) ? nEl.GetString() : null;
 
-        static List<string> Lista(JsonElement root, string nombre)
+        // IMP-147: cada elemento puede ser texto (respuesta vieja) u objeto { campos, tipo, texto }.
+        static List<HallazgoIaDetalle> Items(JsonElement root, string nombre, bool obs)
         {
-            var res = new List<string>();
-            if (root.TryGetProperty(nombre, out var el) && el.ValueKind == JsonValueKind.Array)
+            var res = new List<HallazgoIaDetalle>();
+            if (!root.TryGetProperty(nombre, out var el) || el.ValueKind != JsonValueKind.Array) { return res; }
+            foreach (var it in el.EnumerateArray())
             {
-                foreach (var it in el.EnumerateArray())
+                if (it.ValueKind == JsonValueKind.Object)
+                {
+                    string? Prop(params string[] nombres)
+                    {
+                        foreach (var n in nombres)
+                        {
+                            if (it.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.String) { return v.GetString(); }
+                        }
+                        return null;
+                    }
+                    var texto = Prop("texto", "hallazgo", "observacion", "descripcion", "detalle", "problema");
+                    if (string.IsNullOrWhiteSpace(texto)) { continue; }
+                    var campos = new List<string>();
+                    foreach (var n in new[] { "campos", "campo" })
+                    {
+                        if (!it.TryGetProperty(n, out var c)) { continue; }
+                        if (c.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(c.GetString())) { campos.Add(c.GetString()!.Trim()); }
+                        else if (c.ValueKind == JsonValueKind.Array)
+                        {
+                            campos.AddRange(c.EnumerateArray()
+                                .Where(x => x.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(x.GetString()))
+                                .Select(x => x.GetString()!.Trim()));
+                        }
+                    }
+                    res.Add(new HallazgoIaDetalle(texto!.Trim(), campos.Distinct().ToList(), TiposErrorIa.Normalizar(Prop("tipo", "tipo_error", "categoria")), obs));
+                }
+                else
                 {
                     var s = it.ValueKind == JsonValueKind.String ? it.GetString() : it.ToString();
-                    if (!string.IsNullOrWhiteSpace(s)) { res.Add(s!.Trim()); }
+                    if (!string.IsNullOrWhiteSpace(s)) { res.Add(new HallazgoIaDetalle(s!.Trim(), Array.Empty<string>(), TiposErrorIa.Otro, obs)); }
                 }
             }
             return res;
         }
         // IMP-73: 'hallazgos' = lo que hay que corregir; 'observaciones' = menor/administrativo. Si el
         // modelo igual mete en hallazgos una validacion positiva o una observacion declarada, se mueve.
-        var hallazgos = new List<string>();
-        var observaciones = Lista(root, "observaciones").Select(QuitarPrefijoObservacion).ToList();
-        foreach (var h in Lista(root, "hallazgos"))
+        var hallazgosD = new List<HallazgoIaDetalle>();
+        var observacionesD = Items(root, "observaciones", true)
+            .Select(o => o with { Texto = QuitarPrefijoObservacion(o.Texto) }).ToList();
+        foreach (var h in Items(root, "hallazgos", false))
         {
-            if (EsValidacionPositiva(h)) { continue; }
-            if (EsObservacionDeclarada(h)) { observaciones.Add(QuitarPrefijoObservacion(h)); continue; }
-            hallazgos.Add(h);
+            if (EsValidacionPositiva(h.Texto)) { continue; }
+            if (EsObservacionDeclarada(h.Texto)) { observacionesD.Add(h with { Texto = QuitarPrefijoObservacion(h.Texto), EsObservacion = true }); continue; }
+            hallazgosD.Add(h);
         }
+        var hallazgos = hallazgosD.Select(h => h.Texto).ToList();
+        var observaciones = observacionesD.Select(o => o.Texto).ToList();
 
         // Texto sugerido (opcional): [{ campo, texto_sugerido }]. Se toleran nombres alternos y
         // la ausencia del bloque. Solo lectura: nunca se aplica a la HC.
@@ -1332,7 +1441,8 @@ public sealed class PreRevisionIaService : IPreRevisionIaService
             }
         }
 
-        return new VeredictoParsed(resultado, confianza, nota, hallazgos, sugerencias, observaciones);
+        return new VeredictoParsed(resultado, confianza, nota, hallazgos, sugerencias, observaciones,
+            hallazgosD.Concat(observacionesD).ToList());
     }
 
     private static readonly System.Text.RegularExpressions.Regex RxValidacion = new(

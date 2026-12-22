@@ -262,7 +262,9 @@ public sealed record ReporteHojaResultado(
     IReadOnlyList<string?>? Formatos = null,
     IReadOnlyList<ReporteGrupoColumna>? GruposColumna = null,
     // Bloques lado a lado, uno por mes (Indice de Morbilidad): el export usa el diseno de ese informe.
-    bool BloquesPorMes = false)
+    bool BloquesPorMes = false,
+    // La ultima fila es la de totales: el export la resalta y deja fijos el encabezado y la primera columna.
+    bool ConFilaTotal = false)
 {
     public int TotalFilas => Filas.Count;
 }

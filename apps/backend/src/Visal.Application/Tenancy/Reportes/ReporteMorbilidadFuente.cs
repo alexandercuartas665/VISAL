@@ -103,13 +103,15 @@ public static class ReporteMorbilidad
     }
 
     /// <summary>Rechaza filtros sobre campos que este conjunto no filtra (en vez de ignorarlos).</summary>
-    public static void ValidarFiltros(IReadOnlyList<ReporteFiltroDef> filtros)
+    public static void ValidarFiltros(IReadOnlyList<ReporteFiltroDef> filtros) =>
+        ValidarFiltros(filtros, "El indice de morbilidad", CampoFechaAtencion, CampoSedeId, CampoEpsId, CampoContratoId);
+
+    internal static void ValidarFiltros(IReadOnlyList<ReporteFiltroDef> filtros, string informe, params string[] admitidos)
     {
-        string[] admitidos = [CampoFechaAtencion, CampoSedeId, CampoEpsId, CampoContratoId];
         var malo = filtros.FirstOrDefault(f => !string.IsNullOrWhiteSpace(f.CampoRef) && !admitidos.Any(a => EsCampo(f, a)));
         if (malo is not null)
         {
-            throw new InvalidOperationException($"El indice de morbilidad no se puede filtrar por '{malo.CampoRef}'.");
+            throw new InvalidOperationException($"{informe} no se puede filtrar por '{malo.CampoRef}'.");
         }
     }
 
@@ -132,12 +134,7 @@ public static class ReporteMorbilidad
                     .ThenByDescending(d => d.Dx, StringComparer.OrdinalIgnoreCase)
                     .ToList());
 
-        var meses = new List<int>();
-        for (var m = new DateOnly(ini.Year, ini.Month, 1); m <= fin; m = m.AddMonths(1)) { meses.Add((m.Year * 100) + m.Month); }
-        if (!explicito && porMes.Count > 0)
-        {
-            meses = meses.SkipWhile(m => !porMes.ContainsKey(m)).ToList();
-        }
+        var meses = MesesDe(ini, fin, explicito, porMes.Keys);
 
         var tituloDx = Titulo(hoja, CampoDiagnostico);
         var tituloPx = Titulo(hoja, CampoPacientes);
@@ -148,7 +145,7 @@ public static class ReporteMorbilidad
             if (columnas.Count > 0) { columnas.Add(""); grupos.Add(new ReporteGrupoColumna("", 1)); }
             columnas.Add(tituloDx);
             columnas.Add(tituloPx);
-            grupos.Add(new ReporteGrupoColumna($"{MesesEs[(m % 100) - 1]} {m / 100}", 2));
+            grupos.Add(new ReporteGrupoColumna(NombreMes(m), 2));
         }
 
         var alto = meses.Max(m => porMes.TryGetValue(m, out var l) ? l.Count : 0) + 1; // + suma total
@@ -167,6 +164,16 @@ public static class ReporteMorbilidad
         }
         return new ReporteHojaResultado(hoja.Nombre, columnas, filas, GruposColumna: grupos, BloquesPorMes: true);
     }
+
+    /// <summary>Meses (yyyyMM) del rango; sin rango explicito se omiten los iniciales sin datos.</summary>
+    internal static List<int> MesesDe(DateOnly ini, DateOnly fin, bool explicito, IReadOnlyCollection<int> conDatos)
+    {
+        var meses = new List<int>();
+        for (var m = new DateOnly(ini.Year, ini.Month, 1); m <= fin; m = m.AddMonths(1)) { meses.Add((m.Year * 100) + m.Month); }
+        return explicito || conDatos.Count == 0 ? meses : meses.SkipWhile(m => !conDatos.Contains(m)).ToList();
+    }
+
+    internal static string NombreMes(int mes) => $"{MesesEs[(mes % 100) - 1]} {mes / 100}";
 
     private static string Titulo(ReporteHojaDef hoja, string campo)
     {
@@ -322,7 +329,7 @@ public sealed class ReporteMorbilidadFuente(
         return string.IsNullOrWhiteSpace(codigo) ? ReporteMorbilidad.SinDiagnostico : codigo.Trim();
     }
 
-    private static Dictionary<string, T> PorNombre<T>(IEnumerable<(string? Nombre, T Valor)> items)
+    internal static Dictionary<string, T> PorNombre<T>(IEnumerable<(string? Nombre, T Valor)> items)
     {
         var d = new Dictionary<string, T>(StringComparer.Ordinal);
         foreach (var (nombre, valor) in items)
@@ -334,7 +341,7 @@ public sealed class ReporteMorbilidadFuente(
     }
 
     // Compara sin tildes ni mayusculas: la asignacion guarda los nombres como texto.
-    private static string Norm(string? s)
+    internal static string Norm(string? s)
     {
         if (string.IsNullOrWhiteSpace(s)) { return ""; }
         var sb = new StringBuilder(s.Length);

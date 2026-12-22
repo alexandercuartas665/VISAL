@@ -29,7 +29,8 @@ public sealed class ReportePackService(
     // IMP-101: hojas del conjunto virtual "Atenciones (columnas del Snapshot)". Opcional para
     // los hosts/tests que solo usan el modelo semantico.
     IReporteAtencionesFuente? atenciones = null,
-    IReporteMorbilidadFuente? morbilidad = null) : IReportePackService
+    IReporteMorbilidadFuente? morbilidad = null,
+    IReporteServiciosPrestadosFuente? serviciosPrestados = null) : IReportePackService
 {
     // Tope de lectura por hoja (ademas del LIMIT que ya pone el generador).
     private const int MaxFilasPorHoja = 50000;
@@ -80,6 +81,15 @@ public sealed class ReportePackService(
                     throw new InvalidOperationException("El indice de morbilidad no esta disponible en este entorno.");
                 }
                 hojas.Add(await morbilidad.EjecutarAsync(hoja, ct));
+                continue;
+            }
+            if (ReporteServiciosPrestados.Es(hoja.EntidadKey))
+            {
+                if (serviciosPrestados is null)
+                {
+                    throw new InvalidOperationException("El reporte de servicios prestados no esta disponible en este entorno.");
+                }
+                hojas.Add(await serviciosPrestados.EjecutarAsync(hoja, ct));
                 continue;
             }
             var consulta = generador.Generar(hoja);
@@ -210,6 +220,13 @@ public sealed class ReportePackService(
                           .Style.NumberFormat.Format = fmt;
                     }
                 }
+            }
+            if (hoja.ConFilaTotal && hoja.Filas.Count > 0)
+            {
+                var total = ws.Range(filaHeader + hoja.Filas.Count, 1, filaHeader + hoja.Filas.Count, anchoTabla).Style;
+                total.Font.Bold = true;
+                total.Fill.BackgroundColor = XLColor.LightGray;
+                ws.SheetView.Freeze(filaHeader, 1);
             }
             ws.Columns().AdjustToContents();
         }

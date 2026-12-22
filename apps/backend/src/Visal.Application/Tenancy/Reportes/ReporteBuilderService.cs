@@ -72,6 +72,11 @@ public sealed class ReporteBuilderService(
             ReporteMorbilidad.EntidadLabel,
             ReporteMorbilidad.Campos.Select(c => new CampoReportableDto(c.Key, c.Label, c.Kind.ToString())).ToList(),
             []));
+        entidades.Add(new EntidadReportableDto(
+            ReporteServiciosPrestados.EntidadKey,
+            ReporteServiciosPrestados.EntidadLabel,
+            ReporteServiciosPrestados.Campos.Select(c => new CampoReportableDto(c.Key, c.Label, c.Kind.ToString())).ToList(),
+            []));
         return entidades;
     }
 
@@ -296,6 +301,7 @@ public sealed class ReporteBuilderService(
         foreach (var f in await dinamicos.CargarAsync(ct)) { conocidas.Add(f.Key); }
         foreach (var c in ReporteAtenciones.Campos) { conocidas.Add(c.Key); }
         foreach (var c in ReporteMorbilidad.Campos) { conocidas.Add(c.Key); }
+        foreach (var c in ReporteServiciosPrestados.Campos) { conocidas.Add(c.Key); }
 
         var faltantes = ReferenciasNoResueltas(dto.Hojas, conocidas);
         if (faltantes.Count > 0)

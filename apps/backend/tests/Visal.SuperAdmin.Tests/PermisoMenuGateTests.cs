@@ -62,6 +62,7 @@ public sealed class PermisoMenuGateTests(SuperAdminFactory fx) : IClassFixture<S
         ["/config/hospitalizacion"] = "gate propio: cfg-hospitalizacion configura y hospitalizacion.policy_aprobar entra en solo lectura para aprobar + [ModuloUrgencias]",
         ["/config/ubicaciones"] = "gate propio con la clave cfg-ubicaciones + [ModuloUrgencias]",
         ["/config/aprobadores-clinicos"] = "gate propio con la clave cfg-aprobadores-clinicos + [ModuloUrgencias]",
+        ["/oauth/autorizar"] = "gate propio con la clave conectar-ia (consentimiento OAuth del MCP, EmptyLayout); el POST /oauth/autorizar valida lo mismo (IMP-149)",
         // Documentos por id abiertos desde un modulo gateado: deuda "autorizacion por recurso".
         ["/historia-doc/{Id:guid}"] = "documento por id (deuda: autorizacion por recurso)",
         ["/orden-doc/{HcId:guid}/{Tipo}"] = "documento por id (deuda: autorizacion por recurso)",

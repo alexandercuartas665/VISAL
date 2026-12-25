@@ -1,0 +1,1456 @@
+@page "/cerebros/{Slug}"
+@attribute [Authorize]
+@attribute [PermisoMenu("cerebros")]
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@implements IAsyncDisposable
+@using Visal.Application.Cerebros
+@using Visal.SuperAdmin.Cerebros
+@inject ICerebroService CerebroSvc
+@inject ICerebroNotasService NotasSvc
+@inject AuthenticationStateProvider AuthProvider
+@inject IJSRuntime JS
+@inject NavigationManager Nav
+
+@* Pagina de un CEREBRO (portado de ECOREX CerebroPage + MaquetaCerebro, sin maquetas/pantallas/tarjetas/chat):
+   lista de notas con busqueda, editor markdown con vista previa ([[enlaces]] clicables, #etiquetas, adjuntos
+   embebidos servidos por /cerebros/{slug}/adjuntos/{id}), backlinks, grafo local y completo (cerebro.js, sin
+   dependencias), adjuntos, papelera e importar/exportar vault de Obsidian. Solo lectura si el cerebro esta bloqueado
+   (sembrado por la plataforma) o el usuario no tiene "cerebros.editar" (el servicio lo exige igual).
+   Sin DbContext en el componente: solo los servicios. Solo ASCII. *@
+
+<PageTitle>@(_cerebro?.Nombre ?? "Cerebro") - Cerebros - Visal</PageTitle>
+
+@if (_cargando)
+{
+    <div class="ase-empty">Cargando cerebro...</div>
+}
+else if (_actor is null)
+{
+    <div class="ase-alert">Los cerebros pertenecen a una entidad. Ingresa con un usuario de la entidad para verlos.</div>
+}
+else if (_cerebro is null)
+{
+    <div class="ase-card ase-empty">
+        <div>No existe el cerebro '@Slug' en tu entidad (o fue archivado).</div>
+        <a class="btn btn-sm btn-outline-secondary mt-2" href="cerebros">Volver a Cerebros</a>
+    </div>
+}
+else
+{
+    <div class="ce-page">
+        <header class="ce-top">
+            <a class="btn btn-sm btn-outline-secondary" href="cerebros" title="Volver a Cerebros">&larr; Cerebros</a>
+            <span class="ce-icon" style="--ce-accent:@Color(_cerebro.CategoriaColor)">@((MarkupString)Visal.SuperAdmin.Menu.MenuIcons.Svg("red"))</span>
+            <div class="ce-brand">
+                <span class="ce-name">@_cerebro.Nombre</span>
+                <small>@(_cerebro.CategoriaNombre ?? "Sin categoria")@(string.IsNullOrWhiteSpace(_cerebro.Descripcion) ? "" : " - " + _cerebro.Descripcion)</small>
+            </div>
+            @if (SoloLectura)
+            {
+                <span class="ce-locked" title="@(_cerebro.Bloqueado ? "Cerebro de la plataforma: lo actualiza la plataforma al publicar. Duplicalo como propio para editar una copia." : "Tu rol no tiene el permiso de editar cerebros (cerebros.editar)")">@(_cerebro.Bloqueado ? "Cerebro de la plataforma - solo lectura" : "Solo lectura")</span>
+                @if (_cerebro.Bloqueado && _actor.PuedeEditar)
+                {
+                    <button class="btn btn-sm btn-outline-secondary" disabled="@_duplicando" @onclick="DuplicarAsync">@(_duplicando ? "Duplicando..." : "Duplicar como propio")</button>
+                }
+            }
+        </header>
+
+        <div class="ce-shell">
+            <aside class="ce-list">
+                <div class="ce-list-head">
+                    <div class="ce-list-title">
+                        <b>Notas</b>
+                        <span class="ce-count">@_titulos.Count</span>
+                    </div>
+                    <input class="form-control form-control-sm" placeholder="Buscar en titulos y contenido" @bind="_busqueda" @bind:event="oninput" @bind:after="AlCambiarBusqueda" />
+                    <div class="ce-list-actions">
+                        @if (!SoloLectura)
+                        {
+                            <button class="btn btn-sm btn-primary" @onclick="NuevaNotaAsync">+ Nota</button>
+                        }
+                        <button class="btn btn-sm btn-outline-secondary" title="Grafo completo del cerebro" @onclick="AbrirGrafoAsync">Grafo</button>
+                        <button class="btn btn-sm btn-outline-secondary" title="Adjuntos del cerebro (imagenes y PDF)" @onclick="AbrirAdjuntosAsync">Adjuntos</button>
+                    </div>
+                    <div class="ce-list-actions">
+                        @if (!SoloLectura)
+                        {
+                            <button class="btn btn-sm btn-outline-secondary" title="Importar un vault de Obsidian (.zip con notas .md)" @onclick="AbrirImportar">Importar</button>
+                        }
+                        <a class="btn btn-sm btn-outline-secondary" href="@CerebroEndpoints.UrlExportar(_cerebro.Slug)" download data-enhance-nav="false"
+                           title="Exportar el cerebro como vault de Obsidian (.zip con las notas .md y los adjuntos)">Exportar</a>
+                        @if (!SoloLectura)
+                        {
+                            <button class="btn btn-sm btn-outline-secondary" title="Papelera: notas archivadas (restaurarlas)" @onclick="AbrirPapeleraAsync">Papelera</button>
+                        }
+                    </div>
+                </div>
+                <div class="ce-notes">
+                    @if (_cargandoLista)
+                    {
+                        <div class="ce-muted">Cargando notas...</div>
+                    }
+                    else if (_notas.Count == 0)
+                    {
+                        <div class="ce-muted">@(string.IsNullOrWhiteSpace(_busqueda) ? (SoloLectura ? "El cerebro esta vacio." : "El cerebro esta vacio. Crea la primera nota o importa tu vault de Obsidian.") : "Ninguna nota coincide.")</div>
+                    }
+                    @foreach (var n in _notas)
+                    {
+                        var notaId = n.Id;
+                        <button class="ce-note @(_actual?.Id == n.Id ? "on" : null)" @onclick="() => AbrirNotaAsync(notaId)">
+                            <span class="ce-note-title">@n.Titulo</span>
+                            @if (!string.IsNullOrEmpty(n.Resumen))
+                            {
+                                <span class="ce-note-snip">@n.Resumen</span>
+                            }
+                            <span class="ce-note-meta">
+                                <span title="Enlaces salientes">&rarr; @n.EnlacesSalientes</span>
+                                <span title="Notas que la enlazan">&larr; @n.EnlacesEntrantes</span>
+                                <span>@Hace(n.ActualizadaEn)</span>
+                            </span>
+                        </button>
+                    }
+                </div>
+            </aside>
+
+            <section class="ce-center">
+                @if (!TieneNota)
+                {
+                    <div class="ce-welcome">
+                        <h3>@_cerebro.Nombre</h3>
+                        <p>Escribe lo que piensas y enlaza las ideas entre si. Cada enlace se vuelve una conexion en el grafo.</p>
+                        <ul class="ce-syntax">
+                            <li><code>[[Nombre de nota]]</code> enlaza otra nota (si no existe queda pendiente y un clic la crea)</li>
+                            <li><code>![[imagen.png]]</code> embebe un adjunto del cerebro (imagen o PDF)</li>
+                            <li><code>#etiqueta</code> agrupa notas por tema</li>
+                        </ul>
+                        @if (SoloLectura)
+                        {
+                            <span class="ce-locked">Solo lectura. Abre una nota de la lista.</span>
+                        }
+                        else
+                        {
+                            <div class="ce-welcome-actions">
+                                <button class="btn btn-sm btn-primary" @onclick="NuevaNotaAsync">+ Nueva nota</button>
+                                <button class="btn btn-sm btn-outline-secondary" @onclick="AbrirImportar">Importar Obsidian</button>
+                            </div>
+                        }
+                    </div>
+                }
+                else
+                {
+                    <div class="ce-note-head">
+                        <input class="ce-title" @bind="_borradorTitulo" @bind:event="oninput" placeholder="Titulo de la nota" maxlength="@CerebroEnlaces.MaxTituloLength" readonly="@SoloLectura" />
+                        <div class="ce-note-tools">
+                            @if (!SoloLectura)
+                            {
+                                <span class="ce-status @(Sucio ? "dirty" : null)">@TextoEstado</span>
+                                <div class="ce-seg">
+                                    <button class="@(_editandoNota ? "on" : null)" title="Editar (markdown)" @onclick="() => CambiarModo(true)">Editar</button>
+                                    <button class="@(!_editandoNota ? "on" : null)" title="Vista" @onclick="() => CambiarModo(false)">Vista</button>
+                                </div>
+                                <button class="btn btn-sm btn-primary" disabled="@(_guardando || !Sucio)" @onclick="GuardarAsync">@(_guardando ? "Guardando..." : "Guardar")</button>
+                                @if (_actual is not null && PuedeArchivar)
+                                {
+                                    <button class="btn btn-sm btn-outline-danger" title="Archivar nota (va a la papelera)" disabled="@_guardando" @onclick="ArchivarNotaAsync">Archivar</button>
+                                }
+                            }
+                        </div>
+                    </div>
+                    @if (_error is not null)
+                    {
+                        <div class="ase-alert ce-warn">@_error @if (_conflicto) {<button class="btn btn-sm btn-outline-secondary ms-2" @onclick="RecargarActualAsync">Recargar la nota</button>}</div>
+                    }
+                    @if (_editandoNota)
+                    {
+                        <div class="ce-editor-wrap">
+                            <textarea class="ce-editor" @ref="_editorRef" @bind="_borradorCuerpo" @bind:event="oninput"
+                                      placeholder="Escribe en markdown. [[ para enlazar una nota. Ctrl+S guarda."></textarea>
+                            <div class="ce-editor-help">
+                                <span><code>[[</code> enlazar</span>
+                                <span><code>#</code> etiqueta</span>
+                                <span><code>**negrita**</code></span>
+                                <span><code>- [ ]</code> tarea</span>
+                                <label class="ce-attach @(_subiendo ? "busy" : null)" title="Imagen PNG/JPG/GIF/WEBP/BMP o PDF, max @(CerebroAdjuntos.MaxBytes / (1024 * 1024)) MB">
+                                    @(_subiendo ? "Subiendo..." : "Adjuntar imagen o PDF")
+                                    <InputFile OnChange="AlElegirAdjuntoEditor" accept=".png,.jpg,.jpeg,.gif,.webp,.bmp,.pdf" disabled="@_subiendo" />
+                                </label>
+                            </div>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="ce-preview" @ref="_previewRef">
+                            @if (string.IsNullOrWhiteSpace(_borradorCuerpo))
+                            {
+                                <div class="ce-muted">@(SoloLectura ? "Nota vacia." : "Nota vacia. Pulsa Editar para escribir.")</div>
+                            }
+                            else
+                            {
+                                @((MarkupString)VistaPrevia)
+                            }
+                        </div>
+                    }
+                    @if (_actual is not null)
+                    {
+                        <div class="ce-foot">
+                            Creada por @(_actual.AutorNombre ?? "-") &middot; editada @Hace(_actual.ActualizadaEn)@(string.IsNullOrEmpty(_actual.ActualizadaPorNombre) ? "" : $" por {_actual.ActualizadaPorNombre}")
+                            @if (!string.IsNullOrEmpty(_actual.ImportadoDe))
+                            {
+                                <span> &middot; importada de <code>@_actual.ImportadoDe</code></span>
+                            }
+                        </div>
+                    }
+                }
+            </section>
+
+            <aside class="ce-side">
+                <div class="ce-side-block">
+                    <h4>Enlazan aqui <span class="ce-count">@(_actual?.Referencias.Count ?? 0)</span></h4>
+                    @if (_actual is null || _actual.Referencias.Count == 0)
+                    {
+                        <div class="ce-muted sm">@(_actual is null ? "Abre una nota para ver quien la enlaza." : "Ninguna nota enlaza a esta todavia.")</div>
+                    }
+                    else
+                    {
+                        @foreach (var r in _actual.Referencias)
+                        {
+                            var refId = r.Id;
+                            <button class="ce-ref" @onclick="() => AbrirNotaAsync(refId)">
+                                <span class="ce-ref-title">@r.Titulo</span>
+                                <span class="ce-ref-snip">@r.Resumen</span>
+                            </button>
+                        }
+                    }
+                </div>
+                <div class="ce-side-block">
+                    <h4>Enlaces <span class="ce-count">@(_actual?.Enlaces.Count(l => l.Tipo == CerebroEnlaceTipos.Nota) ?? 0)</span></h4>
+                    @if (_actual is not null)
+                    {
+                        @foreach (var l in _actual.Enlaces.Where(l => l.Tipo == CerebroEnlaceTipos.Nota))
+                        {
+                            var enlace = l;
+                            var existe = _claves.Contains(l.Clave);
+                            <button class="ce-out @(existe ? null : "missing")" title="@(existe ? "Abrir la nota" : "Nota pendiente: clic para crearla")" @onclick="() => AlClicEnlaceLateralAsync(enlace)">@l.Etiqueta</button>
+                        }
+                        var etiquetas = _actual.Enlaces.Where(l => l.Tipo == CerebroEnlaceTipos.Etiqueta).ToList();
+                        @if (etiquetas.Count > 0)
+                        {
+                            <div class="ce-tags">
+                                @foreach (var t in etiquetas)
+                                {
+                                    var clave = t.Clave;
+                                    <button class="ce-chip" title="Buscar las notas con esta etiqueta" @onclick="() => BuscarEtiquetaAsync(clave)">#@t.Etiqueta</button>
+                                }
+                            </div>
+                        }
+                    }
+                </div>
+                <div class="ce-side-block grow">
+                    <h4>Grafo local</h4>
+                    <div class="ce-local-graph" id="@_idGrafoLocal"></div>
+                    @if (_actual is null)
+                    {
+                        <div class="ce-muted sm">El grafo local muestra la nota abierta y sus vecinas.</div>
+                    }
+                </div>
+            </aside>
+        </div>
+    </div>
+}
+
+@if (_mostrarGrafo)
+{
+    <div class="modal-overlay">
+        <div class="modal-dialog ce-modal-graph">
+            <div class="modal-head">
+                <h3>Grafo de @_cerebro?.Nombre</h3>
+                <div class="ce-filters">
+                    <label><input type="checkbox" @bind="_verEtiquetas" @bind:after="PintarGrafoCompletoAsync" /> Etiquetas</label>
+                    <label><input type="checkbox" @bind="_verPendientes" @bind:after="PintarGrafoCompletoAsync" /> Pendientes</label>
+                    <label><input type="checkbox" @bind="_verSueltas" @bind:after="PintarGrafoCompletoAsync" /> Notas sueltas</label>
+                    <span class="ce-count">@(_grafo?.Nodos.Count ?? 0) nodos &middot; @(_grafo?.Aristas.Count ?? 0) enlaces</span>
+                </div>
+                <button class="modal-close" @onclick="CerrarGrafoAsync">&times;</button>
+            </div>
+            <div class="ce-full-graph" id="@_idGrafoCompleto"></div>
+            <div class="ce-modal-note">Rueda para acercar, arrastra el fondo para mover, arrastra un nodo para acomodarlo, doble clic para encuadrar. Clic en una nota la abre; en una etiqueta busca sus notas.</div>
+        </div>
+    </div>
+}
+
+@if (_mostrarPapelera)
+{
+    <div class="modal-overlay">
+        <div class="modal-dialog" style="max-width:680px;">
+            <div class="modal-head">
+                <h3>Papelera de @_cerebro?.Nombre</h3>
+                <button class="modal-close" disabled="@(_restaurandoId is not null)" @onclick="() => _mostrarPapelera = false">&times;</button>
+            </div>
+            <div class="modal-body">
+                @if (_papeleraCargando)
+                {
+                    <div class="ce-muted">Cargando notas archivadas...</div>
+                }
+                else if (_papelera.Count == 0)
+                {
+                    <div class="ce-muted">La papelera esta vacia. Las notas que archives quedan aqui y se pueden restaurar.</div>
+                }
+                else
+                {
+                    @foreach (var t in _papelera)
+                    {
+                        var item = t;
+                        <div class="ce-trash-row">
+                            <div class="ce-trash-main">
+                                <div class="ce-trash-title">@t.Titulo</div>
+                                @if (!string.IsNullOrEmpty(t.Resumen))
+                                {
+                                    <div class="ce-note-snip">@t.Resumen</div>
+                                }
+                                <div class="ce-muted sm">
+                                    Archivada @(t.ArchivadaEn is { } at ? Hace(at) : "")@(string.IsNullOrEmpty(t.ArchivadaPorNombre) ? "" : $" por {t.ArchivadaPorNombre}")@(string.IsNullOrEmpty(t.AutorNombre) ? "" : $" - autor: {t.AutorNombre}")
+                                </div>
+                                @if (t.TituloOcupado)
+                                {
+                                    <div class="ce-trash-warn">Ya hay otra nota con este titulo: volvera como "@t.Titulo (restaurada)".</div>
+                                }
+                            </div>
+                            @if (t.PuedeRestaurar)
+                            {
+                                <button class="btn btn-sm btn-outline-success" disabled="@(_restaurandoId is not null)" @onclick="() => RestaurarNotaAsync(item)">
+                                    @(_restaurandoId == t.Id ? "Restaurando..." : "Restaurar")
+                                </button>
+                            }
+                            else
+                            {
+                                <span class="ce-muted sm" title="Solo quien creo la nota o un administrador puede restaurarla">Sin permiso</span>
+                            }
+                        </div>
+                    }
+                }
+            </div>
+            <div class="modal-foot">
+                <small class="text-muted me-auto">Restaurar devuelve la nota con sus enlaces. Solo restaura su autor o un administrador de la entidad.</small>
+            </div>
+        </div>
+    </div>
+}
+
+@if (_mostrarAdjuntos)
+{
+    <div class="modal-overlay">
+        <div class="modal-dialog" style="max-width:900px;">
+            <div class="modal-head">
+                <h3>Adjuntos de @_cerebro?.Nombre <span class="ce-count">@_panelAdjuntos.Count</span></h3>
+                <div class="d-flex align-items-center gap-2">
+                    @if (!SoloLectura)
+                    {
+                        <label class="btn btn-sm btn-outline-secondary ce-attach @(_subiendo ? "busy" : null)" title="Imagen PNG/JPG/GIF/WEBP/BMP o PDF, max @(CerebroAdjuntos.MaxBytes / (1024 * 1024)) MB">
+                            @(_subiendo ? "Subiendo..." : "Subir")
+                            <InputFile OnChange="AlElegirAdjuntoPanel" accept=".png,.jpg,.jpeg,.gif,.webp,.bmp,.pdf" disabled="@_subiendo" />
+                        </label>
+                    }
+                    <button class="modal-close" @onclick="() => _mostrarAdjuntos = false">&times;</button>
+                </div>
+            </div>
+            <div class="modal-body">
+                @if (_panelCargando)
+                {
+                    <div class="ce-muted">Cargando adjuntos...</div>
+                }
+                else if (_panelAdjuntos.Count == 0)
+                {
+                    <div class="ce-muted">Aun no hay adjuntos. Subelos aqui, con "Adjuntar imagen o PDF" en el editor o importando un vault de Obsidian.</div>
+                }
+                else
+                {
+                    <div class="ce-assets">
+                        @foreach (var a in _panelAdjuntos)
+                        {
+                            var adj = a;
+                            var usado = a.UsadoEn ?? Array.Empty<string>();
+                            var url = CerebroEndpoints.UrlAdjunto(_cerebro!.Slug, a.Id);
+                            <div class="ce-asset">
+                                <a class="ce-asset-thumb" href="@url" target="_blank" rel="noopener" title="Abrir @a.Nombre">
+                                    @if (a.EsImagen)
+                                    {
+                                        <img src="@url" alt="@a.Nombre" loading="lazy" />
+                                    }
+                                    else
+                                    {
+                                        <span class="ce-asset-pdf">PDF</span>
+                                    }
+                                </a>
+                                <div class="ce-asset-name" title="@a.Nombre">@a.Nombre</div>
+                                <div class="ce-muted sm" title="@(usado.Count == 0 ? "Ninguna nota lo embebe" : string.Join(", ", usado))">
+                                    @Tamano(a.Tamano) &middot; @(usado.Count == 0 ? "sin usar" : usado.Count == 1 ? "en 1 nota" : $"en {usado.Count} notas")
+                                </div>
+                                <div class="ce-asset-actions">
+                                    @if (TieneNota && !SoloLectura)
+                                    {
+                                        <button class="btn btn-sm btn-outline-secondary" title="Insertar en la nota abierta" @onclick="() => InsertarAdjunto(adj)">Insertar</button>
+                                    }
+                                    @if (_actor?.EsAdmin == true && !SoloLectura)
+                                    {
+                                        <button class="btn btn-sm btn-outline-danger" title="Borrar definitivamente" disabled="@_borrandoAdjunto" @onclick="() => BorrarAdjuntoAsync(adj)">Borrar</button>
+                                    }
+                                </div>
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+            <div class="modal-foot">
+                <small class="text-muted me-auto">@(_actor?.EsAdmin == true ? "Borrar un adjunto es definitivo: las notas que lo usan lo muestran como 'no encontrado'." : "Solo un administrador de la entidad puede borrar adjuntos.")</small>
+            </div>
+        </div>
+    </div>
+}
+
+@if (_mostrarImportar)
+{
+    <div class="modal-overlay">
+        <div class="modal-dialog" style="max-width:640px;">
+            <div class="modal-head">
+                <h3>Importar vault de Obsidian</h3>
+                <button class="modal-close" disabled="@_importando" @onclick="() => _mostrarImportar = false">&times;</button>
+            </div>
+            <div class="modal-body">
+                <p class="ce-p">Comprime la carpeta del vault en un <b>.zip</b> y subelo. Cada archivo <code>.md</code> se vuelve una nota (el titulo es el nombre del archivo, como en Obsidian) y sus <code>[[enlaces]]</code> y <code>#etiquetas</code> se conectan en el grafo. Las imagenes (PNG, JPG, GIF, WEBP, BMP) y los PDF se suben como adjuntos; se ignoran <code>.obsidian/</code> y otros formatos. Maximo @(CerebroVault.MaxZipBytes / (1024 * 1024)) MB y @CerebroVault.MaxNotasPorVault.ToString("N0") notas.</p>
+                <InputFile OnChange="AlElegirVault" accept=".zip,application/zip" class="form-control form-control-sm" disabled="@_importando" />
+                <label class="ase-chk mt-2"><input type="checkbox" @bind="_sobrescribir" disabled="@_importando" /> Sobrescribir las notas que ya existen con el mismo titulo</label>
+                @if (_importError is not null)
+                {
+                    <div class="ase-alert mt-2" style="white-space:pre-wrap;">@_importError</div>
+                }
+                @if (_importResultado is { } r)
+                {
+                    <div class="ase-ok mt-2">
+                        <div><b>@r.Creadas</b> notas nuevas &middot; <b>@r.Actualizadas</b> actualizadas &middot; <b>@r.Omitidas</b> omitidas (ya existian) &middot; <b>@r.Enlaces</b> enlaces &middot; <b>@r.AdjuntosCreados</b> adjuntos@(r.AdjuntosReemplazados > 0 ? $" ({r.AdjuntosReemplazados} reemplazados)" : "")@(r.AdjuntosOmitidos > 0 ? $" ({r.AdjuntosOmitidos} ya existian)" : "")@(r.ArchivosIgnorados > 0 ? $" - {r.ArchivosIgnorados} archivos ignorados" : "")</div>
+                        @if (r.Avisos.Count > 0)
+                        {
+                            <ul class="mb-0">
+                                @foreach (var w in r.Avisos.Take(30))
+                                {
+                                    <li>@w</li>
+                                }
+                                @if (r.Avisos.Count > 30)
+                                {
+                                    <li>... y @(r.Avisos.Count - 30) avisos mas.</li>
+                                }
+                            </ul>
+                        }
+                    </div>
+                }
+            </div>
+            <div class="modal-foot">
+                <button class="btn btn-sm btn-outline-secondary" disabled="@_importando" @onclick="() => _mostrarImportar = false">Cerrar</button>
+                <button class="btn btn-sm btn-primary" disabled="@(_importando || _vault is null)" @onclick="ImportarAsync">@(_importando ? "Importando..." : "Importar")</button>
+            </div>
+        </div>
+    </div>
+}
+
+@if (_toast is not null)
+{
+    <div class="ce-toast">@_toast</div>
+}
+
+<style>
+.ce-page { display:flex; flex-direction:column; height:calc(100vh - 110px); min-height:520px; }
+.ce-top { display:flex; align-items:center; gap:12px; margin-bottom:10px; flex-wrap:wrap; }
+.ce-icon { --ce-accent:#7c3aed; width:34px; height:34px; border-radius:9px; display:grid; place-items:center; background:color-mix(in srgb, var(--ce-accent) 14%, white); color:var(--ce-accent); }
+.ce-icon svg { width:18px; height:18px; }
+.ce-brand { display:flex; flex-direction:column; min-width:0; flex:1; }
+.ce-name { font-weight:700; font-size:18px; }
+.ce-brand small { color:var(--muted-foreground); font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ce-locked { font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.04em; color:#92400e; background:#fef3c7; border:1px solid #fde68a; border-radius:999px; padding:3px 10px; white-space:nowrap; }
+.ce-shell { flex:1; min-height:0; display:flex; background:var(--card); border:1px solid var(--border); border-radius:12px; overflow:hidden; }
+.ce-list { width:290px; flex:0 0 290px; display:flex; flex-direction:column; min-height:0; border-right:1px solid var(--border); }
+.ce-list-head { padding:12px; border-bottom:1px solid var(--border); display:flex; flex-direction:column; gap:8px; }
+.ce-list-title { display:flex; align-items:baseline; justify-content:space-between; font-size:14px; }
+.ce-list-actions { display:flex; gap:6px; flex-wrap:wrap; }
+.ce-list-actions .btn { flex:1; }
+.ce-count { font-size:11px; color:var(--muted-foreground); background:var(--muted); border-radius:999px; padding:1px 8px; font-weight:600; }
+.ce-notes { flex:1; overflow-y:auto; padding:6px; }
+.ce-note { display:flex; flex-direction:column; gap:2px; width:100%; padding:8px 10px; border:0; border-radius:8px; background:none; text-align:left; cursor:pointer; }
+.ce-note:hover { background:var(--muted); }
+.ce-note.on { background:var(--primary-soft); }
+.ce-note-title { font-size:13px; font-weight:600; color:var(--foreground); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ce-note.on .ce-note-title { color:var(--accent-foreground); }
+.ce-note-snip { font-size:12px; color:var(--muted-foreground); display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.ce-note-meta { display:flex; gap:10px; font-size:11px; color:var(--muted-foreground); }
+.ce-muted { color:var(--muted-foreground); font-size:13px; padding:10px 6px; }
+.ce-muted.sm { font-size:11.5px; padding:2px 0; }
+.ce-center { flex:1; min-width:0; display:flex; flex-direction:column; min-height:0; }
+.ce-welcome { margin:auto; max-width:560px; padding:24px; text-align:center; }
+.ce-welcome h3 { font-size:20px; margin-bottom:6px; }
+.ce-welcome p { color:var(--muted-foreground); }
+.ce-syntax { text-align:left; font-size:13px; color:var(--muted-foreground); margin:12px auto; display:inline-block; }
+.ce-welcome-actions { display:flex; gap:8px; justify-content:center; }
+.ce-note-head { display:flex; align-items:center; gap:10px; padding:10px 16px; border-bottom:1px solid var(--border); flex-wrap:wrap; }
+.ce-title { flex:1; min-width:200px; border:0; outline:none; font-size:18px; font-weight:700; background:none; color:var(--foreground); }
+.ce-note-tools { display:flex; align-items:center; gap:8px; }
+.ce-status { font-size:11.5px; color:var(--muted-foreground); }
+.ce-status.dirty { color:#b45309; font-weight:600; }
+.ce-seg { display:inline-flex; border:1px solid var(--border); border-radius:8px; overflow:hidden; }
+.ce-seg button { border:0; background:var(--card); padding:4px 10px; font-size:12px; cursor:pointer; color:var(--muted-foreground); }
+.ce-seg button.on { background:var(--primary-soft); color:var(--accent-foreground); font-weight:600; }
+.ce-warn { margin:8px 16px 0; }
+.ce-editor-wrap { position:relative; flex:1; display:flex; flex-direction:column; min-height:0; }
+.ce-editor { flex:1; min-height:0; padding:14px 16px; border:0; outline:none; resize:none; font-family:ui-monospace, SFMono-Regular, Consolas, monospace; font-size:13.5px; line-height:1.55; background:var(--card); color:var(--foreground); }
+.ce-editor-help { display:flex; gap:14px; align-items:center; flex-wrap:wrap; padding:6px 16px; border-top:1px solid var(--border); font-size:11.5px; color:var(--muted-foreground); }
+.ce-editor-help code { font-size:11px; padding:1px 5px; border-radius:5px; background:var(--muted); }
+.ce-attach { position:relative; overflow:hidden; cursor:pointer; color:var(--primary); font-weight:600; margin:0; }
+.ce-attach input[type=file] { position:absolute; inset:0; opacity:0; cursor:pointer; }
+.ce-attach.busy { opacity:.6; pointer-events:none; }
+.ce-ac { position:absolute; left:16px; bottom:40px; z-index:20; min-width:280px; max-width:480px; max-height:260px; overflow-y:auto; background:var(--card); border:1px solid var(--border); border-radius:8px; box-shadow:var(--shadow-card); padding:4px; }
+.ce-ac-item { display:flex; gap:8px; align-items:center; padding:5px 8px; border-radius:6px; cursor:pointer; font-size:12.5px; }
+.ce-ac-item.on, .ce-ac-item:hover { background:var(--primary-soft); }
+.ce-ac-kind { font-size:10px; font-weight:700; text-transform:uppercase; color:#7c3aed; min-width:58px; }
+.ce-ac-kind.k-file { color:#64748b; }
+.ce-ac-kind.k-missing { color:#94a3b8; }
+.ce-ac-text { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ce-preview { flex:1; overflow-y:auto; padding:16px 22px; font-size:14px; line-height:1.6; }
+.ce-preview h1, .ce-preview h2, .ce-preview h3, .ce-preview h4 { margin:1em 0 .4em; font-weight:700; }
+.ce-preview h1 { font-size:1.5em; } .ce-preview h2 { font-size:1.3em; } .ce-preview h3 { font-size:1.12em; } .ce-preview h4, .ce-preview h5, .ce-preview h6 { font-size:1em; }
+.ce-preview blockquote { border-left:3px solid var(--border); margin:.6em 0; padding:.2em 0 .2em 12px; color:var(--muted-foreground); }
+.ce-preview code { font-size:.88em; background:var(--muted); padding:1px 5px; border-radius:5px; }
+.ce-preview .ce-code { background:#0f172a; color:#e2e8f0; border-radius:8px; padding:10px 12px; overflow-x:auto; font-size:12.5px; }
+.ce-preview .ce-code code { background:none; padding:0; color:inherit; }
+.ce-preview .ce-props { background:var(--muted); color:var(--muted-foreground); border-radius:8px; padding:8px 10px; font-size:12px; }
+.ce-preview .ce-callout { border:1px solid #ddd6fe; background:#f5f3ff; border-radius:8px; padding:8px 12px; margin:.6em 0; }
+.ce-preview .ce-callout-title { font-weight:700; color:#6d28d9; }
+.ce-preview .ce-table-wrap { overflow-x:auto; margin:.6em 0; }
+.ce-preview .ce-table { border-collapse:collapse; font-size:13px; }
+.ce-preview .ce-table th, .ce-preview .ce-table td { border:1px solid var(--border); padding:5px 9px; }
+.ce-preview .ce-table th { background:var(--muted); }
+.ce-preview .ce-task { list-style:none; margin-left:-1.2em; }
+.ce-preview .ce-task.done { color:var(--muted-foreground); text-decoration:line-through; }
+.ce-preview .ce-wl { color:#7c3aed; text-decoration:none; border-bottom:1px solid #c4b5fd; cursor:pointer; }
+.ce-preview .ce-wl.missing { color:#94a3b8; border-bottom-style:dashed; }
+.ce-preview .ce-tag { color:#15803d; background:#dcfce7; border-radius:999px; padding:0 7px; font-size:.86em; cursor:pointer; }
+.ce-preview .ce-img { max-width:100%; height:auto; border-radius:6px; border:1px solid var(--border); }
+.ce-preview .ce-file { display:inline-block; border:1px solid var(--border); border-radius:6px; padding:2px 8px; font-size:.9em; text-decoration:none; }
+.ce-preview .ce-embed.missing { display:inline-block; border:1px dashed #cbd5e1; color:#94a3b8; border-radius:6px; padding:2px 8px; font-size:.9em; }
+.ce-preview mark { background:#fef08a; padding:0 2px; }
+.ce-foot { padding:6px 16px; border-top:1px solid var(--border); font-size:11.5px; color:var(--muted-foreground); }
+.ce-side { width:280px; flex:0 0 280px; border-left:1px solid var(--border); display:flex; flex-direction:column; min-height:0; overflow-y:auto; }
+.ce-side-block { padding:10px 12px; border-bottom:1px solid var(--border); }
+.ce-side-block.grow { flex:1; display:flex; flex-direction:column; min-height:220px; border-bottom:0; }
+.ce-side-block h4 { font-size:12px; font-weight:700; text-transform:uppercase; letter-spacing:.04em; color:var(--muted-foreground); margin:0 0 6px; display:flex; align-items:center; gap:6px; }
+.ce-ref { display:flex; flex-direction:column; width:100%; text-align:left; border:0; background:none; border-radius:6px; padding:5px 6px; cursor:pointer; }
+.ce-ref:hover { background:var(--muted); }
+.ce-ref-title { font-size:12.5px; font-weight:600; color:#7c3aed; }
+.ce-ref-snip { font-size:11.5px; color:var(--muted-foreground); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ce-out { display:block; width:100%; text-align:left; border:0; background:none; border-radius:6px; padding:3px 6px; font-size:12.5px; color:#7c3aed; cursor:pointer; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ce-out:hover { background:var(--muted); }
+.ce-out.missing { color:#94a3b8; font-style:italic; }
+.ce-tags { display:flex; flex-wrap:wrap; gap:4px; margin-top:6px; }
+.ce-chip { border:0; background:#dcfce7; color:#15803d; border-radius:999px; padding:1px 8px; font-size:11.5px; cursor:pointer; }
+.ce-local-graph { flex:1; min-height:200px; border:1px solid var(--border); border-radius:8px; background:#fcfcfd; }
+.ce-modal-graph { max-width:1200px !important; width:96vw; height:88vh; display:flex; flex-direction:column; overflow:hidden !important; }
+.ce-modal-graph .modal-head { gap:12px; flex-wrap:wrap; }
+.ce-filters { display:flex; gap:14px; align-items:center; font-size:12.5px; flex:1; flex-wrap:wrap; }
+.ce-filters label { display:flex; gap:5px; align-items:center; cursor:pointer; }
+.ce-full-graph { flex:1; min-height:0; background:#fcfcfd; }
+.ce-modal-note { padding:8px 22px; border-top:1px solid var(--border); font-size:11.5px; color:var(--muted-foreground); }
+.ce-trash-row { display:flex; align-items:flex-start; gap:10px; padding:9px 0; border-bottom:1px solid var(--border); }
+.ce-trash-main { flex:1; min-width:0; }
+.ce-trash-title { font-weight:600; font-size:13.5px; }
+.ce-trash-warn { font-size:11.5px; color:#b45309; margin-top:2px; }
+.ce-assets { display:grid; grid-template-columns:repeat(auto-fill, minmax(160px, 1fr)); gap:12px; }
+.ce-asset { border:1px solid var(--border); border-radius:8px; padding:8px; display:flex; flex-direction:column; gap:4px; }
+.ce-asset-thumb { height:110px; display:grid; place-items:center; background:var(--muted); border-radius:6px; overflow:hidden; text-decoration:none; }
+.ce-asset-thumb img { max-width:100%; max-height:110px; object-fit:contain; }
+.ce-asset-pdf { font-weight:800; color:#b91c1c; font-size:18px; }
+.ce-asset-name { font-size:12px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ce-asset-actions { display:flex; gap:6px; flex-wrap:wrap; }
+.ce-p { font-size:13px; color:var(--muted-foreground); }
+.ce-toast { position:fixed; right:24px; bottom:24px; z-index:2000; background:#1e1b2e; color:#fff; padding:10px 16px; border-radius:10px; font-size:13px; box-shadow:0 10px 30px -10px rgba(0,0,0,.4); max-width:420px; }
+</style>
+
+@code {
+    [Parameter] public string Slug { get; set; } = string.Empty;
+    /// <summary>Nota a abrir (por titulo) al entrar: /cerebros/{slug}?nota=Titulo.</summary>
+    [SupplyParameterFromQuery(Name = "nota")] public string? Nota { get; set; }
+
+    private const string ColorPorDefecto = "#7c3aed";
+
+    private readonly string _idGrafoLocal = "ce-local-" + Guid.NewGuid().ToString("N")[..8];
+    private readonly string _idGrafoCompleto = "ce-full-" + Guid.NewGuid().ToString("N")[..8];
+
+    private CerebroActor? _actor;
+    private Guid? _sucursal;
+    private CerebroDetalleDto? _cerebro;
+    private string? _slugCargado;
+    private bool _cargando = true;
+    private bool _duplicando;
+
+    private bool _cargandoLista;
+    private List<CerebroNotaResumenDto> _notas = new();
+    private List<string> _titulos = new();
+    private HashSet<string> _claves = new(StringComparer.Ordinal);
+    private string _busqueda = string.Empty;
+    private CancellationTokenSource? _busquedaCts;
+
+    private CerebroNotaDto? _actual;
+    private bool _esNueva;
+    private string _borradorTitulo = string.Empty;
+    private string _borradorCuerpo = string.Empty;
+    private bool _editandoNota;
+    private bool _guardando;
+    private readonly ReentradaGuard _guarda = new();
+    private string? _error;
+    private bool _conflicto;
+
+    private CerebroGrafoDto? _grafo;
+    private bool _grafoLocalPendiente;
+    private bool _mostrarGrafo;
+    private bool _grafoCompletoPendiente;
+    private bool _verEtiquetas = true;
+    private bool _verPendientes = true;
+    private bool _verSueltas = true;
+
+    private bool _mostrarPapelera;
+    private bool _papeleraCargando;
+    private List<CerebroNotaArchivadaDto> _papelera = new();
+    private Guid? _restaurandoId;
+
+    private Dictionary<string, CerebroAdjuntoDto> _adjuntos = new(StringComparer.Ordinal);
+    private bool _subiendo;
+    private bool _mostrarAdjuntos;
+    private bool _panelCargando;
+    private bool _borrandoAdjunto;
+    private List<CerebroAdjuntoDto> _panelAdjuntos = new();
+
+    private bool _mostrarImportar;
+    private IBrowserFile? _vault;
+    private bool _sobrescribir;
+    private bool _importando;
+    private string? _importError;
+    private CerebroImportacionDto? _importResultado;
+
+    private ElementReference _editorRef;
+    private ElementReference _previewRef;
+    private bool _editorPendiente;
+    private bool _previewPendiente;
+    private string? _insertarPendiente;
+    private DotNetObjectReference<CerebroDetalle>? _self;
+
+    private string? _toast;
+    private CancellationTokenSource? _toastCts;
+
+    // Cache de la vista previa: el markdown se convierte solo cuando cambia el texto o lo que resuelve (notas/adjuntos).
+    private string? _previaFuente;
+    private int _previaSello = -1;
+    private int _sello;
+    private string _previaHtml = string.Empty;
+
+    /// <summary>Solo lectura: cerebro bloqueado por la plataforma o rol sin "cerebros.editar" (el servicio tambien lo exige).</summary>
+    private bool SoloLectura => _cerebro is null || _cerebro.Bloqueado || _actor is null || !_actor.PuedeEditar;
+
+    private bool TieneNota => _actual is not null || _esNueva;
+
+    private bool Sucio => _esNueva
+        ? !string.IsNullOrWhiteSpace(_borradorTitulo) || !string.IsNullOrWhiteSpace(_borradorCuerpo)
+        : _actual is not null && (_borradorTitulo != _actual.Titulo || _borradorCuerpo != _actual.Cuerpo);
+
+    private string TextoEstado => _guardando ? "Guardando..." : Sucio ? "Sin guardar" : _esNueva ? "Nueva" : "Guardada";
+
+    /// <summary>La misma regla del servicio: el admin, o quien puede editar y es el autor de la nota.</summary>
+    private bool PuedeArchivar => _actual is not null && _actor is not null
+        && (_actor.EsAdmin || (_actor.PuedeEditar && _actual.AutorUsuarioId == _actor.UsuarioId));
+
+    private string VistaPrevia
+    {
+        get
+        {
+            if (!ReferenceEquals(_previaFuente, _borradorCuerpo) || _previaSello != _sello)
+            {
+                _previaFuente = _borradorCuerpo;
+                _previaSello = _sello;
+                _previaHtml = CerebroMarkdown.AHtml(_borradorCuerpo, NotaExiste, UrlDeAdjunto);
+            }
+            return _previaHtml;
+        }
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_slugCargado == Slug) { return; }
+        _slugCargado = Slug;
+        _cargando = true;
+        Reiniciar();
+        if (_actor is null)
+        {
+            var user = (await AuthProvider.GetAuthenticationStateAsync()).User;
+            _actor = CerebroSesion.Actor(user);
+            _sucursal = CerebroSesion.Sucursal(user);
+        }
+        if (_actor is not null)
+        {
+            _self ??= DotNetObjectReference.Create(this);
+            try
+            {
+                _cerebro = await EjecutarAsync(() => CerebroSvc.ObtenerAsync(Slug));
+                if (_cerebro is not null)
+                {
+                    await RecargarListaAsync();
+                    await CargarGrafoAsync();
+                    if (!string.IsNullOrWhiteSpace(Nota)) { await AbrirNotaPorTituloAsync(Nota); }
+                }
+            }
+            catch (Exception ex)
+            {
+                _cerebro = null;
+                Toast(UiError.Tecnico("CBR", 920, ex));
+            }
+        }
+        _cargando = false;
+    }
+
+    private void Reiniciar()
+    {
+        _cerebro = null;
+        _notas = new();
+        _titulos = new();
+        _claves = new(StringComparer.Ordinal);
+        _busqueda = string.Empty;
+        _actual = null;
+        _esNueva = false;
+        _borradorTitulo = string.Empty;
+        _borradorCuerpo = string.Empty;
+        _editandoNota = false;
+        _error = null;
+        _conflicto = false;
+        _grafo = null;
+        _mostrarGrafo = false;
+        _mostrarPapelera = false;
+        _mostrarAdjuntos = false;
+        _mostrarImportar = false;
+        _adjuntos = new(StringComparer.Ordinal);
+        _sello++;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_self is null || _cerebro is null) { return; }
+        if (_editandoNota && _editorPendiente)
+        {
+            _editorPendiente = false;
+            try
+            {
+                await JS.InvokeVoidAsync("visalCerebro.bindEditor", _editorRef, _self);
+                await JS.InvokeVoidAsync("visalCerebro.setCandidates", _editorRef, Candidatos());
+                if (_insertarPendiente is { } texto)
+                {
+                    _insertarPendiente = null;
+                    // Los adjuntos embebidos (![[...]]) van en su propia linea; los enlaces, en linea.
+                    await JS.InvokeVoidAsync("visalCerebro.insert", _editorRef, texto, texto.StartsWith("![[", StringComparison.Ordinal));
+                }
+                else
+                {
+                    await JS.InvokeVoidAsync("visalCerebro.focusEnd", _editorRef);
+                }
+            }
+            catch (JSException) { }
+        }
+        if (!_editandoNota && _previewPendiente && TieneNota)
+        {
+            _previewPendiente = false;
+            try { await JS.InvokeVoidAsync("visalCerebro.bindPreview", _previewRef, _self); } catch (JSException) { }
+        }
+        if (_grafoLocalPendiente)
+        {
+            _grafoLocalPendiente = false;
+            await PintarGrafoLocalAsync();
+        }
+        if (_mostrarGrafo && _grafoCompletoPendiente)
+        {
+            _grafoCompletoPendiente = false;
+            await PintarGrafoCompletoAsync();
+        }
+    }
+
+    // ------------------------------------------------------------------ JS -> .NET
+
+    [JSInvokable]
+    public async Task OnBrainLink(string kind, string key)
+    {
+        switch (kind)
+        {
+            case CerebroEnlaceTipos.Nota:
+                if (!await ConfirmarDescarteAsync()) { return; }
+                await AbrirNotaPorTituloAsync(key);
+                break;
+            case CerebroEnlaceTipos.Etiqueta:
+                await BuscarEtiquetaAsync(key);
+                break;
+        }
+        await InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public async Task OnGraphNode(string kind, string key, string noteId, string label)
+    {
+        if (kind == CerebroEnlaceTipos.Nota && Guid.TryParse(noteId, out var id))
+        {
+            await CerrarGrafoAsync();
+            await AbrirNotaAsync(id);
+        }
+        else if (kind == "missing")
+        {
+            await CerrarGrafoAsync();
+            if (!SoloLectura && await ConfirmarDescarteAsync()) { IniciarNueva(label, string.Empty); }
+        }
+        else if (kind == CerebroEnlaceTipos.Etiqueta)
+        {
+            await CerrarGrafoAsync();
+            await BuscarEtiquetaAsync(key);
+        }
+        await InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public async Task OnSaveShortcut()
+    {
+        // El JS dispara "input" antes: se espera un ciclo para que el @bind aplique el texto.
+        await Task.Yield();
+        // Una llamada desde JS no repinta sola (a diferencia de @onclick): se pinta "Guardando..." y luego el resultado.
+        await InvokeAsync(async () =>
+        {
+            var guardado = GuardarAsync();
+            StateHasChanged();
+            await guardado;
+            StateHasChanged();
+        });
+    }
+
+    // ------------------------------------------------------------------ notas
+
+    private async Task RecargarListaAsync()
+    {
+        _cargandoLista = true;
+        try
+        {
+            var todas = await EjecutarAsync(() => NotasSvc.ListarNotasAsync(Slug));
+            _titulos = todas.Select(n => n.Titulo).OrderBy(t => t, StringComparer.OrdinalIgnoreCase).ToList();
+            _claves = todas.Select(n => CerebroEnlaces.NormalizarTitulo(n.Titulo)).ToHashSet(StringComparer.Ordinal);
+            var termino = _busqueda;
+            _notas = string.IsNullOrWhiteSpace(termino)
+                ? todas.ToList()
+                : (await EjecutarAsync(() => NotasSvc.ListarNotasAsync(Slug, termino))).ToList();
+            await RecargarAdjuntosAsync();
+            _sello++;
+        }
+        finally
+        {
+            _cargandoLista = false;
+        }
+    }
+
+    private async Task AlCambiarBusqueda()
+    {
+        _busquedaCts?.Cancel();
+        var cts = _busquedaCts = new CancellationTokenSource();
+        try { await Task.Delay(250, cts.Token); } catch (TaskCanceledException) { return; }
+        var termino = _busqueda;
+        try
+        {
+            var lista = await EjecutarAsync(() => NotasSvc.ListarNotasAsync(Slug, string.IsNullOrWhiteSpace(termino) ? null : termino));
+            if (cts.IsCancellationRequested) { return; }
+            _notas = lista.ToList();
+        }
+        catch (Exception ex)
+        {
+            Toast(UiError.Tecnico("CBR", 921, ex));
+        }
+        StateHasChanged();
+    }
+
+    private async Task BuscarEtiquetaAsync(string clave)
+    {
+        _busqueda = "#" + clave;
+        await AlCambiarBusqueda();
+    }
+
+    private async Task AbrirNotaAsync(Guid id)
+    {
+        if (_actual?.Id == id && !_esNueva) { return; }
+        if (!await ConfirmarDescarteAsync()) { return; }
+        try
+        {
+            var nota = await EjecutarAsync(() => NotasSvc.ObtenerNotaAsync(Slug, id));
+            if (nota is null)
+            {
+                Toast("La nota ya no existe (fue archivada).");
+                await RecargarListaAsync();
+                return;
+            }
+            MostrarNota(nota);
+        }
+        catch (Exception ex)
+        {
+            Toast(UiError.Tecnico("CBR", 922, ex));
+        }
+    }
+
+    private async Task AbrirNotaPorTituloAsync(string titulo)
+    {
+        var nota = await EjecutarAsync(() => NotasSvc.ObtenerNotaAsync(Slug, null, titulo));
+        if (nota is not null) { MostrarNota(nota); }
+        else if (SoloLectura) { Toast($"La nota '{titulo}' no existe en este cerebro."); }
+        else if (CerebroEnlaces.LimpiarTitulo(titulo).Titulo is { } limpio) { IniciarNueva(limpio, string.Empty); }
+    }
+
+    private async Task AlClicEnlaceLateralAsync(CerebroNotaEnlaceDto enlace)
+    {
+        if (enlace.NotaId is Guid id && _claves.Contains(enlace.Clave)) { await AbrirNotaAsync(id); return; }
+        if (!await ConfirmarDescarteAsync()) { return; }
+        await AbrirNotaPorTituloAsync(enlace.Etiqueta);
+    }
+
+    private void MostrarNota(CerebroNotaDto nota)
+    {
+        _actual = nota;
+        _esNueva = false;
+        _borradorTitulo = nota.Titulo;
+        _borradorCuerpo = nota.Cuerpo;
+        _error = null;
+        _conflicto = false;
+        _editandoNota = !SoloLectura && string.IsNullOrWhiteSpace(nota.Cuerpo);
+        _editorPendiente = _editandoNota;
+        _previewPendiente = !_editandoNota;
+        _grafoLocalPendiente = true;
+    }
+
+    private void IniciarNueva(string titulo, string cuerpo)
+    {
+        if (SoloLectura) { return; }
+        _actual = null;
+        _esNueva = true;
+        _borradorTitulo = titulo;
+        _borradorCuerpo = cuerpo;
+        _error = null;
+        _conflicto = false;
+        _editandoNota = true;
+        _editorPendiente = true;
+        _grafoLocalPendiente = true;
+    }
+
+    private async Task NuevaNotaAsync()
+    {
+        if (!await ConfirmarDescarteAsync()) { return; }
+        IniciarNueva(string.Empty, string.Empty);
+    }
+
+    private void CambiarModo(bool editar)
+    {
+        if (SoloLectura) { editar = false; }
+        if (_editandoNota == editar) { return; }
+        _editandoNota = editar;
+        _editorPendiente = editar;
+        _previewPendiente = !editar;
+    }
+
+    private async Task GuardarAsync()
+    {
+        if (_actor is null || _guardando || !Sucio || SoloLectura) { return; }
+        if (!_guarda.Entrar()) { return; }
+        _guardando = true;
+        _error = null;
+        _conflicto = false;
+        try
+        {
+            var id = _esNueva ? (Guid?)null : _actual?.Id;
+            var version = _esNueva ? (long?)null : _actual?.Version;
+            var titulo = _borradorTitulo;
+            var cuerpo = _borradorCuerpo;
+            var actor = _actor;
+            var res = await EjecutarAsync(() => NotasSvc.GuardarNotaAsync(Slug, id, titulo, cuerpo, version, actor));
+            if (!res.EsOk || res.Valor is null)
+            {
+                _error = res.Mensaje ?? "No se pudo guardar la nota.";
+                _conflicto = res.Estado == CerebroEstado.Conflict && id is not null && (res.Mensaje ?? string.Empty).Contains("Recargala", StringComparison.Ordinal);
+                return;
+            }
+            var renombrada = !_esNueva && _actual is not null && _actual.Titulo != res.Valor.Titulo;
+            MostrarNota(res.Valor);
+            _editandoNota = false;
+            _editorPendiente = false;
+            _previewPendiente = true;
+            await RecargarListaAsync();
+            await CargarGrafoAsync();
+            Toast(renombrada ? "Nota renombrada: se actualizaron los enlaces que la mencionaban." : "Nota guardada.");
+        }
+        catch (Exception ex)
+        {
+            _error = UiError.Tecnico("CBR", 923, ex);
+        }
+        finally
+        {
+            _guardando = false;
+            _guarda.Salir();
+        }
+    }
+
+    private async Task RecargarActualAsync()
+    {
+        if (_actual is null) { return; }
+        var id = _actual.Id;
+        var nota = await EjecutarAsync(() => NotasSvc.ObtenerNotaAsync(Slug, id));
+        if (nota is not null) { MostrarNota(nota); }
+    }
+
+    private async Task ArchivarNotaAsync()
+    {
+        if (_actor is null || _actual is null) { return; }
+        if (!_guarda.Entrar()) { return; }
+        try
+        {
+            if (!await ConfirmarAsync($"Archivar la nota '{_actual.Titulo}'? Las notas que la enlazan la mostraran como pendiente. Podras restaurarla desde la papelera.")) { return; }
+            var id = _actual.Id;
+            var actor = _actor;
+            var res = await EjecutarAsync(() => NotasSvc.ArchivarNotaAsync(Slug, id, actor));
+            if (!res.EsOk)
+            {
+                _error = res.Mensaje;
+                return;
+            }
+            _actual = null;
+            _esNueva = false;
+            _borradorTitulo = string.Empty;
+            _borradorCuerpo = string.Empty;
+            await RecargarListaAsync();
+            await CargarGrafoAsync();
+            Toast("Nota archivada. Puedes restaurarla desde la papelera.");
+        }
+        catch (Exception ex)
+        {
+            _error = UiError.Tecnico("CBR", 924, ex);
+        }
+        finally
+        {
+            _guarda.Salir();
+        }
+    }
+
+    private async Task DuplicarAsync()
+    {
+        if (_actor is null || _cerebro is null || _duplicando) { return; }
+        _duplicando = true;
+        try
+        {
+            var slug = _cerebro.Slug;
+            var actor = _actor;
+            var res = await EjecutarAsync(() => CerebroSvc.DuplicarAsync(slug, null, actor));
+            if (!res.EsOk || res.Valor is null)
+            {
+                Toast(res.Mensaje ?? "No se pudo duplicar el cerebro.");
+                return;
+            }
+            Nav.NavigateTo($"cerebros/{res.Valor.Slug}");
+        }
+        catch (Exception ex)
+        {
+            Toast(UiError.Tecnico("CBR", 925, ex));
+        }
+        finally
+        {
+            _duplicando = false;
+        }
+    }
+
+    // ------------------------------------------------------------------ papelera
+
+    private async Task AbrirPapeleraAsync()
+    {
+        if (_actor is null) { return; }
+        _mostrarPapelera = true;
+        _papeleraCargando = true;
+        try
+        {
+            var actor = _actor;
+            _papelera = (await EjecutarAsync(() => NotasSvc.ListarArchivadasAsync(Slug, actor))).ToList();
+        }
+        catch (Exception ex)
+        {
+            Toast(UiError.Tecnico("CBR", 926, ex));
+        }
+        finally
+        {
+            _papeleraCargando = false;
+        }
+    }
+
+    private async Task RestaurarNotaAsync(CerebroNotaArchivadaDto item)
+    {
+        if (_actor is null || _restaurandoId is not null) { return; }
+        if (!await ConfirmarDescarteAsync()) { return; }
+        _restaurandoId = item.Id;
+        try
+        {
+            var actor = _actor;
+            var res = await EjecutarAsync(() => NotasSvc.RestaurarNotaAsync(Slug, item.Id, actor));
+            if (!res.EsOk || res.Valor is null)
+            {
+                Toast(res.Mensaje ?? "No se pudo restaurar la nota.");
+                _restaurandoId = null;
+                await AbrirPapeleraAsync();
+                return;
+            }
+            _mostrarPapelera = false;
+            MostrarNota(res.Valor);
+            await RecargarListaAsync();
+            await CargarGrafoAsync();
+            Toast(res.Valor.Titulo == item.Titulo ? $"Nota '{item.Titulo}' restaurada." : $"Nota restaurada como '{res.Valor.Titulo}'.");
+        }
+        catch (Exception ex)
+        {
+            Toast(UiError.Tecnico("CBR", 927, ex));
+        }
+        finally
+        {
+            _restaurandoId = null;
+        }
+    }
+
+    private async Task<bool> ConfirmarDescarteAsync()
+        => !Sucio || await ConfirmarAsync("Hay cambios sin guardar en la nota. Descartarlos?");
+
+    private async Task<bool> ConfirmarAsync(string mensaje)
+    {
+        try { return await JS.InvokeAsync<bool>("visalCerebro.confirm", mensaje); }
+        catch (JSException) { return false; }
+    }
+
+    // ------------------------------------------------------------------ adjuntos
+
+    private async Task RecargarAdjuntosAsync()
+    {
+        var lista = await EjecutarAsync(() => NotasSvc.ListarAdjuntosAsync(Slug));
+        _adjuntos = lista.GroupBy(a => CerebroAdjuntos.Clave(a.Nombre)).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        _sello++;
+    }
+
+    /// <summary>URL del adjunto por la referencia escrita en la nota (nombre o ruta de Obsidian).</summary>
+    private string? UrlDeAdjunto(string referencia)
+        => _cerebro is not null && _adjuntos.TryGetValue(CerebroAdjuntos.Clave(referencia), out var a) ? CerebroEndpoints.UrlAdjunto(_cerebro.Slug, a.Id) : null;
+
+    private bool NotaExiste(string clave) => _claves.Contains(clave);
+
+    private Task AlElegirAdjuntoEditor(InputFileChangeEventArgs e) => SubirAdjuntoAsync(e.File, insertar: true);
+
+    private async Task AlElegirAdjuntoPanel(InputFileChangeEventArgs e)
+    {
+        await SubirAdjuntoAsync(e.File, insertar: false);
+        await CargarPanelAdjuntosAsync();
+    }
+
+    private async Task SubirAdjuntoAsync(IBrowserFile archivo, bool insertar)
+    {
+        if (_actor is null || SoloLectura || _subiendo) { return; }
+        if (archivo.Size > CerebroAdjuntos.MaxBytes)
+        {
+            Toast($"El adjunto supera {CerebroAdjuntos.MaxBytes / (1024 * 1024)} MB.");
+            return;
+        }
+        _subiendo = true;
+        try
+        {
+            byte[] bytes;
+            await using (var stream = archivo.OpenReadStream(CerebroAdjuntos.MaxBytes))
+            using (var ms = new MemoryStream())
+            {
+                await stream.CopyToAsync(ms);
+                bytes = ms.ToArray();
+            }
+            var nombre = archivo.Name;
+            var actor = _actor;
+            var res = await EjecutarAsync(() => NotasSvc.SubirAdjuntoAsync(Slug, nombre, bytes, actor));
+            if (!res.EsOk || res.Valor is null)
+            {
+                Toast(res.Mensaje ?? "No se pudo subir el adjunto.");
+                return;
+            }
+            await RecargarAdjuntosAsync();
+            if (insertar)
+            {
+                _insertarPendiente = $"![[{res.Valor.Nombre}]]";
+                _editorPendiente = true;
+            }
+            Toast($"Adjunto '{res.Valor.Nombre}' subido.");
+        }
+        catch (IOException ex)
+        {
+            Toast("No se pudo leer el archivo: " + ex.Message);
+        }
+        catch (Exception ex)
+        {
+            Toast(UiError.Tecnico("CBR", 928, ex));
+        }
+        finally
+        {
+            _subiendo = false;
+        }
+    }
+
+    private async Task AbrirAdjuntosAsync()
+    {
+        _mostrarAdjuntos = true;
+        await CargarPanelAdjuntosAsync();
+    }
+
+    private async Task CargarPanelAdjuntosAsync()
+    {
+        _panelCargando = true;
+        try { _panelAdjuntos = (await EjecutarAsync(() => NotasSvc.ListarAdjuntosAsync(Slug, conUso: true))).ToList(); }
+        catch (Exception ex) { Toast(UiError.Tecnico("CBR", 929, ex)); }
+        finally { _panelCargando = false; }
+    }
+
+    /// <summary>Inserta el adjunto en la nota abierta (pasa a modo edicion).</summary>
+    private void InsertarAdjunto(CerebroAdjuntoDto adjunto)
+    {
+        if (!TieneNota || SoloLectura) { return; }
+        _mostrarAdjuntos = false;
+        _insertarPendiente = $"![[{adjunto.Nombre}]]";
+        _editandoNota = true;
+        _editorPendiente = true;
+        _previewPendiente = false;
+    }
+
+    private async Task BorrarAdjuntoAsync(CerebroAdjuntoDto adjunto)
+    {
+        if (_actor is null || _borrandoAdjunto) { return; }
+        var usado = adjunto.UsadoEn ?? Array.Empty<string>();
+        var mensaje = $"Borrar definitivamente el adjunto '{adjunto.Nombre}'? No se puede deshacer."
+            + (usado.Count > 0 ? $" Lo usan {usado.Count} nota(s): {string.Join(", ", usado.Take(5))}{(usado.Count > 5 ? "..." : "")}; ahi quedara como 'no encontrado'." : "");
+        _borrandoAdjunto = true;
+        try
+        {
+            if (!await ConfirmarAsync(mensaje)) { return; }
+            var actor = _actor;
+            var res = await EjecutarAsync(() => NotasSvc.BorrarAdjuntoAsync(Slug, adjunto.Id, actor));
+            if (!res.EsOk)
+            {
+                Toast(res.Mensaje ?? "No se pudo borrar el adjunto.");
+                return;
+            }
+            await RecargarAdjuntosAsync();
+            await CargarPanelAdjuntosAsync();
+            Toast($"Adjunto '{adjunto.Nombre}' borrado.");
+        }
+        catch (Exception ex)
+        {
+            Toast(UiError.Tecnico("CBR", 930, ex));
+        }
+        finally
+        {
+            _borrandoAdjunto = false;
+        }
+    }
+
+    private static string Tamano(long bytes) => bytes >= 1024 * 1024 ? $"{bytes / (1024d * 1024):0.#} MB" : $"{Math.Max(1, bytes / 1024)} KB";
+
+    // ------------------------------------------------------------------ importar vault
+
+    private void AbrirImportar()
+    {
+        _mostrarImportar = true;
+        _importResultado = null;
+        _importError = null;
+        _vault = null;
+    }
+
+    private void AlElegirVault(InputFileChangeEventArgs e)
+    {
+        _vault = e.File;
+        _importError = null;
+        _importResultado = null;
+    }
+
+    private async Task ImportarAsync()
+    {
+        if (_actor is null || _vault is null || _importando || SoloLectura) { return; }
+        if (_vault.Size > CerebroVault.MaxZipBytes)
+        {
+            _importError = $"El ZIP supera {CerebroVault.MaxZipBytes / (1024 * 1024)} MB.";
+            return;
+        }
+        _importando = true;
+        _importError = null;
+        _importResultado = null;
+        try
+        {
+            byte[] bytes;
+            await using (var stream = _vault.OpenReadStream(CerebroVault.MaxZipBytes))
+            using (var ms = new MemoryStream())
+            {
+                await stream.CopyToAsync(ms);
+                bytes = ms.ToArray();
+            }
+            var sobrescribir = _sobrescribir;
+            var actor = _actor;
+            var res = await EjecutarAsync(() => NotasSvc.ImportarVaultAsync(Slug, bytes, sobrescribir, actor));
+            if (!res.EsOk || res.Valor is null)
+            {
+                _importError = res.Mensaje ?? "No se pudo importar el vault.";
+                return;
+            }
+            _importResultado = res.Valor;
+            _vault = null;
+            await RecargarListaAsync();
+            await CargarGrafoAsync();
+        }
+        catch (IOException ex)
+        {
+            _importError = "No se pudo leer el archivo: " + ex.Message;
+        }
+        catch (Exception ex)
+        {
+            _importError = UiError.Tecnico("CBR", 931, ex);
+        }
+        finally
+        {
+            _importando = false;
+        }
+    }
+
+    // ------------------------------------------------------------------ grafo
+
+    private async Task CargarGrafoAsync()
+    {
+        _grafo = await EjecutarAsync(() => NotasSvc.ObtenerGrafoAsync(Slug));
+        _grafoLocalPendiente = true;
+        _grafoCompletoPendiente = _mostrarGrafo;
+    }
+
+    private async Task AbrirGrafoAsync()
+    {
+        try { await CargarGrafoAsync(); }
+        catch (Exception ex) { Toast(UiError.Tecnico("CBR", 932, ex)); return; }
+        _mostrarGrafo = true;
+        _grafoCompletoPendiente = true;
+    }
+
+    private async Task CerrarGrafoAsync()
+    {
+        _mostrarGrafo = false;
+        await JsDisponerAsync(_idGrafoCompleto);
+    }
+
+    private async Task PintarGrafoCompletoAsync()
+    {
+        if (_grafo is null || _self is null || !_mostrarGrafo) { return; }
+        var ocultos = new HashSet<string>(StringComparer.Ordinal);
+        if (!_verEtiquetas) { ocultos.Add(CerebroEnlaceTipos.Etiqueta); }
+        if (!_verPendientes) { ocultos.Add("missing"); }
+        var nodos = _grafo.Nodos.Where(n => !ocultos.Contains(n.Tipo)).ToList();
+        var ids = nodos.Select(n => n.Id).ToHashSet(StringComparer.Ordinal);
+        var aristas = _grafo.Aristas.Where(e => ids.Contains(e.Origen) && ids.Contains(e.Destino)).ToList();
+        if (!_verSueltas)
+        {
+            var conectados = aristas.SelectMany(e => new[] { e.Origen, e.Destino }).ToHashSet(StringComparer.Ordinal);
+            nodos = nodos.Where(n => conectados.Contains(n.Id)).ToList();
+        }
+        await PintarGrafoAsync(_idGrafoCompleto, nodos, aristas, false, NodoActual);
+    }
+
+    private async Task PintarGrafoLocalAsync()
+    {
+        if (_self is null) { return; }
+        if (_grafo is null || NodoActual is not { } centro)
+        {
+            await JsDisponerAsync(_idGrafoLocal);
+            return;
+        }
+        var vecinos = new HashSet<string>(StringComparer.Ordinal) { centro };
+        foreach (var e in _grafo.Aristas)
+        {
+            if (e.Origen == centro) { vecinos.Add(e.Destino); }
+            if (e.Destino == centro) { vecinos.Add(e.Origen); }
+        }
+        var nodos = _grafo.Nodos.Where(n => vecinos.Contains(n.Id)).ToList();
+        var aristas = _grafo.Aristas.Where(e => vecinos.Contains(e.Origen) && vecinos.Contains(e.Destino)).ToList();
+        await PintarGrafoAsync(_idGrafoLocal, nodos, aristas, true, centro);
+    }
+
+    private string? NodoActual => _actual is null ? null : "note:" + _actual.Id.ToString("N");
+
+    private async Task PintarGrafoAsync(string elementoId, IEnumerable<CerebroNodoDto> nodos, IEnumerable<CerebroAristaDto> aristas, bool compacto, string? foco)
+    {
+        var datos = new
+        {
+            nodes = nodos.Select(n => new { id = n.Id, kind = n.Tipo, label = n.Etiqueta, degree = n.Grado, noteId = n.NotaId?.ToString(), key = n.Clave }),
+            edges = aristas.Select(e => new { source = e.Origen, target = e.Destino })
+        };
+        try
+        {
+            await JS.InvokeAsync<bool>("visalCerebro.renderGraphById", elementoId, datos, _self, new { compact = compacto, focus = foco });
+        }
+        catch (JSException) { }
+    }
+
+    private async Task JsDisponerAsync(string elementoId)
+    {
+        try { await JS.InvokeVoidAsync("visalCerebro.disposeGraphById", elementoId); }
+        catch (JSException) { }
+        catch (JSDisconnectedException) { }
+        catch (TaskCanceledException) { }
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    /// <summary>Candidatos del autocompletado "[[": notas y adjuntos del cerebro.</summary>
+    private object[] Candidatos()
+    {
+        var lista = new List<object>();
+        lista.AddRange(_titulos.Select(t => (object)new { kind = "note", label = t, value = t }));
+        lista.AddRange(_adjuntos.Values.Take(500).Select(a => (object)new { kind = "file", label = a.Nombre, value = a.Nombre }));
+        return lista.ToArray();
+    }
+
+    /// <summary>Cada llamada corre con el tenant de la sesion en el TenantAmbient (en el circuito puede no haber
+    /// HttpContext); el servicio abre y cierra su propio DbContext.</summary>
+    private async Task<T> EjecutarAsync<T>(Func<Task<T>> accion)
+    {
+        using var _ = TenantAmbient.Scope(_actor!.TenantId, _actor.UsuarioId, _sucursal);
+        return await accion();
+    }
+
+    private void Toast(string mensaje)
+    {
+        _toast = mensaje;
+        _toastCts?.Cancel();
+        var cts = _toastCts = new CancellationTokenSource();
+        _ = Task.Delay(mensaje.StartsWith('[') ? 8000 : 3500, cts.Token).ContinueWith(_ =>
+        {
+            if (cts.IsCancellationRequested) { return; }
+            _toast = null;
+            _ = InvokeAsync(StateHasChanged);
+        }, TaskScheduler.Default);
+    }
+
+    private static string Color(string? color)
+        => color is { Length: 7 } c && c[0] == '#' && c.Skip(1).All(Uri.IsHexDigit) ? c : ColorPorDefecto;
+
+    private static string Hace(DateTimeOffset cuando)
+    {
+        var d = DateTimeOffset.UtcNow - cuando;
+        if (d.TotalMinutes < 1) { return "ahora"; }
+        if (d.TotalHours < 1) { return $"hace {(int)d.TotalMinutes} min"; }
+        if (d.TotalDays < 1) { return $"hace {(int)d.TotalHours} h"; }
+        return $"hace {(int)d.TotalDays} d";
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _busquedaCts?.Cancel();
+        _toastCts?.Cancel();
+        await JsDisponerAsync(_idGrafoLocal);
+        await JsDisponerAsync(_idGrafoCompleto);
+        _self?.Dispose();
+    }
+}

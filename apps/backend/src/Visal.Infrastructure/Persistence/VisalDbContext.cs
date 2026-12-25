@@ -309,6 +309,15 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
     public DbSet<LocationEstadoHistorial> LocationEstadosHistorial => Set<LocationEstadoHistorial>();
     public DbSet<TrasladoPendiente> TrasladosPendientes => Set<TrasladoPendiente>();
     public DbSet<EpisodioBitacora> EpisodioBitacoras => Set<EpisodioBitacora>();
+    // Cerebros (bases de conocimiento tipo Obsidian, portado de ECOREX) + vinculo agente IA - cerebro.
+    public DbSet<Cerebro> Cerebros => Set<Cerebro>();
+    public DbSet<CerebroCategoria> CerebroCategorias => Set<CerebroCategoria>();
+    public DbSet<CerebroNota> CerebroNotas => Set<CerebroNota>();
+    public DbSet<CerebroNotaEnlace> CerebroNotaEnlaces => Set<CerebroNotaEnlace>();
+    public DbSet<CerebroAdjunto> CerebroAdjuntos => Set<CerebroAdjunto>();
+    public DbSet<CerebroPlantilla> CerebroPlantillas => Set<CerebroPlantilla>();
+    public DbSet<CerebroPlantillaNota> CerebroPlantillaNotas => Set<CerebroPlantillaNota>();
+    public DbSet<AiAgentCerebro> AiAgentCerebros => Set<AiAgentCerebro>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
@@ -376,6 +385,7 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
         ConfigurePlataformaAccesoClinico(modelBuilder);
         ConfigureUrgencias(modelBuilder);
         ConfigureHospitalizacion(modelBuilder);
+        ConfigureCerebros(modelBuilder);
 
         // Ingesta de correos -> PQR (buzones IMAP por tenant + bitacora/dedup).
         modelBuilder.Entity<TenantEmailIngestConfig>(b =>
@@ -3089,6 +3099,109 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
             b.HasOne<Rol>().WithMany().HasForeignKey(x => x.RolCoordinacionCamasId).OnDelete(DeleteBehavior.Restrict);
             b.HasIndex(x => new { x.TenantId, x.SucursalId }).IsUnique().AreNullsDistinct(false)
                 .HasDatabaseName("ux_hospitalizacion_policies_sede");
+        });
+    }
+
+    /// <summary>
+    /// Cerebros (portado de ECOREX ADR-0200): 6 tablas tenant-scoped (cerebros, categorias, notas, enlaces derivados,
+    /// adjuntos y vinculo agente IA - cerebro) y 2 de plataforma (plantillas y sus notas). Archivado logico con
+    /// archivado_en (sin filtro global: los servicios lo excluyen) y unicos filtrados por "archivado_en IS NULL".
+    /// Version es token de concurrencia (el servicio la incrementa y compara con la del cliente).
+    /// </summary>
+    private static void ConfigureCerebros(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<CerebroCategoria>(b =>
+        {
+            b.ToTable("cerebro_categorias");
+            b.Property(x => x.Nombre).HasMaxLength(80).IsRequired();
+            b.Property(x => x.Color).HasMaxLength(9);
+            b.HasIndex(x => new { x.TenantId, x.Nombre }).IsUnique().HasFilter("archivado_en IS NULL")
+                .HasDatabaseName("ux_cerebro_categorias_nombre");
+        });
+
+        modelBuilder.Entity<Cerebro>(b =>
+        {
+            b.ToTable("cerebros");
+            b.Property(x => x.Slug).HasMaxLength(40).IsRequired();
+            b.Property(x => x.Nombre).HasMaxLength(150).IsRequired();
+            b.Property(x => x.Descripcion).HasMaxLength(600);
+            b.Property(x => x.CreadoPorNombre).HasMaxLength(150);
+            b.Property(x => x.Version).IsConcurrencyToken();
+            b.HasOne(x => x.Categoria).WithMany().HasForeignKey(x => x.CategoriaId).OnDelete(DeleteBehavior.SetNull);
+            b.HasIndex(x => new { x.TenantId, x.Slug }).IsUnique().HasFilter("archivado_en IS NULL")
+                .HasDatabaseName("ux_cerebros_slug");
+            b.HasIndex(x => new { x.TenantId, x.PlantillaOrigenId });
+        });
+
+        modelBuilder.Entity<CerebroNota>(b =>
+        {
+            b.ToTable("cerebro_notas");
+            b.Property(x => x.Titulo).HasMaxLength(200).IsRequired();
+            b.Property(x => x.TituloClave).HasMaxLength(200).IsRequired();
+            b.Property(x => x.Cuerpo).HasColumnType("text").IsRequired();
+            b.Property(x => x.AutorNombre).HasMaxLength(150);
+            b.Property(x => x.ActualizadoPorNombre).HasMaxLength(150);
+            b.Property(x => x.ImportadoDe).HasMaxLength(500);
+            b.Property(x => x.Version).IsConcurrencyToken();
+            b.HasOne(x => x.Cerebro).WithMany().HasForeignKey(x => x.CerebroId).OnDelete(DeleteBehavior.Restrict);
+            b.HasIndex(x => new { x.CerebroId, x.TituloClave }).IsUnique().HasFilter("archivado_en IS NULL")
+                .HasDatabaseName("ux_cerebro_notas_titulo");
+            b.HasIndex(x => new { x.TenantId, x.CerebroId });
+        });
+
+        modelBuilder.Entity<CerebroNotaEnlace>(b =>
+        {
+            b.ToTable("cerebro_nota_enlaces");
+            b.Property(x => x.TipoDestino).HasMaxLength(20).IsRequired();
+            b.Property(x => x.ClaveDestino).HasMaxLength(200).IsRequired();
+            b.Property(x => x.Etiqueta).HasMaxLength(200);
+            b.HasOne(x => x.NotaOrigen).WithMany().HasForeignKey(x => x.NotaOrigenId).OnDelete(DeleteBehavior.Cascade);
+            b.HasIndex(x => new { x.CerebroId, x.TipoDestino, x.ClaveDestino });
+        });
+
+        modelBuilder.Entity<CerebroAdjunto>(b =>
+        {
+            b.ToTable("cerebro_adjuntos");
+            b.Property(x => x.Nombre).HasMaxLength(200).IsRequired();
+            b.Property(x => x.TipoMime).HasMaxLength(100).IsRequired();
+            b.Property(x => x.Contenido).HasColumnType("bytea").IsRequired();
+            b.HasOne(x => x.Cerebro).WithMany().HasForeignKey(x => x.CerebroId).OnDelete(DeleteBehavior.Restrict);
+            b.HasIndex(x => new { x.CerebroId, x.Nombre }).IsUnique().HasDatabaseName("ux_cerebro_adjuntos_nombre");
+            b.HasIndex(x => x.TenantId);
+        });
+
+        modelBuilder.Entity<AiAgentCerebro>(b =>
+        {
+            b.ToTable("ai_agent_cerebros");
+            b.Property(x => x.Modo).HasMaxLength(20).IsRequired().HasDefaultValue(AiAgentCerebroModos.Contexto);
+            b.Property(x => x.MaxTokensContexto).HasDefaultValue(6000);
+            b.HasOne(x => x.Agent).WithMany().HasForeignKey(x => x.AgentId).OnDelete(DeleteBehavior.Cascade);
+            b.HasOne(x => x.Cerebro).WithMany().HasForeignKey(x => x.CerebroId).OnDelete(DeleteBehavior.Cascade);
+            b.HasIndex(x => new { x.AgentId, x.CerebroId }).IsUnique().HasDatabaseName("ux_ai_agent_cerebros_agente_cerebro");
+            b.HasIndex(x => new { x.TenantId, x.AgentId, x.Orden });
+        });
+
+        // Plataforma (sin tenant): las cura el Super Admin.
+        modelBuilder.Entity<CerebroPlantilla>(b =>
+        {
+            b.ToTable("cerebro_plantillas");
+            b.Property(x => x.Nombre).HasMaxLength(150).IsRequired();
+            b.Property(x => x.Descripcion).HasMaxLength(600);
+            b.Property(x => x.CategoriaNombre).HasMaxLength(80);
+            b.Property(x => x.CategoriaColor).HasMaxLength(9);
+            b.Property(x => x.DestinoModo).HasMaxLength(20).IsRequired();
+            b.Property(x => x.DestinoIdsJson).HasColumnType("text");
+            b.Property(x => x.TemaGuia).HasMaxLength(40);
+        });
+
+        modelBuilder.Entity<CerebroPlantillaNota>(b =>
+        {
+            b.ToTable("cerebro_plantilla_notas");
+            b.Property(x => x.Titulo).HasMaxLength(200).IsRequired();
+            b.Property(x => x.TituloClave).HasMaxLength(200).IsRequired();
+            b.Property(x => x.Cuerpo).HasColumnType("text").IsRequired();
+            b.HasOne(x => x.Plantilla).WithMany(x => x.Notas).HasForeignKey(x => x.PlantillaId).OnDelete(DeleteBehavior.Cascade);
+            b.HasIndex(x => new { x.PlantillaId, x.TituloClave }).IsUnique().HasDatabaseName("ux_cerebro_plantilla_notas_titulo");
         });
     }
 

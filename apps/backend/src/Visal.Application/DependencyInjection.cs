@@ -290,6 +290,15 @@ public static class DependencyInjection
         services.AddScoped<Revision.IRevisionDashboardService, Revision.RevisionDashboardService>();
         // Notificador WA al profesional cuando su HC es rechazada (Ola 8 RC8c).
         services.AddScoped<Revision.IRevisionRechazoNotifier, Revision.RevisionRechazoNotifier>();
+        // Cerebros (bases de conocimiento tipo Obsidian, portado de ECOREX): catalogo + notas/adjuntos/vault.
+        services.AddScoped<Cerebros.ICerebroService, Cerebros.CerebroService>();
+        services.AddScoped<Cerebros.ICerebroNotasService, Cerebros.CerebroNotasService>();
+        // Cerebros plantilla de PLATAFORMA (Super Admin): CRUD, importar vault y publicar (siembra/sincroniza por agencia).
+        services.AddScoped<Cerebros.ICerebroPlantillaService, Cerebros.CerebroPlantillaService>();
+        // IMP-150: cerebros que consulta cada agente de IA (editor de agentes) + consulta por relevancia (contexto del
+        // prompt) y herramientas de busqueda/lectura (agentes y servidor MCP).
+        services.AddScoped<Cerebros.IAgenteCerebroService, Cerebros.AgenteCerebroService>();
+        services.AddScoped<Cerebros.ICerebroConsultaService, Cerebros.CerebroConsultaService>();
         return services;
     }
 }

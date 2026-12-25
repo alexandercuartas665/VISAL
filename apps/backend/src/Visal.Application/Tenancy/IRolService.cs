@@ -132,6 +132,11 @@ public static class ModuloCatalogo
         // IMP-146: generar el token personal con el que una IA externa usa el servidor MCP de VISAL (/api/mcp).
         // Lo que la IA puede hacer despues lo deciden los demas permisos del rol (formularios, facturacion.snapshots).
         new("conectar-ia", "Conectar IA (token personal del servidor MCP)", "Infraestructura & IA"),
+        // Cerebros (portado de ECOREX): "cerebros" ve el modulo (galeria, notas, grafo, adjuntos, exportar);
+        // "cerebros.editar" crea y edita cerebros, notas, categorias y adjuntos e importa vaults. Owner/Admin implicito.
+        // El slug "cerebros" DEBE coincidir con el Permission del item en NavMenuCatalog.
+        new("cerebros", "Cerebros - Ver bases de conocimiento (notas, grafo, adjuntos, exportar)", "Infraestructura & IA"),
+        new(Cerebros.CerebroActor.PermisoEditar, "Cerebros - Crear y editar cerebros, notas, categorias y adjuntos (importar vault)", "Infraestructura & IA"),
         new("automatizaciones", "Automatizaciones", "Infraestructura & IA"),
         new("metricas", "Metricas", "Infraestructura & IA"),
         // Capa 20 Ola 1 (doc 3 seccion 22): centro de operaciones + tab Auditoria de lectura. Owner/Admin y SuperAdmin

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Visal.Application.Cerebros;
 using Visal.Application.Common;
 using Visal.Application.Facturacion;
 using Visal.Application.Tenancy;
@@ -18,10 +19,16 @@ public sealed partial class VisalMcpToolset(
     IApplicationDbContextFactory dbFactory,
     IFormDefinitionService forms,
     IFormDefinitionVersionService versiones,
-    IFacturacionSnapshotService snapshots) : IVisalMcpToolset
+    IFacturacionSnapshotService snapshots,
+    ICerebroService cerebros,
+    ICerebroNotasService cerebroNotas,
+    ICerebroConsultaService cerebroConsulta) : IVisalMcpToolset
 {
     public const string PermisoFormularios = "formularios";
     public const string PermisoSnapshots = "facturacion.snapshots";
+    // IMP-150: cerebros (lectura = "cerebros"; escritura = admin o "cerebros.editar").
+    public const string PermisoCerebros = "cerebros";
+    public const string PermisoCerebrosEditar = CerebroActor.PermisoEditar;
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
@@ -37,6 +44,7 @@ public sealed partial class VisalMcpToolset(
         .Concat(HerramientasGenerales())
         .Concat(HerramientasFormularios())
         .Concat(HerramientasSnapshots())
+        .Concat(HerramientasCerebros())
         .ToList();
 
     public IReadOnlyList<McpToolSpec> GetSpecs(McpActor actor)
@@ -80,14 +88,17 @@ public sealed partial class VisalMcpToolset(
                 modulos = new
                 {
                     formularios = actor.Puede(PermisoFormularios),
-                    snapshots_facturacion = actor.Puede(PermisoSnapshots)
+                    snapshots_facturacion = actor.Puede(PermisoSnapshots),
+                    cerebros = actor.Puede(PermisoCerebros),
+                    cerebros_editar = actor.Puede(PermisoCerebrosEditar)
                 },
                 reglas = new[]
                 {
                     "Actuas como este usuario: todo cambio queda en la auditoria a su nombre.",
                     "Formularios: no se borran (solo se inactivan). Cada guardado sube la version y guarda la anterior.",
                     "Snapshots: solo se escriben los Vigentes; Archivado y Facturado son solo lectura. No se cambia la HC, la asignacion ni la tarifa del contrato.",
-                    "Toda escritura pide un motivo corto."
+                    "Toda escritura pide un motivo corto.",
+                    "Cerebros: los sembrados por la plataforma (solo_lectura) no se editan. Usa guia_visal para la guia de uso."
                 }
             }));
         });

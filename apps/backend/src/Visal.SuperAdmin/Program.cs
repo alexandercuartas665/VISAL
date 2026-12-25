@@ -680,6 +680,10 @@ app.MapPost("/auth/logout", async (HttpContext http) =>
 Visal.SuperAdmin.Mcp.McpVisalEndpoints.MapMcpVisalEndpoints(app);
 Visal.SuperAdmin.Mcp.McpOAuthEndpoints.MapMcpOAuthEndpoints(app);
 
+// Cerebros (portado de ECOREX): adjuntos embebidos en las notas y descarga del vault de Obsidian. Sesion + permiso
+// "cerebros" (403) + filtro de tenant del servicio (404 si el cerebro es de otra entidad).
+Visal.SuperAdmin.Cerebros.CerebroEndpoints.MapCerebroEndpoints(app);
+
 // API publica de ingestion de leads por agencia. Auth por API key (header X-Api-Key) que resuelve
 // el tenant. Permite crear un lead y llenar cualquier campo del embudo desde sistemas externos.
 app.MapPost("/api/public/leads", async (

@@ -9,8 +9,9 @@ namespace Visal.Infrastructure.Ai;
 /// <summary>
 /// Cliente HTTP de inferencia para los proveedores de IA. La API key llega descifrada; no se persiste
 /// ni se loggea. Soporta Gemini (REST), OpenAI/ChatGPT y DeepSeek (chat/completions) y Claude (messages).
+/// El tool-calling nativo (IMP-150 Ola 3B) vive en AiProviderClient.Tools.cs.
 /// </summary>
-public sealed class AiProviderClient : IAiProviderClient
+public sealed partial class AiProviderClient : IAiProviderClient
 {
     private readonly HttpClient _http;
 

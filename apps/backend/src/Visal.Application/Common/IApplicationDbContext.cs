@@ -242,6 +242,15 @@ public interface IApplicationDbContext : System.IDisposable, System.IAsyncDispos
     DbSet<LocationEstadoHistorial> LocationEstadosHistorial { get; }
     DbSet<TrasladoPendiente> TrasladosPendientes { get; }
     DbSet<EpisodioBitacora> EpisodioBitacoras { get; }
+    // Cerebros (bases de conocimiento tipo Obsidian, portado de ECOREX) + vinculo agente IA - cerebro.
+    DbSet<Cerebro> Cerebros { get; }
+    DbSet<CerebroCategoria> CerebroCategorias { get; }
+    DbSet<CerebroNota> CerebroNotas { get; }
+    DbSet<CerebroNotaEnlace> CerebroNotaEnlaces { get; }
+    DbSet<CerebroAdjunto> CerebroAdjuntos { get; }
+    DbSet<CerebroPlantilla> CerebroPlantillas { get; }
+    DbSet<CerebroPlantillaNota> CerebroPlantillaNotas { get; }
+    DbSet<AiAgentCerebro> AiAgentCerebros { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 

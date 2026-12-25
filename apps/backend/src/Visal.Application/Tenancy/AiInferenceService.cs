@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using Visal.Application.Admin;
+using Visal.Application.Cerebros;
 using Visal.Application.Common;
 using Visal.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
@@ -15,13 +16,17 @@ public sealed class AiInferenceService : IAiInferenceService
     private readonly ISecretProtector _secretProtector;
     private readonly IAiProviderClient _client;
     private readonly IAiUsageService _usage;
+    // IMP-150: cerebros vinculados al agente (modo contexto/ambos). Null = sin cerebros (comportamiento previo).
+    private readonly ICerebroConsultaService? _cerebros;
 
-    public AiInferenceService(IApplicationDbContextFactory dbFactory, ISecretProtector secretProtector, IAiProviderClient client, IAiUsageService usage)
+    public AiInferenceService(IApplicationDbContextFactory dbFactory, ISecretProtector secretProtector, IAiProviderClient client, IAiUsageService usage,
+        ICerebroConsultaService? cerebros = null)
     {
         _dbFactory = dbFactory;
         _secretProtector = secretProtector;
         _client = client;
         _usage = usage;
+        _cerebros = cerebros;
     }
 
     public Task<AiChatResult> TestChatAsync(Guid agentId, IReadOnlyList<AiChatTurn> turns, string? systemPromptOverride = null, CancellationToken cancellationToken = default)
@@ -68,12 +73,42 @@ public sealed class AiInferenceService : IAiInferenceService
 
         var systemPrompt = await BuildSystemPrompt(db, agentId, systemPromptOverride ?? agent.SystemPrompt, resources, cancellationToken);
 
-        var result = await _client.CompleteAsync(agent.Provider, apiKey, providerCfg.BaseUrl, model, systemPrompt, turns, cancellationToken);
-
-        // Todo consumo de IA del tenant pasa por el modulo de tokens (incluido el chat de prueba).
-        if (result.Ok)
+        // IMP-150: notas relevantes de los cerebros del agente (modo contexto/ambos) para el ULTIMO mensaje del
+        // usuario. Sin cerebros vinculados (o sin coincidencias) el prompt queda EXACTAMENTE igual.
+        if (_cerebros is not null)
         {
-            await _usage.RecordAsync(agent.Id, agent.Provider, model, result.InputTokens, result.OutputTokens, source, true, cancellationToken);
+            var consulta = turns.LastOrDefault(t => string.Equals(t.Role, "user", StringComparison.OrdinalIgnoreCase))?.Text;
+            try
+            {
+                var cerebros = await _cerebros.BuscarRelevantesAsync(agentId, consulta, cancellationToken);
+                if (!cerebros.EsVacio) { systemPrompt = systemPrompt + "\n\n" + cerebros.Bloque; }
+            }
+            catch (OperationCanceledException) { throw; }
+            // Best-effort: si la consulta de cerebros falla, el agente responde con su prompt de siempre.
+            catch (Exception) { }
+        }
+
+        // IMP-150 Ola 3B: con cerebros en modo herramientas/ambos (y proveedor con tool-calling) el modelo puede pedir
+        // notas con buscar_notas_cerebro / ver_nota_cerebro. Sin ellos, EXACTAMENTE la llamada de siempre.
+        var herramientas = await AlcanceHerramientasAsync(agentId, agent.Provider, cancellationToken);
+        AiChatResult result;
+        if (herramientas.Count == 0)
+        {
+            result = await _client.CompleteAsync(agent.Provider, apiKey, providerCfg.BaseUrl, model, systemPrompt, turns, cancellationToken);
+        }
+        else
+        {
+            var conHerramientas = await _client.CompleteWithToolsAsync(agent.Provider, apiKey, providerCfg.BaseUrl, model, systemPrompt, turns,
+                CerebroHerramientasIa.Definiciones(herramientas), CerebroHerramientasIa.Ejecutor(_cerebros!, agentId),
+                AiToolCalling.DefaultMaxRounds, cancellationToken);
+            result = conHerramientas.Chat with { ToolCalls = conHerramientas.ToolCalls };
+        }
+
+        // Todo consumo de IA del tenant pasa por el modulo de tokens (incluido el chat de prueba). Con herramientas, un
+        // fallo a mitad del bucle ya consumio las rondas anteriores: tambien se registra (como fallido).
+        if (result.Ok || (herramientas.Count > 0 && result.InputTokens + result.OutputTokens > 0))
+        {
+            await _usage.RecordAsync(agent.Id, agent.Provider, model, result.InputTokens, result.OutputTokens, source, result.Ok, cancellationToken);
         }
 
         // Entrega de recursos: el modelo marca [[enviar: Nombre]] y aqui adjuntamos el recurso (archivo o texto).
@@ -84,6 +119,16 @@ public sealed class AiInferenceService : IAiInferenceService
         }
 
         return result;
+    }
+
+    // IMP-150 Ola 3B: cerebros del agente en modo herramientas/ambos. Vacio (= camino de siempre) sin servicio de
+    // cerebros, con un proveedor sin tool-calling o si la consulta falla (best-effort).
+    private async Task<IReadOnlyList<CerebroAlcanceHerramienta>> AlcanceHerramientasAsync(Guid agentId, AiProvider provider, CancellationToken ct)
+    {
+        if (_cerebros is null || !AiToolCalling.Soporta(provider)) { return Array.Empty<CerebroAlcanceHerramienta>(); }
+        try { return await _cerebros.CerebrosHerramientasAsync(agentId, ct); }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception) { return Array.Empty<CerebroAlcanceHerramienta>(); }
     }
 
     // Arma el prompt del sistema: prompt base + enrutador (con {{recurso}} expandido) + catalogo de recursos.

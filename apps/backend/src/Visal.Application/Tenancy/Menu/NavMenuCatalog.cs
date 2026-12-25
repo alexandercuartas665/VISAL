@@ -100,6 +100,9 @@ public static class NavMenuCatalog
         new("bitacora-ia", "Bitacora auditor IA", "revision/bitacora-ia", "check-doc", "revision.bitacora-ia", "Infraestructura & IA"),
         // IMP-146: tokens personales del servidor MCP (Formularios y Snapshots por IA).
         new("conectar-ia", "Conectar IA", "conectar-ia", "robot", "conectar-ia", "Infraestructura & IA"),
+        // Cerebros (portado de ECOREX): bases de conocimiento tipo Obsidian (notas enlazadas, grafo, adjuntos, vault).
+        // Ver = "cerebros"; escribir = admin o "cerebros.editar" (lo decide la pagina y lo exige el servicio).
+        new("cerebros", "Cerebros", "cerebros", "red", "cerebros", "Infraestructura & IA"),
         new("cfg-voz", "Voz IA (llamadas)", "config/voz-ia", "telefono", "cfg-voz", "Infraestructura & IA"),
         // Capa 20 Ola 1 (IMP-13 parcial): centro de operaciones de la plataforma clinica (/admin/plataforma).
         new("plataforma", "Centro de operaciones", "admin/plataforma", "escudo", "plataforma", "Infraestructura & IA"),
@@ -135,6 +138,8 @@ public static class NavMenuCatalog
         new("correos-pqr", "Correos -> PQR", "config/correos-pqr", "correo", null, "Configuracion del Sistema"),
         new("admin-reportes-catalogo", "Catalogo de Reportes", "admin/reportes-catalogo", "tabla", null, "Configuracion del Sistema", Gate: NavGate.Platform),
         new("admin-reportes-plantillas", "Plantillas del Constructor", "admin/reportes-plantillas", "tabla", null, "Configuracion del Sistema", Gate: NavGate.Platform),
+        // Cerebros plantilla de plataforma: el Super Admin los cura y los siembra en las agencias (bloqueados o libres).
+        new("admin-cerebros-plantilla", "Cerebros plantilla", "admin/cerebros-plantilla", "red", null, "Configuracion del Sistema", Gate: NavGate.Platform),
         new("cfg-tipologia-archivos", "Tipologia Archivos", "cfg-tipologia-archivos", "carpeta", "cfg-tipologia-archivos", "Configuracion del Sistema"),
         new("sql-console", "Consola SQL", "admin/sql-console", "terminal", "admin.sql-console", "Configuracion del Sistema"),
 

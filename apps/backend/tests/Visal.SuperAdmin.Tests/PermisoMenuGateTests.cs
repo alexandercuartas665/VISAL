@@ -51,6 +51,7 @@ public sealed class PermisoMenuGateTests(SuperAdminFactory fx) : IClassFixture<S
         ["/plataforma/copias"] = "gate propio: admin",
         ["/admin/reportes-catalogo"] = "gate propio: solo plataforma (NavGate.Platform)",
         ["/admin/reportes-plantillas"] = "gate propio: solo plataforma (NavGate.Platform)",
+        ["/admin/cerebros-plantilla"] = "gate propio: solo plataforma (claim platform_role, NavGate.Platform)",
         ["/autorizaciones"] = "gate propio con la clave autorizaciones",
         ["/revision/bitacora-ia"] = "gate propio con la clave revision.bitacora-ia",
         ["/reportes/constructor"] = "gate propio con la clave reportes-constructor",
@@ -120,7 +121,8 @@ public sealed class PermisoMenuGateTests(SuperAdminFactory fx) : IClassFixture<S
                 Assert.All(opciones, i => Assert.Equal(i.Permission, PermisoMenu.ClaveDelCatalogo("/" + i.Href)));
                 continue;
             }
-            Assert.Equal(PermisoMenu.ClaveDelCatalogo(ruta), gate.Clave);
+            // Ruta con parametro (ej. /cerebros/{Slug}): el gate es la clave de la opcion del menu de su prefijo fijo.
+            Assert.Equal(PermisoMenu.ClaveDelCatalogo(ruta.Split('{')[0]), gate.Clave);
         }
     }
 

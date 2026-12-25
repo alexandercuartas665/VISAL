@@ -40,7 +40,14 @@ public sealed record SugerenciaTexto(string Campo, string TextoSugerido);
 public sealed record AuditoriaIaTraza(
     string AgenteNombre, string Proveedor, string Modelo,
     string SystemPrompt, string ContextoJson, HistoriaClinicaContextoIa? Contexto,
-    string? RespuestaCruda, string HashValores);
+    string? RespuestaCruda, string HashValores)
+{
+    /// <summary>IMP-150: notas de cerebros anexadas al system prompt (cerebro + titulo). Vacio = sin cerebros.</summary>
+    public IReadOnlyList<Cerebros.CerebroNotaUsada> CerebrosUsados { get; init; } = Array.Empty<Cerebros.CerebroNotaUsada>();
+
+    /// <summary>IMP-150 Ola 3B: herramientas de cerebros que pidio el modelo (nombre, argumentos, tamano). Vacio = sin tool-calling.</summary>
+    public IReadOnlyList<Tenancy.AiToolCallTrace> HerramientasCerebros { get; init; } = Array.Empty<Tenancy.AiToolCallTrace>();
+}
 
 /// <summary>Resultado de AUDITAR una HC con el agente (llamada al LLM + parseo), todavia sin
 /// registrarlo en el ciclo de revision.</summary>
@@ -102,8 +109,9 @@ public sealed record BloqueoIaEstado(
 /// Orquestador del agente REVISOR CLINICO IA. Carga contexto via
 /// <see cref="IRevisionMcpToolsService"/>, arma el prompt, llama al AI Provider
 /// Gateway, parsea el veredicto y lo persiste como evento
-/// <c>PreRevisionAgente</c> en la bitacora. En esta version NO hay tool-calling
-/// nativo: las 9 tools se cargan up-front antes de invocar al LLM.
+/// <c>PreRevisionAgente</c> en la bitacora. Las 9 tools clinicas se cargan up-front
+/// antes de invocar al LLM; el unico tool-calling nativo es el de los cerebros del
+/// agente en modo herramientas/ambos (IMP-150 Ola 3B).
 ///
 /// Reglas duras (capa IA):
 ///   - Multi-tenant via global query filter.
@@ -195,5 +203,12 @@ public sealed record ReprocesoIaResultado(
     int InputTokens = 0,
     int OutputTokens = 0,
     string? Modelo = null,
-    string? RespuestaCruda = null);
+    string? RespuestaCruda = null)
+{
+    /// <summary>IMP-150: notas de cerebros anexadas al system prompt del reproceso (no se persiste: el reproceso no deja log).</summary>
+    public IReadOnlyList<Cerebros.CerebroNotaUsada> CerebrosUsados { get; init; } = Array.Empty<Cerebros.CerebroNotaUsada>();
+
+    /// <summary>IMP-150 Ola 3B: herramientas de cerebros que pidio el modelo en el reproceso (no se persiste).</summary>
+    public IReadOnlyList<Tenancy.AiToolCallTrace> HerramientasCerebros { get; init; } = Array.Empty<Tenancy.AiToolCallTrace>();
+}
 

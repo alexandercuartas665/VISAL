@@ -527,6 +527,11 @@
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M17.5 14v7M14 17.5h7"/></svg>
                     <span>Plantillas del Constructor</span>
                 </NavLink>
+                @* Cerebros plantilla de plataforma: se siembran en las agencias (bloqueados o libres). *@
+                <NavLink class="visal-nav-link" href="admin/cerebros-plantilla">
+                    @((MarkupString)MenuIcons.Svg("red"))
+                    <span>Cerebros plantilla</span>
+                </NavLink>
             }
 
             @if (Puede("cfg-tipologia-archivos"))

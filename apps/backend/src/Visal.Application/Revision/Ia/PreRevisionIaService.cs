@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using Visal.Application.Admin;
+using Visal.Application.Cerebros;
 using Visal.Application.Common;
 using Visal.Application.Revision.Bitacora;
 using Visal.Application.Tenancy;
@@ -24,6 +25,8 @@ public sealed class PreRevisionIaService : IPreRevisionIaService
     private readonly IRevisionClinicaService _revision;
     private readonly IRevisionPolicyService _policy;
     private readonly IAuditWriter? _audit;
+    // IMP-150: cerebros vinculados al agente (modo contexto/ambos). Null = sin cerebros (comportamiento previo).
+    private readonly ICerebroConsultaService? _cerebros;
 
     // Nombre de un AiAgentPrompt opcional que, si existe en el agente REVISOR CLINICO IA,
     // define el allow-list de tools como CSV en el Body. Si no existe, se usan las 9 tools.
@@ -38,7 +41,8 @@ public sealed class PreRevisionIaService : IPreRevisionIaService
         IRevisionMcpToolsService tools,
         IRevisionClinicaService revision,
         IRevisionPolicyService policy,
-        IAuditWriter? audit = null)
+        IAuditWriter? audit = null,
+        ICerebroConsultaService? cerebros = null)
     {
         _dbFactory = dbFactory;
         _client = client;
@@ -48,6 +52,7 @@ public sealed class PreRevisionIaService : IPreRevisionIaService
         _revision = revision;
         _policy = policy;
         _audit = audit;
+        _cerebros = cerebros;
     }
 
     /// <summary>IMP-72: valores de RevisionAgenteLog.Origen.</summary>
@@ -116,6 +121,10 @@ public sealed class PreRevisionIaService : IPreRevisionIaService
                 policy.HistorialMaxCompletas, policy.HistorialMaxTokens));
 
         var systemPrompt = ArmarSystemPrompt(agent.SystemPrompt);
+        // IMP-150: conocimiento de los cerebros del agente (solo si tiene vinculos en modo contexto/ambos). Va DENTRO
+        // del system prompt: si cambian las notas elegidas, cambia el prompt y el reuso (EsReutilizable) se invalida.
+        var cerebros = await ContextoCerebrosAsync(db, agent.Id, historiaClinicaId, ct);
+        systemPrompt = AnexarCerebros(systemPrompt, cerebros);
 
         // IMP-73: ultima corrida valida de ESTA HC (memoria entre intentos + reuso si no cambio nada).
         var previo = await db.RevisionAgenteLogs.AsNoTracking()
@@ -143,14 +152,22 @@ public sealed class PreRevisionIaService : IPreRevisionIaService
             new("user", instruccion + "Responde SOLO con el JSON pedido en el system prompt.\n\n" + contextoJson),
         };
 
-        var result = await CompleteWithRetryAsync(agent, apiKey, baseUrl, model, systemPrompt, turns, ct);
+        // IMP-150 Ola 3B: con cerebros en modo herramientas/ambos (y proveedor con tool-calling) el modelo puede pedir
+        // notas; si no, EXACTAMENTE la llamada de siempre. Los tokens de todas las rondas van sumados en el resultado.
+        var herramientas = await AlcanceHerramientasAsync(agent.Id, agent.Provider, ct);
+        var completo = await CompletarAsync(agent, apiKey, baseUrl, model, systemPrompt, turns, herramientas, ct);
+        var result = completo.Chat;
 
         await _usage.RecordAsync(agent.Id, agent.Provider, model, result.InputTokens, result.OutputTokens, "revision", result.Ok, ct);
 
         var traza = new AuditoriaIaTraza(
             string.IsNullOrWhiteSpace(agent.Name) ? IPreRevisionIaService.AgenteNombre : agent.Name,
             agent.Provider.ToString(), model, systemPrompt, contextoJson, contexto, result.Text,
-            HashValores(hcExiste.ValoresJson));
+            HashValores(hcExiste.ValoresJson))
+        {
+            CerebrosUsados = cerebros.Notas,
+            HerramientasCerebros = completo.ToolCalls,
+        };
 
         if (!result.Ok || string.IsNullOrWhiteSpace(result.Text))
         {
@@ -272,12 +289,17 @@ public sealed class PreRevisionIaService : IPreRevisionIaService
 
         var instrucciones = string.IsNullOrWhiteSpace(opc.Instrucciones) ? ag.Agent.SystemPrompt : opc.Instrucciones!;
         var systemPrompt = ArmarSystemPrompt(instrucciones);
+        // IMP-150: igual que en la auditoria (mismo agente, misma HC).
+        var cerebros = await ContextoCerebrosAsync(db, ag.Agent.Id, log.HistoriaClinicaId, ct);
+        systemPrompt = AnexarCerebros(systemPrompt, cerebros);
         var turns = new List<AiChatTurn>
         {
             new("user", ArmarInstruccion(conMemoria, alCerrar) + "Responde SOLO con el JSON pedido en el system prompt.\n\n" + contextoJson),
         };
 
-        var result = await CompleteWithRetryAsync(ag.Agent, ag.ApiKey, ag.BaseUrl, ag.Model, systemPrompt, turns, ct);
+        var herramientas = await AlcanceHerramientasAsync(ag.Agent.Id, ag.Agent.Provider, ct);
+        var completo = await CompletarAsync(ag.Agent, ag.ApiKey, ag.BaseUrl, ag.Model, systemPrompt, turns, herramientas, ct);
+        var result = completo.Chat;
         await _usage.RecordAsync(ag.Agent.Id, ag.Agent.Provider, ag.Model, result.InputTokens, result.OutputTokens,
             FuenteUsoReproceso, result.Ok, ct);
 
@@ -296,7 +318,11 @@ public sealed class PreRevisionIaService : IPreRevisionIaService
 
         var nuevo = new ConceptoIa(parsed.Resultado.ToString(), parsed.Confianza, parsed.Nota, parsed.Hallazgos, parsed.Observaciones);
         return new ReprocesoIaResultado(corridaId, log.HistoriaClinicaId, true, null, original, nuevo,
-            result.InputTokens, result.OutputTokens, ag.Model, result.Text);
+            result.InputTokens, result.OutputTokens, ag.Model, result.Text)
+        {
+            CerebrosUsados = cerebros.Notas,
+            HerramientasCerebros = completo.ToolCalls,
+        };
     }
 
     /// <summary>Contexto de una corrida guardada listo para reenviarlo: sin 'revision_anterior' (salvo
@@ -378,7 +404,11 @@ public sealed class PreRevisionIaService : IPreRevisionIaService
 
     /// <summary>Se reutiliza la corrida previa solo si: es de menos de 24 h, uso las MISMAS
     /// instrucciones (system prompt) y el documento enviado (campos, ordenes, escalas, evoluciones,
-    /// documentos) es identico al de ahora.</summary>
+    /// documentos) es identico al de ahora.
+    /// IMP-150 Ola 3B: si la corrida previa uso herramientas de cerebros (tool-calling), el reuso sigue esta MISMA regla:
+    /// las herramientas no cambian el system prompt ni el mensaje, y lo que el modelo consulto fue decision suya para
+    /// ESE documento con ESAS instrucciones; la ventana de 24 h acota la vigencia. (Los cerebros en modo contexto si
+    /// entran al system prompt, asi que editar sus notas invalida el reuso.)</summary>
     public static bool EsReutilizable(CorridaPrevia previo, string systemPrompt, string contextoJson, DateTimeOffset ahora)
     {
         if (ahora - previo.CreatedAt > VentanaReuso) { return false; }
@@ -873,6 +903,184 @@ public sealed class PreRevisionIaService : IPreRevisionIaService
         return valid.Count == 0 ? Array.Empty<string>() : valid;
     }
 
+    // ------------- IMP-150: cerebros (bases de conocimiento) del agente -------------
+
+    /// <summary>Nombre de la entrada del ToolsJson con las notas de cerebros inyectadas en el prompt.</summary>
+    public const string ToolTrazaCerebros = "cerebros_contexto";
+
+    /// <summary>Notas de los cerebros del agente relevantes para la HC. Vacio (sin consultas extra al texto de la HC)
+    /// si no hay servicio o el agente no tiene cerebros en modo contexto/ambos.</summary>
+    private async Task<CerebroContextoResultado> ContextoCerebrosAsync(IApplicationDbContext db, Guid agentId, Guid hcId, CancellationToken ct)
+    {
+        if (_cerebros is null) { return CerebroContextoResultado.Vacio; }
+        try
+        {
+            if (!await _cerebros.TieneContextoAsync(agentId, ct)) { return CerebroContextoResultado.Vacio; }
+            var consulta = await TextoConsultaCerebrosAsync(db, hcId, ct);
+            return await _cerebros.BuscarRelevantesAsync(agentId, consulta, ct);
+        }
+        catch (OperationCanceledException) { throw; }
+        // Best-effort: si la consulta de cerebros falla, el auditor sigue con su prompt de siempre.
+        catch (Exception) { return CerebroContextoResultado.Vacio; }
+    }
+
+    /// <summary>System prompt + bloque de cerebros. Sin notas devuelve EXACTAMENTE el mismo texto.</summary>
+    public static string AnexarCerebros(string systemPrompt, CerebroContextoResultado cerebros)
+        => cerebros.EsVacio ? systemPrompt : systemPrompt + "\n" + cerebros.Bloque;
+
+    /// <summary>Texto de consulta (barato, sin la narrativa clinica): nombre y codigo del formato, servicio(s) y tipo de
+    /// servicio de la asignacion que origino la HC y los diagnosticos de la tabla de diagnosticos.</summary>
+    internal static async Task<string> TextoConsultaCerebrosAsync(IApplicationDbContext db, Guid hcId, CancellationToken ct)
+    {
+        var hc = await db.HistoriasClinicas.AsNoTracking()
+            .Where(h => h.Id == hcId)
+            .Join(db.FormDefinitions.AsNoTracking(), h => h.FormDefinitionId, f => f.Id,
+                (h, f) => new { f.Nombre, f.Codigo, f.SchemaJson, h.ValoresJson })
+            .FirstOrDefaultAsync(ct);
+        if (hc is null) { return string.Empty; }
+        var servicios = await (
+            from pv in db.AsignacionTurnoSesionHcs.AsNoTracking()
+            where pv.HistoriaClinicaId == hcId
+            join se in db.AsignacionTurnoSesiones.AsNoTracking() on pv.SesionId equals se.Id
+            join t in db.AsignacionTurnos.AsNoTracking() on se.AsignacionTurnoId equals t.Id
+            join a in db.Asignaciones.AsNoTracking() on t.AsignacionId equals a.Id
+            select new { a.NombreServicio, a.TipoServicio })
+            .Distinct()
+            .ToListAsync(ct);
+        var partes = new List<string?> { hc.Nombre, hc.Codigo };
+        foreach (var s in servicios.OrderBy(x => x.NombreServicio, StringComparer.Ordinal).ThenBy(x => x.TipoServicio, StringComparer.Ordinal))
+        {
+            partes.Add(s.NombreServicio);
+            partes.Add(s.TipoServicio);
+        }
+        foreach (var d in HcDiagnosticosReader.Leer(hc.SchemaJson, hc.ValoresJson))
+        {
+            partes.Add(d.Diagnostico);
+        }
+        return string.Join("\n", partes.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p!.Trim()));
+    }
+
+    /// <summary>Agrega al ToolsJson la entrada "cerebros_contexto" con las notas usadas. Sin notas, lo deja igual.</summary>
+    public static string? AgregarTrazaCerebros(string? toolsJson, IReadOnlyList<CerebroNotaUsada>? usadas)
+    {
+        if (usadas is not { Count: > 0 }) { return toolsJson; }
+        var opciones = new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+        JsonArray arr;
+        try { arr = (string.IsNullOrWhiteSpace(toolsJson) ? null : JsonNode.Parse(toolsJson) as JsonArray) ?? new JsonArray(); }
+        catch (JsonException) { return toolsJson; }
+        var payload = JsonSerializer.Serialize(usadas.Select(u => new { cerebro = u.CerebroSlug, nombre = u.CerebroNombre, titulo = u.Titulo,
+            tokens = u.TokensEstimados, recortada = u.Recortada }), opciones);
+        arr.Add(new JsonObject
+        {
+            ["tool"] = ToolTrazaCerebros,
+            ["ok"] = true,
+            ["tokens"] = usadas.Sum(u => u.TokensEstimados),
+            ["error"] = null,
+            ["payload"] = payload,
+        });
+        return arr.ToJsonString(opciones);
+    }
+
+    // ------------- IMP-150 Ola 3B: tool-calling nativo con los cerebros del agente -------------
+
+    /// <summary>Nombre de las entradas del ToolsJson con cada herramienta de cerebros que pidio el modelo.</summary>
+    public const string ToolTrazaHerramienta = "cerebros_herramienta";
+
+    /// <summary>Cerebros del agente en modo herramientas/ambos. Vacio (= camino de siempre) sin servicio de cerebros,
+    /// con un proveedor sin tool-calling o si la consulta falla (best-effort).</summary>
+    private async Task<IReadOnlyList<CerebroAlcanceHerramienta>> AlcanceHerramientasAsync(Guid agentId, AiProvider provider, CancellationToken ct)
+    {
+        if (_cerebros is null || !AiToolCalling.Soporta(provider)) { return Array.Empty<CerebroAlcanceHerramienta>(); }
+        try { return await _cerebros.CerebrosHerramientasAsync(agentId, ct); }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception) { return Array.Empty<CerebroAlcanceHerramienta>(); }
+    }
+
+    /// <summary>Sin cerebros de herramientas: <see cref="CompleteWithRetryAsync"/> (la llamada de siempre). Con ellos:
+    /// la misma politica de reintentos sobre <see cref="IAiProviderClient.CompleteWithToolsAsync"/>.</summary>
+    private async Task<AiToolChatResult> CompletarAsync(AiAgent agent, string apiKey, string? baseUrl, string model,
+        string systemPrompt, IReadOnlyList<AiChatTurn> turns, IReadOnlyList<CerebroAlcanceHerramienta> herramientas, CancellationToken ct)
+    {
+        if (herramientas.Count == 0 || _cerebros is null)
+        {
+            return new AiToolChatResult(await CompleteWithRetryAsync(agent, apiKey, baseUrl, model, systemPrompt, turns, ct),
+                Array.Empty<AiToolCallTrace>(), 1);
+        }
+        return await CompleteWithToolsRetryAsync(agent, apiKey, baseUrl, model, systemPrompt, turns, herramientas, ct);
+    }
+
+    /// <summary>Reintentos (mismos delays y misma regla de error transitorio que <see cref="CompleteWithRetryAsync"/>)
+    /// del tool-calling. Los tokens y las herramientas de TODOS los intentos se suman: un intento que fallo en la
+    /// segunda ronda ya consumio la primera.</summary>
+    private async Task<AiToolChatResult> CompleteWithToolsRetryAsync(AiAgent agent, string apiKey, string? baseUrl, string model,
+        string systemPrompt, IReadOnlyList<AiChatTurn> turns, IReadOnlyList<CerebroAlcanceHerramienta> herramientas, CancellationToken ct)
+    {
+        var tools = CerebroHerramientasIa.Definiciones(herramientas);
+        var executor = CerebroHerramientasIa.Ejecutor(_cerebros!, agent.Id);
+        var delays = new[] { TimeSpan.FromMilliseconds(400), TimeSpan.FromMilliseconds(1200) };
+        var llamadas = new List<AiToolCallTrace>();
+        int tokensIn = 0, tokensOut = 0, llamadasProveedor = 0;
+        AiChatResult? last = null;
+        Exception? lastEx = null;
+
+        for (var intento = 0; intento <= delays.Length; intento++)
+        {
+            try
+            {
+                var r = await _client.CompleteWithToolsAsync(agent.Provider, apiKey, baseUrl, model, systemPrompt, turns, tools, executor,
+                    AiToolCalling.DefaultMaxRounds, ct);
+                tokensIn += r.Chat.InputTokens;
+                tokensOut += r.Chat.OutputTokens;
+                llamadasProveedor += r.ProviderCalls;
+                llamadas.AddRange(r.ToolCalls);
+                last = r.Chat;
+                if (r.Chat.Ok || !EsErrorTransitorio(r.Chat.Error)) { break; }
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                lastEx = ex;
+            }
+
+            if (intento < delays.Length)
+            {
+                try { await Task.Delay(delays[intento], ct); }
+                catch (OperationCanceledException) { throw; }
+            }
+        }
+
+        var chat = last ?? new AiChatResult(false, null, lastEx?.Message ?? "El proveedor no respondio tras varios intentos.");
+        return new AiToolChatResult(chat with { InputTokens = tokensIn, OutputTokens = tokensOut, ToolCalls = llamadas }, llamadas, llamadasProveedor);
+    }
+
+    /// <summary>Agrega al ToolsJson una entrada "cerebros_herramienta" por cada herramienta que pidio el modelo:
+    /// nombre, argumentos recortados, ok/error, ronda y tamano del resultado (nunca el cuerpo de las notas).
+    /// Sin llamadas, lo deja igual.</summary>
+    public static string? AgregarTrazaHerramientas(string? toolsJson, IReadOnlyList<AiToolCallTrace>? llamadas)
+    {
+        if (llamadas is not { Count: > 0 }) { return toolsJson; }
+        var opciones = new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+        JsonArray arr;
+        try { arr = (string.IsNullOrWhiteSpace(toolsJson) ? null : JsonNode.Parse(toolsJson) as JsonArray) ?? new JsonArray(); }
+        catch (JsonException) { return toolsJson; }
+        foreach (var c in llamadas)
+        {
+            arr.Add(new JsonObject
+            {
+                ["tool"] = ToolTrazaHerramienta,
+                ["ok"] = c.Ok,
+                // Misma estimacion que CerebroRelevancia.EstimarTokens (chars/4), sobre el tamano del resultado.
+                ["tokens"] = c.ResultLength <= 0 ? 0 : (c.ResultLength + 3) / 4,
+                ["error"] = c.Error,
+                ["payload"] = JsonSerializer.Serialize(new
+                {
+                    herramienta = c.Name, args = CerebroHerramientasIa.ResumenArgs(c.ArgsJson), ronda = c.Round, caracteres = c.ResultLength,
+                }, opciones),
+            });
+        }
+        return arr.ToJsonString(opciones);
+    }
+
     private static string ArmarSystemPrompt(string agentSystemPrompt)
     {
         var sb = new StringBuilder();
@@ -1161,6 +1369,11 @@ public sealed class PreRevisionIaService : IPreRevisionIaService
                     .ToList();
                 toolsJson = JsonSerializer.Serialize(tools, new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
             }
+            // IMP-150: notas de cerebros inyectadas (cerebro + titulo, nunca el cuerpo) como una entrada mas del
+            // ToolsJson. Sin cerebros no se agrega nada (el log queda igual que antes).
+            toolsJson = AgregarTrazaCerebros(toolsJson, traza.CerebrosUsados);
+            // IMP-150 Ola 3B: cada herramienta de cerebros que pidio el modelo (sin el cuerpo de las notas).
+            toolsJson = AgregarTrazaHerramientas(toolsJson, traza.HerramientasCerebros);
             var log = new RevisionAgenteLog
             {
                 TenantId = tenantId,

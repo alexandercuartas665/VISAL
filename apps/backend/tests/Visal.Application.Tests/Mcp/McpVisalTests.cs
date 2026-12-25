@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Visal.Application.Cerebros;
 using Visal.Application.Common;
 using Visal.Application.Facturacion;
 using Visal.Application.Mcp;
@@ -106,7 +107,8 @@ public sealed class McpVisalTests
         {
             Ctx = ctx, Tc = tc, Audit = audit, Builder = builder, Snapshots = snaps,
             Tokens = new McpTokenService(factory, tc, audit),
-            Toolset = new VisalMcpToolset(factory, forms, versiones, snaps)
+            Toolset = new VisalMcpToolset(factory, forms, versiones, snaps, new CerebroService(factory, tc, audit),
+                new CerebroNotasService(factory, tc, audit), new CerebroConsultaService(factory))
         };
     }
 

@@ -1,0 +1,725 @@
+@page "/admin/cerebros-plantilla"
+@attribute [Authorize]
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@using Visal.Application.Cerebros
+@using Visal.Domain.Entities
+@using Visal.SuperAdmin.Cerebros
+@inject ICerebroPlantillaService PlantillaSvc
+@inject AuthenticationStateProvider AuthProvider
+@inject IJSRuntime JS
+
+<PageTitle>Cerebros plantilla - Visal</PageTitle>
+
+@* Cerebros plantilla de PLATAFORMA (portado de ECOREX CerebrosPlantilla, ADR-0200 ola 3; con la marca "Guia MCP" + tema
+   que lee guia_visal): el Super
+   Admin cura cerebros (notas tipo Obsidian) y los SIEMBRA en las agencias: todas, las de ciertos planes o las elegidas.
+   Bloqueado = el cerebro sembrado es de solo lectura en la agencia y se re-sincroniza en cada publicacion; libre =
+   copia editable que no se vuelve a tocar. Todo AUDITADO. Gate propio: claim platform_role (como
+   /admin/reportes-plantillas). Sin DbContext en el componente: cada llamada del servicio abre su contexto. Solo ASCII. *@
+
+@if (!_cargado)
+{
+    <div class="cp-page"><em>Cargando...</em></div>
+}
+else if (!_esPlataforma)
+{
+    <div class="cp-noauth">Esta seccion es exclusiva del operador de plataforma (Super Admin).</div>
+}
+else
+{
+    <div class="cp-page">
+        <div class="cp-head">
+            <div>
+                <div class="cp-eyebrow">Plataforma - Super Admin</div>
+                <h1 class="cp-title">Cerebros plantilla</h1>
+                <div class="cp-sub">Cerebros que la plataforma siembra en las agencias. Bloqueado: solo lectura en la agencia y se
+                    actualiza en cada publicacion. Libre: copia editable que no se vuelve a sincronizar. Si la agencia duplica o
+                    archiva su copia, la publicacion la omite.</div>
+            </div>
+            <button class="cp-btn cp-btn-primary" @onclick="AbrirNueva">+ Nueva plantilla</button>
+        </div>
+
+        @if (!string.IsNullOrEmpty(_msg))
+        {
+            <div class="cp-msg @(_error ? "cp-msg-err" : "cp-msg-ok")">@_msg</div>
+        }
+
+        @if (_items.Count == 0)
+        {
+            <div class="cp-vacio">Aun no hay cerebros plantilla. Crea uno, agrega sus notas (o importa un vault de Obsidian) y publicalo.</div>
+        }
+        else
+        {
+            <div class="cp-cards">
+                @foreach (var t in _items)
+                {
+                    var tarjeta = t;
+                    <div class="cp-card @(_notasDe?.Plantilla.Id == t.Id ? "on" : null)" style="--cp-accent:@(t.CategoriaColor ?? "#7c3aed")">
+                        <div class="cp-card-head">
+                            <span class="cp-card-icon">@((MarkupString)Visal.SuperAdmin.Menu.MenuIcons.Svg("red"))</span>
+                            <div class="cp-card-titles">
+                                <span class="cp-card-title">@t.Nombre</span>
+                                <span class="cp-card-cat">@(t.CategoriaNombre ?? "Sin categoria")</span>
+                            </div>
+                            @if (t.EsGuiaMcp)
+                            {
+                                <span class="cp-badge guia" title="Guia MCP (guia_visal)">Guia MCP: @(t.TemaGuia ?? CerebroPlantillaReglas.TemaGuiaGeneral)</span>
+                            }
+                            <span class="cp-badge @(t.Bloqueado ? "lock" : "free")">@(t.Bloqueado ? "Bloqueado" : "Libre")</span>
+                        </div>
+                        @if (!string.IsNullOrWhiteSpace(t.Descripcion))
+                        {
+                            <div class="cp-card-desc">@t.Descripcion</div>
+                        }
+                        <div class="cp-card-meta">
+                            <span>@t.Notas @(t.Notas == 1 ? "nota" : "notas")</span>
+                            <span>@DestinoTexto(t)</span>
+                            <span>@(t.VersionPublicada == 0 ? "Sin publicar" : $"v{t.VersionPublicada} publicada {Fecha(t.PublicadaEn)}")</span>
+                        </div>
+                        <div class="cp-card-actions">
+                            <button class="cp-btn" disabled="@_trabajando" @onclick="() => AbrirEditar(tarjeta)">Editar</button>
+                            <button class="cp-btn" disabled="@_trabajando" @onclick="() => AbrirNotasAsync(tarjeta)">Notas</button>
+                            <button class="cp-btn cp-btn-primary" disabled="@_trabajando" @onclick="() => PublicarAsync(tarjeta)">Publicar</button>
+                            <button class="cp-btn cp-btn-danger" disabled="@_trabajando" @onclick="() => ArchivarAsync(tarjeta)">Archivar</button>
+                        </div>
+                    </div>
+                }
+            </div>
+        }
+
+        @if (_publicacion is not null)
+        {
+            <div class="cp-result" data-testid="cp-resultado">
+                <div class="cp-result-head">
+                    <strong>Publicacion v@(_publicacion.Version) de "@_publicacionNombre"</strong>
+                    <span>@_publicacion.Contar(CerebroSiembraResultados.Sembrado) sembrado(s) &middot;
+                        @_publicacion.Contar(CerebroSiembraResultados.Sincronizado) sincronizado(s) &middot;
+                        @_publicacion.Contar(CerebroSiembraResultados.Omitido) omitido(s) &middot;
+                        @_publicacion.Contar(CerebroSiembraResultados.Error) con error</span>
+                    <button class="cp-btn cp-btn-link" @onclick="() => _publicacion = null">Cerrar</button>
+                </div>
+                @if (_publicacion.Agencias.Count == 0)
+                {
+                    <div class="cp-vacio">Ninguna agencia coincide con los destinos de la plantilla.</div>
+                }
+                else
+                {
+                    <table class="cp-tabla">
+                        <thead><tr><th>Agencia</th><th>Resultado</th><th>Cerebro</th><th>Notas nuevas</th><th>Actualizadas</th><th>Archivadas</th></tr></thead>
+                        <tbody>
+                            @foreach (var r in _publicacion.Agencias)
+                            {
+                                <tr>
+                                    <td><b>@r.TenantNombre</b></td>
+                                    <td><span class="cp-res cp-res-@r.Resultado">@ResultadoTexto(r.Resultado)</span>@if (r.Motivo is not null) {<div class="cp-motivo">@r.Motivo</div>}</td>
+                                    <td><code>@(r.CerebroSlug ?? "-")</code></td>
+                                    <td>@r.NotasCreadas</td>
+                                    <td>@r.NotasActualizadas</td>
+                                    <td>@r.NotasArchivadas</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                }
+            </div>
+        }
+
+        @if (_notasDe is not null)
+        {
+            <div class="cp-notes" data-testid="cp-notas">
+                <div class="cp-notes-head">
+                    <strong>Notas de "@_notasDe.Plantilla.Nombre"</strong>
+                    <small>Los cambios llegan a las agencias cuando publicas. En las copias bloqueadas, una nota quitada se archiva.</small>
+                    <button class="cp-btn cp-btn-link" @onclick="CerrarNotasAsync">Cerrar</button>
+                </div>
+                <div class="cp-notes-body">
+                    <aside class="cp-notes-list">
+                        <button class="cp-btn cp-btn-primary cp-w100" disabled="@_trabajando" @onclick="NuevaNota">+ Nota</button>
+                        <label class="cp-btn cp-w100 cp-import" title="Solo notas .md: los adjuntos (imagenes/PDF) se omiten">
+                            @(_importando ? "Importando..." : "Importar vault (.zip)")
+                            <InputFile OnChange="ImportarAsync" accept=".zip,application/zip" disabled="@(_trabajando || _importando)" hidden />
+                        </label>
+                        <input class="cp-input" placeholder="Buscar nota" @bind="_buscarNota" @bind:event="oninput" />
+                        @foreach (var n in _notasDe.Notas.Where(n => _buscarNota.Length == 0 || n.Titulo.Contains(_buscarNota, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            var nota = n;
+                            <button class="cp-note @(n.Id == _notaId ? "on" : null)" @onclick="() => EditarNota(nota)">@n.Titulo</button>
+                        }
+                        @if (_notasDe.Notas.Count == 0)
+                        {
+                            <div class="cp-muted">Sin notas.</div>
+                        }
+                    </aside>
+                    <section class="cp-notes-edit">
+                        <div class="cp-row">
+                            <input class="cp-input cp-grow" placeholder="Titulo de la nota" maxlength="200" @bind="_notaTitulo" />
+                            <button class="cp-btn" @onclick="AlternarPrevia">@(_previa ? "Editar" : "Vista previa")</button>
+                        </div>
+                        @if (_previa)
+                        {
+                            <div class="cp-preview" @onclick:preventDefault="true">@((MarkupString)_previaHtml)</div>
+                        }
+                        else
+                        {
+                            <textarea class="cp-input cp-body" placeholder="Markdown. [[Otra nota]] enlaza; #etiqueta agrupa." @bind="_notaCuerpo"></textarea>
+                        }
+                        @if (_notaError is not null)
+                        {
+                            <div class="cp-err">@_notaError</div>
+                        }
+                        <div class="cp-row">
+                            @if (_notaId is not null)
+                            {
+                                <button class="cp-btn cp-btn-danger" disabled="@_trabajando" @onclick="QuitarNotaAsync">Quitar nota</button>
+                            }
+                            <button class="cp-btn cp-btn-primary cp-ml-auto" disabled="@_trabajando" @onclick="GuardarNotaAsync">Guardar nota</button>
+                        </div>
+                    </section>
+                </div>
+            </div>
+        }
+    </div>
+
+    @if (_editando)
+    {
+        <div class="cp-modal-back"></div>
+        <div class="cp-modal" role="dialog" aria-label="Cerebro plantilla">
+            <div class="cp-modal-head">
+                <h3>@(_editId is null ? "Nueva plantilla" : "Editar plantilla")</h3>
+                <button class="cp-btn cp-btn-link" title="Cerrar" @onclick="() => _editando = false">&times;</button>
+            </div>
+            <div class="cp-form">
+                <label>Nombre *<input class="cp-input" maxlength="150" @bind="_nombre" placeholder="Criterios del auditor clinico" /></label>
+                <label>Descripcion<textarea class="cp-input" rows="2" maxlength="600" @bind="_descripcion"></textarea></label>
+                <div class="cp-row">
+                    <label class="cp-grow">Categoria en la agencia<input class="cp-input" maxlength="80" @bind="_categoria" placeholder="Base de conocimiento" /></label>
+                    <label>Color<input type="color" class="cp-color" @bind="_color" /></label>
+                </div>
+                <label class="cp-check"><input type="checkbox" @bind="_bloqueado" /> Bloqueado (solo lectura en la agencia y se actualiza en cada publicacion)</label>
+                <div class="cp-targets" data-testid="cp-guia-mcp">
+                    <label class="cp-check"><input type="checkbox" @bind="_esGuiaMcp" /> Guia MCP (la lee la herramienta guia_visal de las IA conectadas)</label>
+                    @if (_esGuiaMcp)
+                    {
+                        <label>Tema
+                            <input class="cp-input" maxlength="@CerebroPlantillaReglas.MaxTemaGuiaLength" @bind="_temaGuia" placeholder="@CerebroPlantillaReglas.TemaGuiaGeneral" />
+                        </label>
+                        <small class="cp-muted">Minusculas, digitos, '_' o '-'. Vacio = "general" (la guia de entrada). Un tema por plantilla guia. Se publica como cualquier plantilla.</small>
+                    }
+                </div>
+                <div class="cp-targets">
+                    <span class="cp-label">Sembrar en</span>
+                    <label class="cp-check"><input type="radio" name="cp-destino" checked="@(_modo == CerebroPlantillaDestinos.Todas)" @onchange="() => CambiarModo(CerebroPlantillaDestinos.Todas)" /> Todas las agencias activas</label>
+                    <label class="cp-check"><input type="radio" name="cp-destino" checked="@(_modo == CerebroPlantillaDestinos.Planes)" @onchange="() => CambiarModo(CerebroPlantillaDestinos.Planes)" /> Las agencias de ciertos planes (plan vigente)</label>
+                    <label class="cp-check"><input type="radio" name="cp-destino" checked="@(_modo == CerebroPlantillaDestinos.Agencias)" @onchange="() => CambiarModo(CerebroPlantillaDestinos.Agencias)" /> Agencias elegidas</label>
+                    @if (_modo != CerebroPlantillaDestinos.Todas)
+                    {
+                        var opciones = OpcionesDelModo;
+                        <input class="cp-input" placeholder="Buscar" @bind="_buscarDestino" @bind:event="oninput" />
+                        <div class="cp-options">
+                            @foreach (var o in opciones.Where(o => _buscarDestino.Length == 0 || o.Nombre.Contains(_buscarDestino, StringComparison.OrdinalIgnoreCase)))
+                            {
+                                var opcion = o;
+                                <label class="cp-check"><input type="checkbox" checked="@_destinos.Contains(o.Id)" @onchange="e => AlternarDestino(opcion.Id, e)" /> @o.Nombre @if (o.Detalle is not null) {<small class="cp-muted">(@o.Detalle)</small>}</label>
+                            }
+                            @if (opciones.Count == 0)
+                            {
+                                <div class="cp-muted">@(_modo == CerebroPlantillaDestinos.Planes ? "No hay planes activos." : "No hay agencias que puedan recibir siembra.")</div>
+                            }
+                        </div>
+                        <small class="cp-muted">@_destinos.Count(id => opciones.Any(o => o.Id == id)) seleccionado(s)</small>
+                    }
+                </div>
+                @if (_formError is not null)
+                {
+                    <div class="cp-err">@_formError</div>
+                }
+            </div>
+            <div class="cp-modal-actions">
+                <button class="cp-btn cp-btn-link" @onclick="() => _editando = false">Cancelar</button>
+                <button class="cp-btn cp-btn-primary" disabled="@_trabajando" @onclick="GuardarAsync">Guardar</button>
+            </div>
+        </div>
+    }
+}
+
+<style>
+.cp-noauth { padding:2rem; text-align:center; color:#b91c1c; }
+.cp-page { padding: 1rem 1.25rem; }
+.cp-head { display:flex; justify-content:space-between; align-items:flex-start; gap:1rem; margin-bottom:.85rem; }
+.cp-eyebrow { color:#7c3aed; font-size:.78rem; text-transform:uppercase; letter-spacing:.06em; font-weight:600; }
+.cp-title { margin:.15rem 0 0 0; font-size:1.5rem; color:#0f172a; }
+.cp-sub { color:#64748b; font-size:.85rem; margin-top:.35rem; max-width:820px; }
+.cp-cards { display:grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap:.85rem; margin-bottom:1rem; }
+.cp-card { background:#fff; border:1px solid #e5e7eb; border-top:3px solid var(--cp-accent); border-radius:10px; padding:.85rem 1rem; display:flex; flex-direction:column; gap:.4rem; }
+.cp-card.on { box-shadow:0 0 0 2px #c4b5fd; }
+.cp-card-head { display:flex; align-items:center; gap:.6rem; }
+.cp-card-icon { width:30px; height:30px; display:inline-flex; align-items:center; justify-content:center; color:var(--cp-accent); }
+.cp-card-icon svg { width:22px; height:22px; }
+.cp-card-titles { display:flex; flex-direction:column; flex:1; min-width:0; }
+.cp-card-title { font-weight:600; color:#0f172a; }
+.cp-card-cat { color:#64748b; font-size:.78rem; }
+.cp-card-desc { color:#475569; font-size:.82rem; }
+.cp-card-meta { display:flex; flex-wrap:wrap; gap:.75rem; color:#64748b; font-size:.78rem; }
+.cp-card-actions { display:flex; gap:.4rem; flex-wrap:wrap; margin-top:.25rem; }
+.cp-badge { font-size:10.5px; font-weight:700; text-transform:uppercase; letter-spacing:.04em; border-radius:999px; padding:2px 8px; white-space:nowrap; }
+.cp-badge.lock { color:#92400e; background:#fef3c7; border:1px solid #fde68a; }
+.cp-badge.free { color:#166534; background:#dcfce7; border:1px solid #bbf7d0; }
+.cp-badge.guia { color:#1d4ed8; background:#dbeafe; border:1px solid #bfdbfe; text-transform:none; }
+.cp-btn { background:#fff; color:#334155; border:1px solid #cbd5e1; padding:.3rem .75rem; border-radius:6px; cursor:pointer; font-size:.82rem; }
+.cp-btn:disabled { opacity:.5; cursor:not-allowed; }
+.cp-btn-primary { background:#7c3aed; color:#fff; border-color:#7c3aed; }
+.cp-btn-danger { color:#b91c1c; border-color:#fecaca; }
+.cp-btn-link { border:none; background:none; color:#475569; }
+.cp-w100 { width:100%; }
+.cp-ml-auto { margin-left:auto; }
+.cp-import { display:block; text-align:center; }
+.cp-msg { padding:.5rem .75rem; border-radius:6px; margin-bottom:.75rem; font-size:.85rem; white-space:pre-wrap; }
+.cp-msg-ok { background:#f0fdf4; color:#15803d; border:1px solid #bbf7d0; }
+.cp-msg-err { background:#fef2f2; color:#b91c1c; border:1px solid #fecaca; }
+.cp-err { color:#b91c1c; font-size:.82rem; white-space:pre-wrap; }
+.cp-muted { color:#94a3b8; font-size:.8rem; }
+.cp-vacio { color:#94a3b8; text-align:center; padding:1.5rem 0; }
+.cp-result, .cp-notes { background:#fff; border:1px solid #e5e7eb; border-radius:10px; padding:.85rem 1rem; margin-bottom:1rem; }
+.cp-result-head, .cp-notes-head { display:flex; align-items:center; gap:.85rem; flex-wrap:wrap; margin-bottom:.6rem; }
+.cp-result-head span, .cp-notes-head small { color:#64748b; font-size:.82rem; }
+.cp-result-head .cp-btn-link, .cp-notes-head .cp-btn-link { margin-left:auto; }
+.cp-tabla { width:100%; border-collapse:collapse; font-size:.86rem; }
+.cp-tabla thead th { text-align:left; padding:.5rem .6rem; background:#f1f5f9; border-bottom:1px solid #cbd5e1; color:#334155; }
+.cp-tabla tbody td { padding:.45rem .6rem; border-bottom:1px solid #f1f5f9; color:#0f172a; vertical-align:top; }
+.cp-res { font-size:.78rem; font-weight:600; border-radius:999px; padding:1px 8px; }
+.cp-res-sembrado { color:#15803d; background:#dcfce7; }
+.cp-res-sincronizado { color:#1d4ed8; background:#dbeafe; }
+.cp-res-omitido { color:#92400e; background:#fef3c7; }
+.cp-res-error { color:#b91c1c; background:#fee2e2; }
+.cp-motivo { color:#64748b; font-size:.76rem; margin-top:2px; }
+.cp-notes-body { display:flex; gap:1rem; min-height:420px; }
+.cp-notes-list { width:260px; display:flex; flex-direction:column; gap:.35rem; max-height:560px; overflow-y:auto; }
+.cp-note { text-align:left; background:none; border:1px solid transparent; border-radius:6px; padding:.3rem .5rem; font-size:.83rem; color:#0f172a; cursor:pointer; }
+.cp-note:hover { background:#f8fafc; }
+.cp-note.on { background:#f5f3ff; border-color:#ddd6fe; }
+.cp-notes-edit { flex:1; display:flex; flex-direction:column; gap:.5rem; min-width:0; }
+.cp-row { display:flex; gap:.5rem; align-items:center; }
+.cp-grow { flex:1; }
+.cp-input { width:100%; border:1px solid #cbd5e1; border-radius:6px; padding:.35rem .55rem; font-size:.85rem; }
+.cp-body { flex:1; min-height:360px; font-family: ui-monospace, Consolas, monospace; font-size:.82rem; }
+.cp-preview { flex:1; min-height:360px; max-height:560px; overflow-y:auto; border:1px solid #e5e7eb; border-radius:6px; padding:.75rem 1rem; font-size:.9rem; line-height:1.6; }
+.cp-preview h1, .cp-preview h2, .cp-preview h3, .cp-preview h4 { margin:1em 0 .4em; font-weight:700; }
+.cp-preview h1 { font-size:1.4em; } .cp-preview h2 { font-size:1.22em; } .cp-preview h3 { font-size:1.08em; }
+.cp-preview blockquote { border-left:3px solid #e5e7eb; margin:.6em 0; padding:.2em 0 .2em 12px; color:#64748b; }
+.cp-preview code { font-size:.88em; background:#f1f5f9; padding:1px 5px; border-radius:5px; }
+.cp-preview .ce-code { background:#0f172a; color:#e2e8f0; border-radius:8px; padding:10px 12px; overflow-x:auto; font-size:12.5px; }
+.cp-preview .ce-code code { background:none; padding:0; color:inherit; }
+.cp-preview .ce-props { background:#f1f5f9; color:#64748b; border-radius:8px; padding:8px 10px; font-size:12px; }
+.cp-preview .ce-callout { border:1px solid #ddd6fe; background:#f5f3ff; border-radius:8px; padding:8px 12px; margin:.6em 0; }
+.cp-preview .ce-callout-title { font-weight:700; color:#6d28d9; }
+.cp-preview .ce-table { border-collapse:collapse; font-size:13px; }
+.cp-preview .ce-table th, .cp-preview .ce-table td { border:1px solid #e5e7eb; padding:5px 9px; }
+.cp-preview .ce-task { list-style:none; margin-left:-1.2em; }
+.cp-preview .ce-task.done { color:#94a3b8; text-decoration:line-through; }
+.cp-preview .ce-wl { color:#7c3aed; text-decoration:none; border-bottom:1px solid #c4b5fd; }
+.cp-preview .ce-wl.missing { color:#94a3b8; border-bottom-style:dashed; }
+.cp-preview .ce-tag { color:#15803d; background:#dcfce7; border-radius:999px; padding:0 7px; font-size:.86em; }
+.cp-modal-back { position:fixed; inset:0; background:rgba(15,23,42,.45); z-index:1000; }
+.cp-modal { position:fixed; top:6vh; left:50%; transform:translateX(-50%); width:min(560px, 94vw); max-height:88vh; overflow-y:auto; background:#fff; border-radius:12px; z-index:1001; box-shadow:0 20px 50px rgba(15,23,42,.25); }
+.cp-modal-head { display:flex; align-items:center; justify-content:space-between; padding:.85rem 1rem; border-bottom:1px solid #e5e7eb; }
+.cp-modal-head h3 { margin:0; font-size:1.05rem; }
+.cp-form { display:flex; flex-direction:column; gap:.6rem; padding:1rem; font-size:.85rem; color:#334155; }
+.cp-form label { display:flex; flex-direction:column; gap:.2rem; }
+.cp-form label.cp-check { flex-direction:row; align-items:center; gap:.45rem; }
+.cp-color { width:46px; height:32px; border:1px solid #cbd5e1; border-radius:6px; padding:2px; }
+.cp-targets { display:flex; flex-direction:column; gap:.35rem; border:1px solid #e5e7eb; border-radius:8px; padding:.6rem .75rem; }
+.cp-label { font-weight:600; }
+.cp-options { max-height:200px; overflow-y:auto; display:flex; flex-direction:column; gap:.2rem; }
+.cp-modal-actions { display:flex; justify-content:flex-end; gap:.5rem; padding:.75rem 1rem; border-top:1px solid #e5e7eb; }
+</style>
+
+@code {
+    private const string ColorPorDefecto = "#7c3aed";
+
+    private bool _cargado;
+    private bool _esPlataforma;
+    private Guid _actorId;
+    private List<CerebroPlantillaResumenDto> _items = new();
+    private List<CerebroPlantillaOpcionDto> _planes = new();
+    private List<CerebroPlantillaOpcionDto> _agencias = new();
+    private bool _trabajando;
+    private bool _importando;
+    private string? _msg;
+    private bool _error;
+    private CerebroPublicacionDto? _publicacion;
+    private string? _publicacionNombre;
+
+    private bool _editando;
+    private Guid? _editId;
+    private string _nombre = string.Empty;
+    private string? _descripcion;
+    private string? _categoria;
+    private string _color = ColorPorDefecto;
+    private bool _bloqueado = true;
+    private bool _esGuiaMcp;
+    private string? _temaGuia;
+    private string _modo = CerebroPlantillaDestinos.Todas;
+    private HashSet<Guid> _destinos = new();
+    private string _buscarDestino = string.Empty;
+    private string? _formError;
+
+    private CerebroPlantillaDetalleDto? _notasDe;
+    private Guid? _notaId;
+    private string _notaTitulo = string.Empty;
+    private string _notaCuerpo = string.Empty;
+    private string? _notaError;
+    private string _buscarNota = string.Empty;
+    private bool _previa;
+    private string _previaHtml = string.Empty;
+
+    private List<CerebroPlantillaOpcionDto> OpcionesDelModo => _modo == CerebroPlantillaDestinos.Planes ? _planes : _agencias;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var state = await AuthProvider.GetAuthenticationStateAsync();
+        _esPlataforma = state.User.FindFirst("platform_role") is not null;
+        Guid.TryParse(state.User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out _actorId);
+        if (_esPlataforma) { await RecargarAsync(); }
+        _cargado = true;
+    }
+
+    private async Task RecargarAsync()
+    {
+        try
+        {
+            _items = (await PlantillaSvc.ListarAsync()).ToList();
+            _planes = (await PlantillaSvc.ListarPlanesAsync()).ToList();
+            _agencias = (await PlantillaSvc.ListarAgenciasAsync()).ToList();
+        }
+        catch (Exception ex)
+        {
+            Mostrar(UiError.Tecnico("CBP", 901, ex), true);
+        }
+    }
+
+    // ------------------------------------------------------------------ plantilla
+
+    private void AbrirNueva()
+    {
+        _editId = null;
+        _nombre = string.Empty;
+        _descripcion = null;
+        _categoria = null;
+        _color = ColorPorDefecto;
+        _bloqueado = true;
+        _esGuiaMcp = false;
+        _temaGuia = null;
+        _modo = CerebroPlantillaDestinos.Todas;
+        _destinos = new();
+        _buscarDestino = string.Empty;
+        _formError = null;
+        _editando = true;
+    }
+
+    private void AbrirEditar(CerebroPlantillaResumenDto t)
+    {
+        _editId = t.Id;
+        _nombre = t.Nombre;
+        _descripcion = t.Descripcion;
+        _categoria = t.CategoriaNombre;
+        _color = t.CategoriaColor ?? ColorPorDefecto;
+        _bloqueado = t.Bloqueado;
+        _esGuiaMcp = t.EsGuiaMcp;
+        _temaGuia = t.TemaGuia;
+        _modo = t.DestinoModo;
+        _destinos = t.DestinoIds.ToHashSet();
+        _buscarDestino = string.Empty;
+        _formError = null;
+        _editando = true;
+    }
+
+    private void CambiarModo(string modo)
+    {
+        _modo = modo;
+        _buscarDestino = string.Empty;
+    }
+
+    private void AlternarDestino(Guid id, ChangeEventArgs e)
+    {
+        if (e.Value is true) { _destinos.Add(id); } else { _destinos.Remove(id); }
+    }
+
+    private async Task GuardarAsync()
+    {
+        if (!_esPlataforma || _trabajando) { return; }
+        _trabajando = true;
+        _formError = null;
+        try
+        {
+            var opciones = OpcionesDelModo;
+            var ids = _modo == CerebroPlantillaDestinos.Todas
+                ? new List<Guid>()
+                : _destinos.Where(id => opciones.Any(o => o.Id == id)).ToList();
+            var entrada = new CerebroPlantillaEntrada(_nombre, _descripcion, _categoria, _color, _bloqueado, _modo, ids,
+                _esGuiaMcp, _esGuiaMcp ? _temaGuia : null);
+            var res = await PlantillaSvc.GuardarAsync(_editId, entrada, _actorId);
+            if (!res.EsOk)
+            {
+                _formError = res.Mensaje;
+                return;
+            }
+            _editando = false;
+            Mostrar("Plantilla guardada. Publicala para que llegue a las agencias.", false);
+            await RecargarAsync();
+            if (_notasDe is not null && _notasDe.Plantilla.Id == res.Valor) { await RefrescarNotasAsync(); }
+        }
+        catch (Exception ex)
+        {
+            _formError = UiError.Tecnico("CBP", 902, ex);
+        }
+        finally
+        {
+            _trabajando = false;
+        }
+    }
+
+    private async Task ArchivarAsync(CerebroPlantillaResumenDto t)
+    {
+        if (!_esPlataforma || _trabajando) { return; }
+        if (!await JS.InvokeAsync<bool>("confirm",
+                $"Archivar la plantilla \"{t.Nombre}\"?\n\nDeja de publicarse; los cerebros ya sembrados en las agencias quedan como estan.")) { return; }
+        _trabajando = true;
+        try
+        {
+            var res = await PlantillaSvc.ArchivarAsync(t.Id, _actorId);
+            Mostrar(res.EsOk ? $"\"{t.Nombre}\" archivada. Los cerebros ya sembrados quedan como estan." : res.Mensaje ?? "No se pudo archivar.", !res.EsOk);
+            if (res.EsOk && _notasDe?.Plantilla.Id == t.Id) { _notasDe = null; }
+            await RecargarAsync();
+        }
+        catch (Exception ex)
+        {
+            Mostrar(UiError.Tecnico("CBP", 903, ex), true);
+        }
+        finally
+        {
+            _trabajando = false;
+        }
+    }
+
+    private async Task PublicarAsync(CerebroPlantillaResumenDto t)
+    {
+        if (!_esPlataforma || _trabajando) { return; }
+        var aviso = t.Bloqueado
+            ? "Las agencias que ya la tienen BLOQUEADA se sincronizan (notas nuevas, cambiadas y quitadas)."
+            : "Se siembra como copia LIBRE (editable); las agencias que ya la tienen no se tocan.";
+        if (!await JS.InvokeAsync<bool>("confirm",
+                $"Publicar \"{t.Nombre}\" (v{t.VersionPublicada + 1}) en: {DestinoTexto(t)}?\n\n{aviso}")) { return; }
+        _trabajando = true;
+        _msg = null;
+        try
+        {
+            var res = await PlantillaSvc.PublicarAsync(t.Id, _actorId);
+            if (!res.EsOk || res.Valor is null)
+            {
+                Mostrar(res.Mensaje ?? "No se pudo publicar.", true);
+                return;
+            }
+            _publicacion = res.Valor;
+            _publicacionNombre = t.Nombre;
+            await RecargarAsync();
+        }
+        catch (Exception ex)
+        {
+            Mostrar(UiError.Tecnico("CBP", 904, ex), true);
+        }
+        finally
+        {
+            _trabajando = false;
+        }
+    }
+
+    // ------------------------------------------------------------------ notas de la plantilla
+
+    private async Task AbrirNotasAsync(CerebroPlantillaResumenDto t)
+    {
+        try
+        {
+            _notasDe = await PlantillaSvc.ObtenerAsync(t.Id);
+            if (_notasDe is null) { Mostrar("La plantilla ya no existe.", true); await RecargarAsync(); return; }
+            _buscarNota = string.Empty;
+            NuevaNota();
+        }
+        catch (Exception ex)
+        {
+            Mostrar(UiError.Tecnico("CBP", 905, ex), true);
+        }
+    }
+
+    private async Task CerrarNotasAsync()
+    {
+        _notasDe = null;
+        await RecargarAsync();
+    }
+
+    private void NuevaNota()
+    {
+        _notaId = null;
+        _notaTitulo = string.Empty;
+        _notaCuerpo = string.Empty;
+        _notaError = null;
+        _previa = false;
+    }
+
+    private void EditarNota(CerebroPlantillaNotaDto n)
+    {
+        _notaId = n.Id;
+        _notaTitulo = n.Titulo;
+        _notaCuerpo = n.Cuerpo;
+        _notaError = null;
+        if (_previa) { _previaHtml = RenderPrevia(); }
+    }
+
+    private void AlternarPrevia()
+    {
+        _previa = !_previa;
+        if (_previa) { _previaHtml = RenderPrevia(); }
+    }
+
+    private string RenderPrevia()
+    {
+        var claves = (_notasDe?.Notas ?? Array.Empty<CerebroPlantillaNotaDto>())
+            .Select(n => CerebroEnlaces.NormalizarTitulo(n.Titulo))
+            .ToHashSet(StringComparer.Ordinal);
+        // Sin adjuntos: las plantillas solo llevan notas (los ![[...]] salen como pendientes).
+        return CerebroMarkdown.AHtml(_notaCuerpo, clave => claves.Contains(clave));
+    }
+
+    private async Task RefrescarNotasAsync()
+    {
+        if (_notasDe is null) { return; }
+        _notasDe = await PlantillaSvc.ObtenerAsync(_notasDe.Plantilla.Id);
+    }
+
+    private async Task GuardarNotaAsync()
+    {
+        if (_notasDe is null || _trabajando) { return; }
+        _trabajando = true;
+        _notaError = null;
+        try
+        {
+            var res = await PlantillaSvc.GuardarNotaAsync(_notasDe.Plantilla.Id, _notaId, _notaTitulo, _notaCuerpo, _actorId);
+            if (!res.EsOk)
+            {
+                _notaError = res.Mensaje;
+                return;
+            }
+            _notaId = res.Valor;
+            await RefrescarNotasAsync();
+            var guardada = _notasDe?.Notas.FirstOrDefault(n => n.Id == res.Valor);
+            if (guardada is not null) { _notaTitulo = guardada.Titulo; }
+            if (_previa) { _previaHtml = RenderPrevia(); }
+        }
+        catch (Exception ex)
+        {
+            _notaError = UiError.Tecnico("CBP", 906, ex);
+        }
+        finally
+        {
+            _trabajando = false;
+        }
+    }
+
+    private async Task QuitarNotaAsync()
+    {
+        if (_notasDe is null || _notaId is null || _trabajando) { return; }
+        if (!await JS.InvokeAsync<bool>("confirm",
+                $"Quitar la nota \"{_notaTitulo}\" de la plantilla?\n\nAl publicar, las copias bloqueadas la archivan.")) { return; }
+        _trabajando = true;
+        try
+        {
+            var res = await PlantillaSvc.QuitarNotaAsync(_notasDe.Plantilla.Id, _notaId.Value, _actorId);
+            if (!res.EsOk) { _notaError = res.Mensaje; return; }
+            NuevaNota();
+            await RefrescarNotasAsync();
+        }
+        catch (Exception ex)
+        {
+            _notaError = UiError.Tecnico("CBP", 907, ex);
+        }
+        finally
+        {
+            _trabajando = false;
+        }
+    }
+
+    private async Task ImportarAsync(InputFileChangeEventArgs e)
+    {
+        if (_notasDe is null || _importando) { return; }
+        _importando = true;
+        _notaError = null;
+        try
+        {
+            byte[] zip;
+            using (var ms = new MemoryStream())
+            {
+                await using (var stream = e.File.OpenReadStream(CerebroVault.MaxZipBytes))
+                {
+                    await stream.CopyToAsync(ms);
+                }
+                zip = ms.ToArray();
+            }
+            var res = await PlantillaSvc.ImportarVaultAsync(_notasDe.Plantilla.Id, zip, _actorId);
+            if (!res.EsOk || res.Valor is null)
+            {
+                _notaError = res.Mensaje ?? "No se pudo importar el vault.";
+                return;
+            }
+            var r = res.Valor;
+            var texto = $"Vault importado en la plantilla: {r.Creadas} nota(s) nueva(s), {r.Actualizadas} reemplazada(s).";
+            if (r.AdjuntosOmitidos > 0) { texto += $" {r.AdjuntosOmitidos} adjunto(s) omitido(s): las plantillas solo llevan notas."; }
+            if (r.Avisos.Count > 0) { texto += "\n" + string.Join("\n", r.Avisos.Take(10)) + (r.Avisos.Count > 10 ? $"\n(+{r.Avisos.Count - 10} avisos mas)" : ""); }
+            Mostrar(texto, false);
+            await RefrescarNotasAsync();
+        }
+        catch (IOException)
+        {
+            _notaError = $"El archivo supera el tamano permitido ({CerebroVault.MaxZipBytes / (1024 * 1024)} MB).";
+        }
+        catch (Exception ex)
+        {
+            _notaError = UiError.Tecnico("CBP", 908, ex);
+        }
+        finally
+        {
+            _importando = false;
+        }
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    private void Mostrar(string mensaje, bool esError)
+    {
+        _msg = mensaje;
+        _error = esError;
+    }
+
+    private string DestinoTexto(CerebroPlantillaResumenDto t) => t.DestinoModo switch
+    {
+        CerebroPlantillaDestinos.Planes => $"{t.DestinoIds.Count} plan(es): " + Nombres(_planes, t.DestinoIds),
+        CerebroPlantillaDestinos.Agencias => $"{t.DestinoIds.Count} agencia(s): " + Nombres(_agencias, t.DestinoIds),
+        _ => "Todas las agencias activas"
+    };
+
+    private static string Nombres(List<CerebroPlantillaOpcionDto> opciones, IReadOnlyList<Guid> ids)
+    {
+        var nombres = ids.Select(id => opciones.FirstOrDefault(o => o.Id == id)?.Nombre).Where(n => n is not null).Take(4).ToList();
+        var resto = ids.Count - nombres.Count;
+        return string.Join(", ", nombres) + (resto > 0 ? $" (+{resto})" : "");
+    }
+
+    private static string ResultadoTexto(string resultado) => resultado switch
+    {
+        CerebroSiembraResultados.Sembrado => "Sembrado",
+        CerebroSiembraResultados.Sincronizado => "Sincronizado",
+        CerebroSiembraResultados.Omitido => "Omitido",
+        _ => "Error"
+    };
+
+    private static string Fecha(DateTimeOffset? f)
+        => f is DateTimeOffset v ? v.ToOffset(TimeSpan.FromHours(-5)).ToString("dd/MM/yyyy HH:mm") : string.Empty;
+}

@@ -319,6 +319,75 @@ namespace Visal.Infrastructure.Persistence.Migrations
                     b.ToTable("ai_agents", (string)null);
                 });
 
+            modelBuilder.Entity("Visal.Domain.Entities.AiAgentCerebro", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("AgentId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("agent_id");
+
+                    b.Property<Guid>("CerebroId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("cerebro_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by");
+
+                    b.Property<int>("MaxTokensContexto")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(6000)
+                        .HasColumnName("max_tokens_contexto");
+
+                    b.Property<string>("Modo")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("contexto")
+                        .HasColumnName("modo");
+
+                    b.Property<int>("Orden")
+                        .HasColumnType("integer")
+                        .HasColumnName("orden");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<Guid?>("UpdatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("updated_by");
+
+                    b.HasKey("Id")
+                        .HasName("pk_ai_agent_cerebros");
+
+                    b.HasIndex("CerebroId")
+                        .HasDatabaseName("ix_ai_agent_cerebros_cerebro_id");
+
+                    b.HasIndex("AgentId", "CerebroId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_ai_agent_cerebros_agente_cerebro");
+
+                    b.HasIndex("TenantId", "AgentId", "Orden")
+                        .HasDatabaseName("ix_ai_agent_cerebros_tenant_id_agent_id_orden");
+
+                    b.ToTable("ai_agent_cerebros", (string)null);
+                });
+
             modelBuilder.Entity("Visal.Domain.Entities.AiAgentPrompt", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2922,6 +2991,524 @@ namespace Visal.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("ix_catalogos_tipo_servicio_tenant_id_activo_orden");
 
                     b.ToTable("catalogos_tipo_servicio", (string)null);
+                });
+
+            modelBuilder.Entity("Visal.Domain.Entities.Cerebro", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset?>("ArchivadoEn")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("archivado_en");
+
+                    b.Property<Guid?>("ArchivadoPor")
+                        .HasColumnType("uuid")
+                        .HasColumnName("archivado_por");
+
+                    b.Property<bool>("Bloqueado")
+                        .HasColumnType("boolean")
+                        .HasColumnName("bloqueado");
+
+                    b.Property<Guid?>("CategoriaId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("categoria_id");
+
+                    b.Property<string>("CreadoPorNombre")
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)")
+                        .HasColumnName("creado_por_nombre");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by");
+
+                    b.Property<string>("Descripcion")
+                        .HasMaxLength(600)
+                        .HasColumnType("character varying(600)")
+                        .HasColumnName("descripcion");
+
+                    b.Property<string>("Nombre")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)")
+                        .HasColumnName("nombre");
+
+                    b.Property<Guid?>("PlantillaOrigenId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("plantilla_origen_id");
+
+                    b.Property<string>("Slug")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("slug");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<Guid?>("UpdatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("updated_by");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint")
+                        .HasColumnName("version");
+
+                    b.Property<int?>("VersionPlantilla")
+                        .HasColumnType("integer")
+                        .HasColumnName("version_plantilla");
+
+                    b.HasKey("Id")
+                        .HasName("pk_cerebros");
+
+                    b.HasIndex("CategoriaId")
+                        .HasDatabaseName("ix_cerebros_categoria_id");
+
+                    b.HasIndex("TenantId", "PlantillaOrigenId")
+                        .HasDatabaseName("ix_cerebros_tenant_id_plantilla_origen_id");
+
+                    b.HasIndex("TenantId", "Slug")
+                        .IsUnique()
+                        .HasDatabaseName("ux_cerebros_slug")
+                        .HasFilter("archivado_en IS NULL");
+
+                    b.ToTable("cerebros", (string)null);
+                });
+
+            modelBuilder.Entity("Visal.Domain.Entities.CerebroAdjunto", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("CerebroId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("cerebro_id");
+
+                    b.Property<byte[]>("Contenido")
+                        .IsRequired()
+                        .HasColumnType("bytea")
+                        .HasColumnName("contenido");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by");
+
+                    b.Property<string>("Nombre")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("nombre");
+
+                    b.Property<long>("Tamano")
+                        .HasColumnType("bigint")
+                        .HasColumnName("tamano");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<string>("TipoMime")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("tipo_mime");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<Guid?>("UpdatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("updated_by");
+
+                    b.HasKey("Id")
+                        .HasName("pk_cerebro_adjuntos");
+
+                    b.HasIndex("TenantId")
+                        .HasDatabaseName("ix_cerebro_adjuntos_tenant_id");
+
+                    b.HasIndex("CerebroId", "Nombre")
+                        .IsUnique()
+                        .HasDatabaseName("ux_cerebro_adjuntos_nombre");
+
+                    b.ToTable("cerebro_adjuntos", (string)null);
+                });
+
+            modelBuilder.Entity("Visal.Domain.Entities.CerebroCategoria", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset?>("ArchivadoEn")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("archivado_en");
+
+                    b.Property<Guid?>("ArchivadoPor")
+                        .HasColumnType("uuid")
+                        .HasColumnName("archivado_por");
+
+                    b.Property<string>("Color")
+                        .HasMaxLength(9)
+                        .HasColumnType("character varying(9)")
+                        .HasColumnName("color");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by");
+
+                    b.Property<string>("Nombre")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)")
+                        .HasColumnName("nombre");
+
+                    b.Property<int>("Orden")
+                        .HasColumnType("integer")
+                        .HasColumnName("orden");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<Guid?>("UpdatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("updated_by");
+
+                    b.HasKey("Id")
+                        .HasName("pk_cerebro_categorias");
+
+                    b.HasIndex("TenantId", "Nombre")
+                        .IsUnique()
+                        .HasDatabaseName("ux_cerebro_categorias_nombre")
+                        .HasFilter("archivado_en IS NULL");
+
+                    b.ToTable("cerebro_categorias", (string)null);
+                });
+
+            modelBuilder.Entity("Visal.Domain.Entities.CerebroNota", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("ActualizadoPorNombre")
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)")
+                        .HasColumnName("actualizado_por_nombre");
+
+                    b.Property<DateTimeOffset?>("ArchivadoEn")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("archivado_en");
+
+                    b.Property<Guid?>("ArchivadoPor")
+                        .HasColumnType("uuid")
+                        .HasColumnName("archivado_por");
+
+                    b.Property<string>("AutorNombre")
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)")
+                        .HasColumnName("autor_nombre");
+
+                    b.Property<Guid?>("AutorUsuarioId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("autor_usuario_id");
+
+                    b.Property<Guid>("CerebroId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("cerebro_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by");
+
+                    b.Property<string>("Cuerpo")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("cuerpo");
+
+                    b.Property<string>("ImportadoDe")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("importado_de");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<string>("Titulo")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("titulo");
+
+                    b.Property<string>("TituloClave")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("titulo_clave");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<Guid?>("UpdatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("updated_by");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint")
+                        .HasColumnName("version");
+
+                    b.HasKey("Id")
+                        .HasName("pk_cerebro_notas");
+
+                    b.HasIndex("CerebroId", "TituloClave")
+                        .IsUnique()
+                        .HasDatabaseName("ux_cerebro_notas_titulo")
+                        .HasFilter("archivado_en IS NULL");
+
+                    b.HasIndex("TenantId", "CerebroId")
+                        .HasDatabaseName("ix_cerebro_notas_tenant_id_cerebro_id");
+
+                    b.ToTable("cerebro_notas", (string)null);
+                });
+
+            modelBuilder.Entity("Visal.Domain.Entities.CerebroNotaEnlace", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("CerebroId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("cerebro_id");
+
+                    b.Property<string>("ClaveDestino")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("clave_destino");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by");
+
+                    b.Property<string>("Etiqueta")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("etiqueta");
+
+                    b.Property<Guid>("NotaOrigenId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("nota_origen_id");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<string>("TipoDestino")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("tipo_destino");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<Guid?>("UpdatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("updated_by");
+
+                    b.HasKey("Id")
+                        .HasName("pk_cerebro_nota_enlaces");
+
+                    b.HasIndex("NotaOrigenId")
+                        .HasDatabaseName("ix_cerebro_nota_enlaces_nota_origen_id");
+
+                    b.HasIndex("CerebroId", "TipoDestino", "ClaveDestino")
+                        .HasDatabaseName("ix_cerebro_nota_enlaces_cerebro_id_tipo_destino_clave_destino");
+
+                    b.ToTable("cerebro_nota_enlaces", (string)null);
+                });
+
+            modelBuilder.Entity("Visal.Domain.Entities.CerebroPlantilla", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<bool>("Archivada")
+                        .HasColumnType("boolean")
+                        .HasColumnName("archivada");
+
+                    b.Property<bool>("Bloqueado")
+                        .HasColumnType("boolean")
+                        .HasColumnName("bloqueado");
+
+                    b.Property<string>("CategoriaColor")
+                        .HasMaxLength(9)
+                        .HasColumnType("character varying(9)")
+                        .HasColumnName("categoria_color");
+
+                    b.Property<string>("CategoriaNombre")
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)")
+                        .HasColumnName("categoria_nombre");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by");
+
+                    b.Property<string>("Descripcion")
+                        .HasMaxLength(600)
+                        .HasColumnType("character varying(600)")
+                        .HasColumnName("descripcion");
+
+                    b.Property<string>("DestinoIdsJson")
+                        .HasColumnType("text")
+                        .HasColumnName("destino_ids_json");
+
+                    b.Property<string>("DestinoModo")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("destino_modo");
+
+                    b.Property<bool>("EsGuiaMcp")
+                        .HasColumnType("boolean")
+                        .HasColumnName("es_guia_mcp");
+
+                    b.Property<string>("Nombre")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)")
+                        .HasColumnName("nombre");
+
+                    b.Property<DateTimeOffset?>("PublicadaEn")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("publicada_en");
+
+                    b.Property<string>("TemaGuia")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("tema_guia");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<Guid?>("UpdatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("updated_by");
+
+                    b.Property<int>("VersionPublicada")
+                        .HasColumnType("integer")
+                        .HasColumnName("version_publicada");
+
+                    b.HasKey("Id")
+                        .HasName("pk_cerebro_plantillas");
+
+                    b.ToTable("cerebro_plantillas", (string)null);
+                });
+
+            modelBuilder.Entity("Visal.Domain.Entities.CerebroPlantillaNota", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by");
+
+                    b.Property<string>("Cuerpo")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("cuerpo");
+
+                    b.Property<Guid>("PlantillaId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("plantilla_id");
+
+                    b.Property<string>("Titulo")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("titulo");
+
+                    b.Property<string>("TituloClave")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("titulo_clave");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<Guid?>("UpdatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("updated_by");
+
+                    b.HasKey("Id")
+                        .HasName("pk_cerebro_plantilla_notas");
+
+                    b.HasIndex("PlantillaId", "TituloClave")
+                        .IsUnique()
+                        .HasDatabaseName("ux_cerebro_plantilla_notas_titulo");
+
+                    b.ToTable("cerebro_plantilla_notas", (string)null);
                 });
 
             modelBuilder.Entity("Visal.Domain.Entities.Cie11Config", b =>
@@ -18435,6 +19022,27 @@ namespace Visal.Infrastructure.Persistence.Migrations
                     b.ToTable("wompi_webhook_events", (string)null);
                 });
 
+            modelBuilder.Entity("Visal.Domain.Entities.AiAgentCerebro", b =>
+                {
+                    b.HasOne("Visal.Domain.Entities.AiAgent", "Agent")
+                        .WithMany()
+                        .HasForeignKey("AgentId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_ai_agent_cerebros_ai_agents_agent_id");
+
+                    b.HasOne("Visal.Domain.Entities.Cerebro", "Cerebro")
+                        .WithMany()
+                        .HasForeignKey("CerebroId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_ai_agent_cerebros_cerebros_cerebro_id");
+
+                    b.Navigation("Agent");
+
+                    b.Navigation("Cerebro");
+                });
+
             modelBuilder.Entity("Visal.Domain.Entities.AiAgentPrompt", b =>
                 {
                     b.HasOne("Visal.Domain.Entities.AiAgent", "Agent")
@@ -18623,6 +19231,65 @@ namespace Visal.Infrastructure.Persistence.Migrations
                         .HasConstraintName("fk_automation_rules_ai_agents_ai_agent_id");
 
                     b.Navigation("AiAgent");
+                });
+
+            modelBuilder.Entity("Visal.Domain.Entities.Cerebro", b =>
+                {
+                    b.HasOne("Visal.Domain.Entities.CerebroCategoria", "Categoria")
+                        .WithMany()
+                        .HasForeignKey("CategoriaId")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("fk_cerebros_cerebro_categorias_categoria_id");
+
+                    b.Navigation("Categoria");
+                });
+
+            modelBuilder.Entity("Visal.Domain.Entities.CerebroAdjunto", b =>
+                {
+                    b.HasOne("Visal.Domain.Entities.Cerebro", "Cerebro")
+                        .WithMany()
+                        .HasForeignKey("CerebroId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_cerebro_adjuntos_cerebros_cerebro_id");
+
+                    b.Navigation("Cerebro");
+                });
+
+            modelBuilder.Entity("Visal.Domain.Entities.CerebroNota", b =>
+                {
+                    b.HasOne("Visal.Domain.Entities.Cerebro", "Cerebro")
+                        .WithMany()
+                        .HasForeignKey("CerebroId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_cerebro_notas_cerebros_cerebro_id");
+
+                    b.Navigation("Cerebro");
+                });
+
+            modelBuilder.Entity("Visal.Domain.Entities.CerebroNotaEnlace", b =>
+                {
+                    b.HasOne("Visal.Domain.Entities.CerebroNota", "NotaOrigen")
+                        .WithMany()
+                        .HasForeignKey("NotaOrigenId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_cerebro_nota_enlaces_cerebro_notas_nota_origen_id");
+
+                    b.Navigation("NotaOrigen");
+                });
+
+            modelBuilder.Entity("Visal.Domain.Entities.CerebroPlantillaNota", b =>
+                {
+                    b.HasOne("Visal.Domain.Entities.CerebroPlantilla", "Plantilla")
+                        .WithMany("Notas")
+                        .HasForeignKey("PlantillaId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_cerebro_plantilla_notas_cerebro_plantillas_plantilla_id");
+
+                    b.Navigation("Plantilla");
                 });
 
             modelBuilder.Entity("Visal.Domain.Entities.CierrePeriodoDetalle", b =>
@@ -20498,6 +21165,11 @@ namespace Visal.Infrastructure.Persistence.Migrations
             modelBuilder.Entity("Visal.Domain.Entities.AsignacionLote", b =>
                 {
                     b.Navigation("Items");
+                });
+
+            modelBuilder.Entity("Visal.Domain.Entities.CerebroPlantilla", b =>
+                {
+                    b.Navigation("Notas");
                 });
 
             modelBuilder.Entity("Visal.Domain.Entities.CierrePeriodo", b =>

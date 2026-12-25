@@ -33,7 +33,9 @@ public static class McpVisalEndpoints
         "prellenado, secciones, versiones) pero NUNCA borrar; cada guardado sube la version y guarda la anterior. Empieza con " +
         "describir_componentes y ver_campos. Snapshots de facturacion: solo los Vigentes se editan (celdas, columnas, agregar " +
         "filas desde HC o asignaciones, quitar filas); Archivado y Facturado son solo lectura; nunca cambias la HC, la asignacion " +
-        "ni la tarifa del contrato. Toda escritura pide un motivo. Ante una accion masiva o destructiva, confirma con el usuario.";
+        "ni la tarifa del contrato. Cerebros (bases de conocimiento): busca y lee notas (buscar_notas, ver_nota); solo se " +
+        "crean o editan notas en cerebros que no sean de solo lectura. Para la guia de uso llama guia_visal. " +
+        "Toda escritura pide un motivo. Ante una accion masiva o destructiva, confirma con el usuario.";
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {

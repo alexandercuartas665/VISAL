@@ -5,7 +5,9 @@
 @using Visal.Application.Tenancy
 @using Visal.Application.Admin
 @using Visal.Domain.Enums
+@using Visal.Application.Cerebros
 @inject IAiAgentService AgentsSvc
+@inject IAgenteCerebroService AgenteCerebrosSvc
 @inject IAiServerConfigService AiServersSvc
 @inject IAiInferenceService InferenceSvc
 @inject IAiUsageService UsageSvc
@@ -233,6 +235,61 @@ else
                                 </div>
                             }
                         </div>
+                    }
+
+                    @* ===== IMP-150: Cerebros (bases de conocimiento) que consulta el agente ===== *@
+                    <hr style="border-color:var(--border);margin:14px 0;" />
+                    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+                        <div class="pl-stagegroup-title">Cerebros (conocimiento)</div>
+                    </div>
+                    <div class="text-muted" style="font-size:12px;margin-bottom:10px;">
+                        Bases de conocimiento que el agente consulta. <b>Contexto</b>: en cada respuesta se agregan al prompt las notas mas relevantes, hasta el limite de tokens.
+                        <b>Herramientas</b>: el agente busca y lee notas cuando lo necesite (Claude, Gemini, ChatGPT y DeepSeek). <b>Ambos</b>: las dos cosas.
+                    </div>
+                    @if (_cerebrosAgente.Count == 0)
+                    {
+                        <div class="text-muted small" style="margin-bottom:8px;">Sin cerebros. El agente usa solo su prompt y sus recursos.</div>
+                    }
+                    else
+                    {
+                        <div class="ag-list">
+                            @foreach (var c in _cerebrosAgente)
+                            {
+                                <div class="ag-item">
+                                    <div class="ag-item-main">
+                                        <div class="ag-item-name">@c.Nombre</div>
+                                        <div class="ag-item-sub">
+                                            @c.Slug@(c.Bloqueado ? " - plataforma (solo lectura)" : "")
+                                            @if (c.Archivado) { <span class="text-danger"> - archivado: no se consulta</span> }
+                                        </div>
+                                    </div>
+                                    <select class="form-control form-control-sm" style="width:130px;" value="@c.Modo" @onchange="@(e => CambiarModoCerebro(c, e.Value?.ToString()))" disabled="@_busy" title="Modo de consulta">
+                                        <option value="@Visal.Domain.Entities.AiAgentCerebroModos.Contexto">Contexto</option>
+                                        <option value="@Visal.Domain.Entities.AiAgentCerebroModos.Herramientas">Herramientas</option>
+                                        <option value="@Visal.Domain.Entities.AiAgentCerebroModos.Ambos">Ambos</option>
+                                    </select>
+                                    <input type="number" class="form-control form-control-sm" style="width:100px;" min="@AgenteCerebroService.MinTokens" max="@AgenteCerebroService.MaxTokens" step="500"
+                                           value="@c.MaxTokens" @onchange="@(e => CambiarTokensCerebro(c, e.Value?.ToString()))" disabled="@_busy" title="Maximo de tokens de contexto" />
+                                    <button class="btn btn-sm btn-outline-danger" @onclick="() => QuitarCerebro(c)" disabled="@_busy" title="Quitar">&times;</button>
+                                </div>
+                            }
+                        </div>
+                    }
+                    var opcionesCerebro = _cerebrosDisponibles.Where(o => _cerebrosAgente.All(c => c.CerebroId != o.Id)).ToList();
+                    <div style="display:flex;gap:6px;align-items:center;margin-top:8px;">
+                        <select class="form-control form-control-sm" @bind="_cerebroNuevoId" disabled="@(_busy || opcionesCerebro.Count == 0)">
+                            <option value="@Guid.Empty">@(opcionesCerebro.Count == 0 ? "No hay mas cerebros para vincular" : "Elige un cerebro...")</option>
+                            @foreach (var o in opcionesCerebro)
+                            {
+                                <option value="@o.Id">@o.Nombre@(o.Bloqueado ? " (plataforma)" : "")</option>
+                            }
+                        </select>
+                        <button class="btn btn-sm btn-outline-secondary" @onclick="AgregarCerebro" disabled="@(_busy || _cerebroNuevoId == Guid.Empty)">+ Vincular</button>
+                        <button class="btn btn-sm btn-primary" @onclick="GuardarCerebrosAsync" disabled="@(_busy || !_cerebrosCambiados)">Guardar cerebros</button>
+                    </div>
+                    @if (_cerebrosMsg is not null)
+                    {
+                        <div class="small @(_cerebrosError ? "text-danger" : "text-muted")" style="margin-top:6px;">@_cerebrosMsg</div>
                     }
                 }
                </div>@* /ag-editor-left *@
@@ -492,6 +549,24 @@ else
         "🔥","✅","❤️","😍","🤝","📞","💬","⭐","🌎","☀️","🏨","🛫"
     };
 
+    // IMP-150: cerebros que consulta el agente (se editan en memoria y se guardan juntos).
+    private sealed class FilaCerebro
+    {
+        public Guid CerebroId { get; init; }
+        public string Nombre { get; init; } = "";
+        public string Slug { get; init; } = "";
+        public bool Bloqueado { get; init; }
+        public bool Archivado { get; init; }
+        public string Modo { get; set; } = Visal.Domain.Entities.AiAgentCerebroModos.Contexto;
+        public int MaxTokens { get; set; } = 6000;
+    }
+    private List<FilaCerebro> _cerebrosAgente = new();
+    private List<CerebroOpcionDto> _cerebrosDisponibles = new();
+    private Guid _cerebroNuevoId;
+    private bool _cerebrosCambiados;
+    private string? _cerebrosMsg;
+    private bool _cerebrosError;
+
     // Chat de prueba del agente
     private readonly List<TestMsg> _testMsgs = new();
     private string? _testInput;
@@ -559,6 +634,9 @@ else
         _fPrompt = "";
         _fActive = false;
         _resources = new();
+        _cerebrosAgente = new();
+        _cerebrosMsg = null;
+        _cerebrosCambiados = false;
         ResetTest();
         _editorOpen = true;
     }
@@ -587,8 +665,85 @@ else
         _fActive = detail.Agent.IsActive;
         _resources = detail.Resources.ToList();
         _prompts = detail.Prompts.ToList();
+        await CargarCerebrosAsync(id);
         ResetTest();
         _editorOpen = true;
+    }
+
+    // ===== IMP-150: cerebros del agente =====
+    private async Task CargarCerebrosAsync(Guid agentId)
+    {
+        _cerebrosMsg = null;
+        _cerebrosError = false;
+        _cerebrosCambiados = false;
+        _cerebroNuevoId = Guid.Empty;
+        _cerebrosDisponibles = (await AgenteCerebrosSvc.ListarDisponiblesAsync()).ToList();
+        _cerebrosAgente = (await AgenteCerebrosSvc.ListarAsync(agentId)).Select(AFila).ToList();
+    }
+
+    private static FilaCerebro AFila(AgenteCerebroDto d) => new()
+    {
+        CerebroId = d.CerebroId, Nombre = d.Nombre, Slug = d.Slug, Bloqueado = d.Bloqueado, Archivado = d.Archivado,
+        Modo = d.Modo, MaxTokens = d.MaxTokensContexto
+    };
+
+    private void AgregarCerebro()
+    {
+        var o = _cerebrosDisponibles.FirstOrDefault(x => x.Id == _cerebroNuevoId);
+        if (o is null || _cerebrosAgente.Any(c => c.CerebroId == o.Id)) { return; }
+        _cerebrosAgente.Add(new FilaCerebro { CerebroId = o.Id, Nombre = o.Nombre, Slug = o.Slug, Bloqueado = o.Bloqueado });
+        _cerebroNuevoId = Guid.Empty;
+        MarcarCerebrosCambiados();
+    }
+
+    private void QuitarCerebro(FilaCerebro c)
+    {
+        _cerebrosAgente.Remove(c);
+        MarcarCerebrosCambiados();
+    }
+
+    private void CambiarModoCerebro(FilaCerebro c, string? modo)
+    {
+        if (!Visal.Domain.Entities.AiAgentCerebroModos.EsValido(modo)) { return; }
+        c.Modo = modo!;
+        MarcarCerebrosCambiados();
+    }
+
+    private void CambiarTokensCerebro(FilaCerebro c, string? valor)
+    {
+        if (!int.TryParse(valor, out var n)) { return; }
+        c.MaxTokens = Math.Clamp(n, AgenteCerebroService.MinTokens, AgenteCerebroService.MaxTokens);
+        MarcarCerebrosCambiados();
+    }
+
+    private void MarcarCerebrosCambiados()
+    {
+        _cerebrosCambiados = true;
+        _cerebrosMsg = "Cambios sin guardar.";
+        _cerebrosError = false;
+    }
+
+    private async Task GuardarCerebrosAsync()
+    {
+        if (_editId is null) { return; }
+        _busy = true;
+        try
+        {
+            var actor = await ActorAsync();
+            var items = _cerebrosAgente.Select(c => new AgenteCerebroEntrada(c.CerebroId, c.Modo, c.MaxTokens)).ToList();
+            var r = await AgenteCerebrosSvc.GuardarAsync(_editId.Value, items, actor);
+            if (!r.EsOk)
+            {
+                _cerebrosMsg = r.Mensaje;
+                _cerebrosError = true;
+                return;
+            }
+            _cerebrosAgente = r.Valor!.Select(AFila).ToList();
+            _cerebrosCambiados = false;
+            _cerebrosError = false;
+            _cerebrosMsg = "Cerebros guardados.";
+        }
+        finally { _busy = false; }
     }
 
     // ===== Prompts enrutados =====
@@ -836,6 +991,7 @@ else
                 var created = await AgentsSvc.CreateAsync(new CreateAiAgentRequest(_fName, _fRole, _fProvider, model, _fPrompt), actor);
                 if (created is null) { _editorError = "No se pudo crear el agente."; return; }
                 _editId = created.Id;
+                await CargarCerebrosAsync(created.Id);
             }
             else
             {

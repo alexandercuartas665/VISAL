@@ -29,6 +29,8 @@ public sealed partial class RevisionMcpToolsService
     internal const double CharsPorToken = 2.6;
     /// <summary>Tope de lineas de la lista de medicamentos/insumos ordenados en la ventana.</summary>
     private const int MaxLineasOrdenesVentana = 300;
+    /// <summary>IMP-156: tope de la observacion de una orden en esa lista (en PROD el promedio es 44 y el maximo 339).</summary>
+    public const int MaxCharsObservacionOrden = 300;
     private static readonly Regex RxEspacios = new(@"\s+", RegexOptions.Compiled);
 
     private sealed record CandidataHc(
@@ -392,7 +394,7 @@ public sealed partial class RevisionMcpToolsService
         var porId = cands.ToDictionary(c => c.Id);
         var meds = await db.HistoriaClinicaMedicamentos.AsNoTracking()
             .Where(x => ids.Contains(x.HistoriaClinicaId))
-            .Select(x => new { x.HistoriaClinicaId, x.NombreMedicamento, x.Cantidad, x.Posologia, x.Frecuencia, x.Dias })
+            .Select(x => new { x.HistoriaClinicaId, x.NombreMedicamento, x.Cantidad, x.Posologia, x.Frecuencia, x.Dias, x.Observacion })
             .ToListAsync(ct);
         var insumos = await db.HistoriaClinicaInsumos.AsNoTracking()
             .Where(x => ids.Contains(x.HistoriaClinicaId))
@@ -412,9 +414,18 @@ public sealed partial class RevisionMcpToolsService
             return t.Length > 0 ? $" | {etiqueta}{t}{sufijo}" : "";
         }
 
+        // La observacion del medico es parte de la orden (p.ej. como repartir las tomas): sin ella el agente
+        // tomaba por incorrecta una administracion correcta. En una sola linea y con tope.
+        static string ObservacionOrden(string? v)
+        {
+            var t = RxEspacios.Replace(v ?? "", " ").Trim();
+            return t.Length > MaxCharsObservacionOrden ? t[..MaxCharsObservacionOrden].TrimEnd() + "..." : t;
+        }
+
         var lineas = meds.Select(m => (Hc: porId[m.HistoriaClinicaId], Linea:
                 $"{Cabeza(m.HistoriaClinicaId)} | MEDICAMENTO: {Txt(m.NombreMedicamento)}"
-                + Opc("cant ", m.Cantidad) + Opc("", m.Posologia) + Opc("", m.Frecuencia) + Opc("", m.Dias, " dias")))
+                + Opc("cant ", m.Cantidad) + Opc("", m.Posologia) + Opc("", m.Frecuencia) + Opc("", m.Dias, " dias")
+                + Opc("obs: ", ObservacionOrden(m.Observacion))))
             .Concat(insumos.Select(i => (Hc: porId[i.HistoriaClinicaId], Linea:
                 $"{Cabeza(i.HistoriaClinicaId)} | INSUMO: {Txt(i.Descripcion)}" + Opc("cant ", i.Cantidad))))
             .ToList();

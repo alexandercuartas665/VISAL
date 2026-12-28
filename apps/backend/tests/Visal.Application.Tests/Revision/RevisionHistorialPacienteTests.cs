@@ -287,4 +287,30 @@ public sealed class RevisionHistorialPacienteTests
         Assert.Contains(ordenes, l => l.Contains("MEDICAMENTO: OXCARBAZEPINA 6% SUSP") && l.Contains("6 CC"));
         Assert.Contains(ordenes, l => l.Contains("INSUMO: JERINGA 10 CC"));
     }
+
+    [Fact]
+    public async Task Ordenes_de_la_ventana_llevan_la_observacion_del_medico()
+    {
+        var e = Nuevo();
+        var medica = e.Hc(Base.AddDays(-20), tipoServicio: "CONSULTA");
+        void Orden(string nombre, string? obs) => e.Db.HistoriaClinicaMedicamentos.Add(new HistoriaClinicaMedicamento
+        {
+            TenantId = Tenant, HistoriaClinicaId = medica, NombreMedicamento = nombre, Posologia = "3 cada 24 horas", Observacion = obs,
+        });
+        Orden("QUETIAPINA 100 MG", " ADMINISTRAR ASI:\r\n1 TABLETA AM  Y DOS TABLETAS PM ");
+        Orden("SIN OBSERVACION", null);
+        Orden("EN BLANCO", "   ");
+        Orden("MUY LARGA", new string('x', RevisionMcpToolsService.MaxCharsObservacionOrden + 50));
+        var objetivo = e.Hc(Base, tipoServicio: "ENFERMERIA");
+
+        var h = await HistorialAsync(e, objetivo, Default);
+
+        var ordenes = h.GetProperty("medicamentos_insumos_ordenados_en_ventana").EnumerateArray().Select(x => x.GetString()!).ToList();
+        string De(string nombre) => Assert.Single(ordenes, l => l.Contains("MEDICAMENTO: " + nombre));
+        Assert.EndsWith("QUETIAPINA 100 MG | 3 cada 24 horas | obs: ADMINISTRAR ASI: 1 TABLETA AM Y DOS TABLETAS PM", De("QUETIAPINA"));
+        // Sin observacion la linea queda igual que antes.
+        Assert.EndsWith("SIN OBSERVACION | 3 cada 24 horas", De("SIN OBSERVACION"));
+        Assert.EndsWith("EN BLANCO | 3 cada 24 horas", De("EN BLANCO"));
+        Assert.EndsWith("| obs: " + new string('x', RevisionMcpToolsService.MaxCharsObservacionOrden) + "...", De("MUY LARGA"));
+    }
 }

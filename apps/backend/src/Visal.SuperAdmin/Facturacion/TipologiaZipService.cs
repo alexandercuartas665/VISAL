@@ -2158,20 +2158,10 @@ public sealed class TipologiaZipService : ITipologiaZipService
             // El CUP manda: agrupa por CUP (numericos ascendentes; los que empiezan por letra
             // al final) y, dentro de cada CUP, respeta el orden configurado por fecha (o
             // cronologico si no hay). Garantiza un solo separador por CUP.
-            var clave = filas.ToDictionary(f => f.Id, f => CupSortKey(CupOf(f.Id)));
-            var ord = filas
-                .OrderBy(f => clave[f.Id].Grupo)
-                .ThenBy(f => clave[f.Id].Alfa, StringComparer.Ordinal)
-                .ThenBy(f => clave[f.Id].Num);
-            var internos = (ordenNiveles ?? Array.Empty<InformeOrdenNivelDto>())
-                .Where(n => n.Campo == "fecha").ToList();
-            if (internos.Count == 0) { internos = new List<InformeOrdenNivelDto> { new("fecha", false) }; }
-            foreach (var n in internos)
-            {
-                Func<FilaHcOrden, IComparable> key = f => f.Fecha;
-                ord = n.Desc ? ord.ThenByDescending(key) : ord.ThenBy(key);
-            }
-            filas = ord.ToList();
+            // Varias filas pueden ser de la misma HC (evoluciones dentro de ella): no indexar por f.Id.
+            var fechasDesc = (ordenNiveles ?? Array.Empty<InformeOrdenNivelDto>())
+                .Where(n => n.Campo == "fecha").Select(n => n.Desc).ToList();
+            filas = FormulariosZipOrden.PorCup(filas, f => CupOf(f.Id), f => f.Fecha, fechasDesc);
         }
         else
         {

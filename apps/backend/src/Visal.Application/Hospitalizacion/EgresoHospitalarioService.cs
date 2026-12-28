@@ -60,7 +60,7 @@ public sealed class EgresoHospitalarioService(
         return new EgresoVistaDto(e.Id, dto, faltantes, lista, Condiciones(politica.CondicionesEgresoJson), await EpicrisisAsync(db, e.Id, ct),
             await EpicrisisFormatoAsync(db, politica, ct), await PermisoSalidaService.DocumentosFirmadosAsync(db, e, ct), await EsMenorAsync(db, e, clock.GetUtcNow(), ct),
             suicida, await PermisoAbiertoAsync(db, e.Id, ct) is not null, hijo?.Numero, politica.ExigirEpicrisisParaSalida, politica.ExigirConciliacionParaSalida,
-            politica.ExigirCierreHcParaSalida);
+            politica.ExigirCierreHcParaSalida, politica.EgresoMenorExigeDocumento);
     }
 
     public async Task<IReadOnlyList<string>> ValidarSalidaAsync(Guid episodioId, HospitalizacionPermisos permisos, CancellationToken ct = default)
@@ -433,6 +433,7 @@ public sealed class EgresoHospitalarioService(
             ctx = (await ContextoAsync(db, e, egreso!, dtoPrevio, ct)) with
             {
                 EsMenor = esMenor, TieneAcudiente = conAcudiente, TieneAutorizacionMenor = codigoMenor is not null,
+                TieneDocumentoMenor = cmd.AutorizacionMenorDocumentoId is not null,
             };
             faltantesLista = dtoPrevio.Checklist.Where(i => i.Obligatorio && !i.Cumplido).Select(i => i.Etiqueta).ToList();
         }
@@ -449,6 +450,11 @@ public sealed class EgresoHospitalarioService(
         }
         if (!noRetorno && esMenor && tipo != EpisodioTipoEgreso.Fallecimiento && !conAcudiente)
         {
+            if (cmd.AutorizacionMenorDocumentoId is Guid docMenor)
+            {
+                await UrgenciasEpisodioService.ValidarDocumentoFirmadoAsync(db, docMenor, e.PacienteId, "La autorizacion de salida del menor", ct);
+                egreso.AutorizacionMenorDocumentoId = docMenor;
+            }
             var uso = await autorizaciones.ConsumirParaOperacionAsync(db, codigoMenor!, Tenancy.AutorizacionOperaciones.HospitalizacionEgresoMenor, egreso.Id,
                 "Egreso de un menor sin acudiente", tenant.UserId ?? Guid.Empty, null, ct);
             if (!uso.Ok) throw new InvalidOperationException(uso.Mensaje ?? "El codigo de autorizacion no es valido.");
@@ -484,7 +490,8 @@ public sealed class EgresoHospitalarioService(
         }
         audit.Auditar(db, tenant, noRetorno ? "hospitalizacion.no_retorno" : "hospitalizacion.salida_fisica", nameof(EgresoHospitalario), egreso.Id, null,
             new { egreso.EpisodioId, egreso.SalidaFisicaEn, TipoEgreso = tipo.ToString(), egreso.SalidaRegistradaEn, egreso.SaltoLimpieza,
-                Acudiente = conAcudiente, AutorizacionMenor = egreso.AutorizacionMenorId is not null, PermisoId = permisoNoRetorno?.Id },
+                Acudiente = conAcudiente, AutorizacionMenor = egreso.AutorizacionMenorId is not null,
+                egreso.AutorizacionMenorDocumentoId, PermisoId = permisoNoRetorno?.Id },
             e.TenantId, noRetorno ? null : tardio);
         if (cmd.SaltarLimpieza)
             audit.Auditar(db, tenant, "hospitalizacion.saltar_limpieza", nameof(EgresoHospitalario), egreso.Id, null, new { egreso.EpisodioId }, e.TenantId, saltoMotivo);
@@ -613,6 +620,7 @@ public sealed class EgresoHospitalarioService(
         ExigirEpicrisisParaSalida = p.ExigirEpicrisisParaSalida,
         ExigirCierreHcParaSalida = p.ExigirCierreHcParaSalida,
         ExigirConciliacionParaSalida = p.ExigirConciliacionParaSalida,
+        EgresoMenorExigeDocumento = p.EgresoMenorExigeDocumento,
     };
 
     internal static IReadOnlyList<string> Condiciones(string? json)
@@ -685,6 +693,7 @@ public sealed class EgresoHospitalarioService(
             x.EpicrisisDocumentoId, x.ConciliacionMedicamentosConfirmada, x.ConciliacionMedicamentosNota, Citas(x.CitasControlJson), Documentos(x.DocumentosEntregadosJson),
             x.ChecklistVersionId, version, items, x.SalidaFisicaEn is not null ? x.ChecklistCompleto : EgresoChecklist.Faltantes(items).Count == 0,
             x.SalidaFisicaEn, x.SalidaRegistradaEn, x.RegistroTardioMotivo, x.MedioSalida, x.SalidaNota, x.SaltoLimpieza, x.AcudienteNombre,
-            x.AutorizacionMenorId is not null, x.CierreAdministrativoEn, x.CierreAdministrativoNota, pendientes);
+            x.AutorizacionMenorId is not null, x.CierreAdministrativoEn, x.CierreAdministrativoNota, pendientes,
+            x.AutorizacionMenorDocumentoId is not null);
     }
 }

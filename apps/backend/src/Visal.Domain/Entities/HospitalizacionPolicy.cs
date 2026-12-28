@@ -87,6 +87,8 @@ public class HospitalizacionPolicy : TenantEntity, IVersionClinicaAprobable
     public bool ExigirCierreHcParaSalida { get; set; }
     /// <summary>true cuando exista la Capa 14.</summary>
     public bool ExigirConciliacionParaSalida { get; set; }
+    /// <summary>IMP-152 (D29): el menor que sale sin acudiente exige el documento firmado ademas del codigo. false = solo el codigo.</summary>
+    public bool EgresoMenorExigeDocumento { get; set; }
     public int SalidaTrasAltaHoras { get; set; } = 6;
     public string CondicionesEgresoJson { get; set; } = "[\"Mejorado\",\"Igual\",\"Empeorado\",\"Fallecido\"]";
     public bool NotificarAltaWhatsApp { get; set; }

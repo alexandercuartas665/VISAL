@@ -29,7 +29,8 @@ public sealed partial class UrgenciasEpisodioService(
     IUrgenciasPolicyService politicas,
     IEnumerable<IUrgenciasEgresoListener>? egresoListeners = null,
     ILogger<UrgenciasEpisodioService>? log = null,
-    IEnumerable<IUrgenciasCierreHook>? cierreHooks = null) : IUrgenciasEpisodioService
+    IEnumerable<IUrgenciasCierreHook>? cierreHooks = null,
+    Tenancy.IAutorizacionTokenService? autorizaciones = null) : IUrgenciasEpisodioService
 {
     public const string ClaveReconciliacion = "reconciliacionPendiente";
     private const int MotivoConsultaMin = 3;

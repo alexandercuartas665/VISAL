@@ -4,7 +4,7 @@ using System.Text;
 namespace Visal.Application.Cerebros;
 
 /// <summary>Nota a exportar (titulo y cuerpo markdown tal cual se guardan).</summary>
-public sealed record CerebroExportNota(string Titulo, string Cuerpo, DateTimeOffset ActualizadaEn);
+public sealed record CerebroExportNota(string Titulo, string Cuerpo, DateTimeOffset ActualizadaEn, string? Carpeta = null);
 
 /// <summary>Adjunto a exportar (nombre y bytes).</summary>
 public sealed record CerebroExportAdjunto(string Nombre, byte[] Contenido);
@@ -15,7 +15,8 @@ public sealed record CerebroExportAdjunto(string Nombre, byte[] Contenido);
 public sealed record CerebroExportZip(byte[] Zip, int Notas, int Adjuntos, IReadOnlyList<string> Renombradas);
 
 /// <summary>Nota leida del vault.</summary>
-public sealed record VaultNota(string Titulo, string Cuerpo, string Ruta);
+/// <param name="Carpeta">Carpeta dentro del cerebro, sin la carpeta contenedora del ZIP. Null = raiz.</param>
+public sealed record VaultNota(string Titulo, string Cuerpo, string Ruta, string? Carpeta = null);
 
 /// <summary>Adjunto leido del vault (imagen o PDF ya validado por extension y firma).</summary>
 public sealed record VaultAdjunto(string Nombre, string Ruta, string TipoMime, byte[] Contenido);
@@ -26,7 +27,7 @@ public sealed record VaultLectura(string? Error, IReadOnlyList<VaultNota> Notas,
 
 /// <summary>
 /// Vault de Obsidian (portado de ECOREX MockupBrainExport + ReadVault), PURO (sin BD) para probarlo con un ida y
-/// vuelta. Exportar: <c>{slug}/{Titulo}.md</c> (el titulo es el nombre del archivo, asi enlaza Obsidian) y
+/// vuelta. Exportar: <c>{slug}/{carpeta}/{Titulo}.md</c> (el titulo es el nombre del archivo, asi enlaza Obsidian) y
 /// <c>{slug}/adjuntos/{nombre}</c> (Obsidian resuelve <c>![[nombre]]</c> por nombre en todo el vault).
 /// </summary>
 public static class CerebroVault
@@ -98,7 +99,8 @@ public static class CerebroVault
         {
             for (var i = 0; i < archivos.Count; i++)
             {
-                var entry = zip.CreateEntry($"{raiz}/{archivos[i].Archivo}.md", CompressionLevel.Optimal);
+                var carpeta = CarpetaArchivo(archivos[i].Nota.Carpeta);
+                var entry = zip.CreateEntry($"{raiz}/{carpeta}{archivos[i].Archivo}.md", CompressionLevel.Optimal);
                 entry.LastWriteTime = Acotar(archivos[i].Nota.ActualizadaEn);
                 using var w = new StreamWriter(entry.Open(), new UTF8Encoding(false));
                 w.Write(cuerpos[i]);
@@ -135,6 +137,10 @@ public static class CerebroVault
         return new CerebroExportZip(ms.ToArray(), archivos.Count, totalAdjuntos, renombradas);
     }
 
+    /// <summary>Carpeta de la nota como prefijo dentro del ZIP ("Normas/2025/"), con nombres validos en Windows. "" = raiz.</summary>
+    private static string CarpetaArchivo(string? carpeta)
+        => CerebroCarpetas.Tolerante(carpeta) is { } c ? string.Concat(c.Split('/').Select(s => TituloArchivo(s) + "/")) : string.Empty;
+
     /// <summary>El formato ZIP solo guarda fechas entre 1980 y 2107.</summary>
     private static DateTimeOffset Acotar(DateTimeOffset d)
     {
@@ -158,6 +164,8 @@ public static class CerebroVault
         var claves = new HashSet<string>(StringComparer.Ordinal);
         var adjuntos = new List<VaultAdjunto>();
         var nombresAdjuntos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var rutas = new List<string>();
+        var rutasNotas = new List<string>();
         var ignorados = 0;
         try
         {
@@ -169,6 +177,7 @@ public static class CerebroVault
                 if (ruta is null) { return Falla($"Ruta no permitida en el ZIP: '{e.FullName}'."); }
                 if (ruta.Length == 0 || ruta.EndsWith('/')) { continue; }
                 if (EsRutaOculta(ruta)) { continue; }
+                rutas.Add(ruta);
                 if (!ruta.EndsWith(".md", StringComparison.OrdinalIgnoreCase))
                 {
                     // Imagenes y PDF del vault son adjuntos (los embebe ![[nombre]]).
@@ -220,6 +229,7 @@ public static class CerebroVault
                     titulo = alterno;
                 }
                 notas.Add(new VaultNota(titulo!, cuerpo, ruta.Length > 400 ? ruta[^400..] : ruta));
+                rutasNotas.Add(ruta);
             }
         }
         catch (InvalidDataException)
@@ -227,6 +237,9 @@ public static class CerebroVault
             return Falla("El archivo no es un ZIP valido.");
         }
         if (notas.Count == 0) { return Falla("El ZIP no trae notas .md."); }
+        // La carpeta que envuelve todo el vault en el ZIP no es una carpeta del cerebro.
+        var contenedora = CerebroCarpetas.Contenedora(rutas);
+        for (var i = 0; i < notas.Count; i++) { notas[i] = notas[i] with { Carpeta = CerebroCarpetas.DeArchivo(rutasNotas[i], contenedora) }; }
         if (ignorados > 0) { avisos.Add($"Se ignoraron {ignorados} archivos que no son notas .md ni adjuntos permitidos (imagenes PNG/JPG/GIF/WEBP/BMP o PDF)."); }
         return new VaultLectura(null, notas, ignorados, avisos, adjuntos);
 

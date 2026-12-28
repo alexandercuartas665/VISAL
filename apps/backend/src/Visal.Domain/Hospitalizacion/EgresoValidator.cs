@@ -35,15 +35,19 @@ public sealed record EgresoContexto(
     bool TieneSoporteIncapacidad = false,
     bool EsSaludMental = false,
     bool FallecimientoTardio = false,
-    bool TieneMotivoTardio = false);
+    bool TieneMotivoTardio = false,
+    // IMP-152 (D29).
+    bool TieneDocumentoMenor = false);
 
 /// <summary>Lo que la politica de la sede exige para la salida fisica.</summary>
-public sealed record EgresoExigencias(bool Epicrisis, bool CierreHc, bool Conciliacion)
+/// <param name="DocumentoMenor">IMP-152: el menor sin acudiente sale con documento firmado ademas del codigo.</param>
+public sealed record EgresoExigencias(bool Epicrisis, bool CierreHc, bool Conciliacion, bool DocumentoMenor = false)
 {
     public static EgresoExigencias Desde(HospitalizacionPolicy policy)
     {
         ArgumentNullException.ThrowIfNull(policy);
-        return new(policy.ExigirEpicrisisParaSalida, policy.ExigirCierreHcParaSalida, policy.ExigirConciliacionParaSalida);
+        return new(policy.ExigirEpicrisisParaSalida, policy.ExigirCierreHcParaSalida, policy.ExigirConciliacionParaSalida,
+            policy.EgresoMenorExigeDocumento);
     }
 }
 
@@ -54,6 +58,7 @@ public sealed record EgresoExigencias(bool Epicrisis, bool CierreHc, bool Concil
 public static class EgresoValidator
 {
     public const string MsgChecklist = "Faltan items obligatorios de la lista de egreso.";
+    public const string MsgDocumentoMenor = "La sede exige el documento firmado que autoriza la salida del menor sin acudiente.";
 
     /// <summary>Fuga y abandono: nadie ordena el alta, asi que no se exige.</summary>
     public static bool EsFugaOAbandono(EpisodioTipoEgreso? tipo) =>
@@ -115,8 +120,11 @@ public static class EgresoValidator
         if (exigencias.Conciliacion && !ctx.ConciliacionConfirmada) errores.Add("Falta confirmar la conciliacion de medicamentos.");
         if (!ctx.ChecklistObligatorioCompleto) errores.Add(MsgChecklist);
         // D29. En el fallecimiento no hay a quien entregar el paciente: la entrega del cuerpo es otro registro.
-        if (ctx.EsMenor && ctx.TipoEgreso != EpisodioTipoEgreso.Fallecimiento && !ctx.TieneAcudiente && !ctx.TieneAutorizacionMenor)
-            errores.Add("Un menor sale con su acudiente identificado o con autorizacion de coordinacion medica.");
+        if (ctx.EsMenor && ctx.TipoEgreso != EpisodioTipoEgreso.Fallecimiento && !ctx.TieneAcudiente)
+        {
+            if (!ctx.TieneAutorizacionMenor) errores.Add("Un menor sale con su acudiente identificado o con autorizacion de coordinacion medica.");
+            if (exigencias.DocumentoMenor && !ctx.TieneDocumentoMenor) errores.Add(MsgDocumentoMenor);
+        }
         if (ctx.TienePermisoSalidaVigente) errores.Add("El paciente tiene un permiso de salida abierto; registra el retorno primero.");
         return errores;
     }

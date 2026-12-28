@@ -7,6 +7,7 @@ using Visal.Application.Common;
 using Visal.Domain.Entities;
 using Visal.Infrastructure.Persistence;
 using Visal.Infrastructure.Persistence.Interceptors;
+using Visal.Infrastructure.Persistence.Migrations;
 
 namespace Visal.Integration.Tests;
 
@@ -120,6 +121,75 @@ public sealed class CerebrosPgTests(CerebrosPgFixture fx) : IClassFixture<Cerebr
         Assert.Single(grafo.Aristas);
         var lista = await notas.ListarNotasAsync(slug, "medica");
         Assert.Contains(lista, n => n.Id == vieja.Id && n.EnlacesEntrantes == 1);
+    }
+
+    [Fact]
+    public async Task Historial_guarda_lo_reemplazado_con_origen_y_motivo_y_permite_restaurar()
+    {
+        var (cerebros, notas) = Servicios(_tenantA);
+        var slug = (await cerebros.CrearAsync("Historial", null, null, AdminA)).Valor!.Slug;
+        var v0 = (await notas.GuardarNotaAsync(slug, null, "Glasgow", "Texto original", null, EditorA)).Valor!;
+        var indice = (await notas.GuardarNotaAsync(slug, null, "Indice", "Ver [[Glasgow]]", null, EditorA)).Valor!;
+        Assert.Empty(await notas.ListarVersionesAsync(slug, v0.Id));
+
+        // Guardar sin cambios no ensucia el historial.
+        var igual = (await notas.GuardarNotaAsync(slug, v0.Id, "Glasgow", "Texto original", v0.Version, EditorA)).Valor!;
+        Assert.Empty(await notas.ListarVersionesAsync(slug, v0.Id));
+
+        // Una IA la reemplaza y le cambia el titulo: queda la anterior con quien, por donde y por que.
+        var ia = (await notas.GuardarNotaAsync(slug, v0.Id, "Escala de Glasgow", "Texto de la IA", igual.Version, AdminA,
+            new CerebroCambio(CerebroCambioOrigenes.Ia, "Ampliar criterios"))).Valor!;
+        var anterior = Assert.Single(await notas.ListarVersionesAsync(slug, v0.Id));
+        Assert.Equal((igual.Version, "Glasgow", "Editor A", "Admin A", "ia", "Ampliar criterios", "Texto original".Length),
+            (anterior.Version, anterior.Titulo, anterior.EscritaPorNombre, anterior.ReemplazadaPorNombre, anterior.Origen, anterior.Motivo, anterior.Caracteres));
+        Assert.Equal("Texto original", (await notas.ObtenerVersionAsync(slug, v0.Id, anterior.Id))!.Cuerpo);
+
+        // El renombre reescribio el indice: su texto anterior tambien queda.
+        Assert.Equal("renombrar", Assert.Single(await notas.ListarVersionesAsync(slug, indice.Id)).Origen);
+        // La version es de SU nota: no se lee por otra.
+        Assert.Null(await notas.ObtenerVersionAsync(slug, indice.Id, anterior.Id));
+
+        // Restaurar: exige permiso y la version que se estaba viendo; un rechazo no deja rastro.
+        Assert.Equal(CerebroEstado.Forbidden, (await notas.RestaurarVersionAsync(slug, v0.Id, anterior.Id, ia.Version, LectorA)).Estado);
+        Assert.Equal(CerebroEstado.Conflict, (await notas.RestaurarVersionAsync(slug, v0.Id, anterior.Id, igual.Version, EditorA)).Estado);
+        Assert.Single(await notas.ListarVersionesAsync(slug, v0.Id));
+        var restaurada = await notas.RestaurarVersionAsync(slug, v0.Id, anterior.Id, ia.Version, EditorA);
+        Assert.True(restaurada.EsOk, restaurada.Mensaje);
+        Assert.Equal(("Glasgow", "Texto original"), (restaurada.Valor!.Titulo, restaurada.Valor.Cuerpo));
+        Assert.Equal("Ver [[Glasgow]]", (await notas.ObtenerNotaAsync(slug, indice.Id))!.Cuerpo);
+
+        // Restaurar no pierde lo de la IA: se puede volver.
+        var historial = await notas.ListarVersionesAsync(slug, v0.Id);
+        Assert.Equal(new[] { "Escala de Glasgow", "Glasgow" }, historial.Select(h => h.Titulo));
+        Assert.Equal("restaurar", historial[0].Origen);
+
+        // Otro tenant no ve el historial ni restaura.
+        var (_, notasB) = Servicios(_tenantB);
+        Assert.Empty(await notasB.ListarVersionesAsync(slug, v0.Id));
+        Assert.Null(await notasB.ObtenerVersionAsync(slug, v0.Id, anterior.Id));
+        Assert.Equal(CerebroEstado.NotFound, (await notasB.RestaurarVersionAsync(slug, v0.Id, anterior.Id, restaurada.Valor.Version, AdminB)).Estado);
+        await using var raw = CreateContext(null);
+        Assert.All(await raw.CerebroNotaVersiones.IgnoreQueryFilters().Where(x => x.NotaId == v0.Id).ToListAsync(), x => Assert.Equal(_tenantA, x.TenantId));
+    }
+
+    [Fact]
+    public async Task Historial_guarda_lo_que_sobrescribe_una_importacion()
+    {
+        var (cerebros, notas) = Servicios(_tenantA);
+        var slug = (await cerebros.CrearAsync("Historial importado", null, null, AdminA)).Valor!.Slug;
+        var nota = (await notas.GuardarNotaAsync(slug, null, "Norma", "Antes", null, AdminA)).Valor!;
+        using var ms = new MemoryStream();
+        using (var zip = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            await using var e = zip.CreateEntry("Norma.md").Open();
+            await e.WriteAsync(Encoding.UTF8.GetBytes("Despues"));
+        }
+        var res = await notas.ImportarVaultAsync(slug, ms.ToArray(), sobrescribir: true, AdminA);
+        Assert.True(res.EsOk, res.Mensaje);
+        Assert.Equal("Despues", (await notas.ObtenerNotaAsync(slug, nota.Id))!.Cuerpo);
+        var v = Assert.Single(await notas.ListarVersionesAsync(slug, nota.Id));
+        Assert.Equal("importar", v.Origen);
+        Assert.Equal("Antes", (await notas.ObtenerVersionAsync(slug, nota.Id, v.Id))!.Cuerpo);
     }
 
     [Fact]
@@ -250,6 +320,95 @@ public sealed class CerebrosPgTests(CerebrosPgFixture fx) : IClassFixture<Cerebr
         Assert.True((await notas.BorrarAdjuntoAsync(origen, foto.Id, AdminA)).EsOk);
         Assert.Empty(await notas.ListarAdjuntosAsync(origen));
     }
+
+    // ------------------------------------------------------------------ carpetas (IMP-155)
+
+    [Fact]
+    public async Task Carpetas_se_importan_se_mueven_se_renombran_y_se_exportan()
+    {
+        var (cerebros, notas) = Servicios(_tenantA);
+        var cerebro = (await cerebros.CrearAsync("Con carpetas", null, null, AdminA)).Valor!;
+        var slug = cerebro.Slug;
+        var imp = await notas.ImportarVaultAsync(slug, Zip(
+            ("Vault/00 Inicio.md", "[[Acuerdo 91]]"),
+            ("Vault/Normas/2015/Decreto 58.md", "texto"),
+            ("Vault/Normas/2020/Resolucion 1.md", "---\nestado: derogada\n---\ntexto"),
+            ("Vault/Derogadas/1998/Acuerdo 91.md", "texto")), false, EditorA);
+        Assert.True(imp.EsOk, imp.Mensaje);
+        Assert.Equal(new[] { "00 Inicio|", "Acuerdo 91|Derogadas/1998", "Decreto 58|Normas/2015", "Resolucion 1|Normas/2020" }, await CarpetasAsync(notas, slug));
+        var lista = (await notas.ListarNotasAsync(slug)).ToDictionary(n => n.Titulo);
+        Assert.Equal(new[] { "Acuerdo 91", "Resolucion 1" }, lista.Values.Where(n => n.Derogada).Select(n => n.Titulo).OrderBy(t => t));
+        var nodo = (await notas.ObtenerGrafoAsync(slug))!.Nodos.Single(n => n.Etiqueta == "Resolucion 1");
+        Assert.Equal(("Normas/2020", true), (nodo.Carpeta!, nodo.Derogada));
+
+        // Mover una nota: no cambia su version ni crea historial (quien la este editando no choca).
+        var decreto = lista["Decreto 58"].Id;
+        Assert.Equal(1, (await notas.MoverNotasAsync(slug, new[] { decreto }, " Temas / UPC ", EditorA)).Valor);
+        Assert.Equal(0, (await notas.MoverNotasAsync(slug, new[] { decreto }, "Temas/UPC", EditorA)).Valor);
+        var movida = (await notas.ObtenerNotaAsync(slug, decreto))!;
+        Assert.Equal("Temas/UPC", movida.Carpeta);
+        Assert.Empty(await notas.ListarVersionesAsync(slug, decreto));
+        var editada = await notas.GuardarNotaAsync(slug, decreto, "Decreto 58", "otro texto", movida.Version, EditorA);
+        Assert.True(editada.EsOk, editada.Mensaje);
+        Assert.Equal("Temas/UPC", editada.Valor!.Carpeta);
+
+        // Renombrar una carpeta arrastra las subcarpetas; no se puede meter dentro de si misma.
+        Assert.Equal(1, (await notas.MoverCarpetaAsync(slug, "Normas", "Vigentes", EditorA)).Valor);
+        Assert.Equal(CerebroEstado.Invalid, (await notas.MoverCarpetaAsync(slug, "Vigentes", "Vigentes/Dentro", EditorA)).Estado);
+        Assert.Equal(CerebroEstado.Invalid, (await notas.MoverCarpetaAsync(slug, "Vigentes", " ", EditorA)).Estado);
+        Assert.Equal(CerebroEstado.Invalid, (await notas.MoverNotasAsync(slug, new[] { decreto }, "a|b", EditorA)).Estado);
+
+        // Nota nueva en una carpeta, y duplicar / exportar conservan el lugar.
+        Assert.Equal("Temas", (await notas.GuardarNotaAsync(slug, null, "Tema UPC", "x", null, EditorA, null, "Temas")).Valor!.Carpeta);
+        var esperado = new[] { "00 Inicio|", "Acuerdo 91|Derogadas/1998", "Decreto 58|Temas/UPC", "Resolucion 1|Vigentes/2020", "Tema UPC|Temas" };
+        Assert.Equal(esperado, await CarpetasAsync(notas, slug));
+        var copia = (await cerebros.DuplicarAsync(slug, "Copia", AdminA)).Valor!.Slug;
+        Assert.Equal(esperado, await CarpetasAsync(notas, copia));
+        var destino = (await cerebros.CrearAsync("Destino", null, null, AdminA)).Valor!.Slug;
+        Assert.True((await notas.ImportarVaultAsync(destino, (await notas.ExportarVaultAsync(slug, AdminA)).Valor!.Zip, false, AdminA)).EsOk);
+        Assert.Equal(esperado, await CarpetasAsync(notas, destino));
+
+        // Permisos: lector, otro tenant y cerebro bloqueado no mueven nada.
+        Assert.Equal(CerebroEstado.Forbidden, (await notas.MoverNotasAsync(slug, new[] { decreto }, null, LectorA)).Estado);
+        Assert.Equal(CerebroEstado.Forbidden, (await notas.MoverCarpetaAsync(slug, "Temas", "X", LectorA)).Estado);
+        Assert.Equal(CerebroEstado.NotFound, (await Servicios(_tenantB).Notas.MoverNotasAsync(slug, new[] { decreto }, null, AdminB)).Estado);
+        await using (var raw = CreateContext(_tenantA))
+        {
+            (await raw.Cerebros.SingleAsync(c => c.Id == cerebro.Id)).Bloqueado = true;
+            await raw.SaveChangesAsync();
+        }
+        Assert.Equal(CerebroEstado.Forbidden, (await notas.MoverCarpetaAsync(slug, "Temas", "X", AdminA)).Estado);
+        Assert.Equal(esperado, await CarpetasAsync(notas, slug));
+    }
+
+    [Fact]
+    public async Task La_migracion_recupera_las_carpetas_de_lo_ya_importado()
+    {
+        var (cerebros, notas) = Servicios(_tenantA);
+        var conRaiz = (await cerebros.CrearAsync("Con contenedora", null, null, AdminA)).Valor!;
+        var sinRaiz = (await cerebros.CrearAsync("Sin contenedora", null, null, AdminA)).Valor!;
+        await using (var raw = CreateContext(_tenantA))
+        {
+            void Agregar(Guid cerebroId, string titulo, string? origen)
+                => raw.CerebroNotas.Add(new CerebroNota { CerebroId = cerebroId, Titulo = titulo, TituloClave = titulo.ToLowerInvariant(), Cuerpo = "x", ImportadoDe = origen });
+            Agregar(conRaiz.Id, "Inicio", "Salud - EPS/00 Inicio.md");
+            Agregar(conRaiz.Id, "Acuerdo", "Salud - EPS/Derogadas/1998/Acuerdo (CNSSS).md");
+            Agregar(conRaiz.Id, "Escrita a mano", null);
+            Agregar(conRaiz.Id, "Rara", "Salud - EPS/Normas: 2015/Rara.md");
+            Agregar(sinRaiz.Id, "Raiz", "Raiz.md");
+            Agregar(sinRaiz.Id, "Norma", "Normas/Norma.md");
+            Agregar(sinRaiz.Id, "Sembrada", "plantilla");
+            await raw.SaveChangesAsync();
+        }
+
+        await using (var raw = CreateContext(null)) { await raw.Database.ExecuteSqlRawAsync(AddCerebroNotaCarpeta.RellenarCarpetasSql); }
+
+        Assert.Equal(new[] { "Acuerdo|Derogadas/1998", "Escrita a mano|", "Inicio|", "Rara|Normas- 2015" }, await CarpetasAsync(notas, conRaiz.Slug));
+        Assert.Equal(new[] { "Norma|Normas", "Raiz|", "Sembrada|" }, await CarpetasAsync(notas, sinRaiz.Slug));
+    }
+
+    private static async Task<string[]> CarpetasAsync(ICerebroNotasService notas, string slug)
+        => (await notas.ListarNotasAsync(slug)).Select(n => $"{n.Titulo}|{n.Carpeta}").OrderBy(x => x, StringComparer.Ordinal).ToArray();
 
     [Fact]
     public async Task Subir_adjunto_valida_tipo_firma_y_numera_repetidos()

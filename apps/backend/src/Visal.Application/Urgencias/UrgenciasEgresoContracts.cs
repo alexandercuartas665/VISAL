@@ -13,7 +13,8 @@ public sealed record CerrarUrgenciasCmd(Guid EpisodioId, EpisodioTipoEgreso Tipo
     string? Nota, bool AbrirEpisodioHijo, EpisodioTipo? TipoHijo, Guid? UnidadDestinoId,
     string? CausaMuerteCodigo = null, string? CausaMuerteNombre = null, Guid? MedicoCertificanteProfesionalId = null,   // Fallecimiento
     Guid? AutorizacionMenorDocumentoId = null,                                                                           // 2. seccion 12.2
-    Guid? DocumentoResponsabilidadId = null, bool CausaSospechosa = false, string? CertificadoDane = null, bool SaltarLimpieza = false);
+    Guid? DocumentoResponsabilidadId = null, bool CausaSospechosa = false, string? CertificadoDane = null, bool SaltarLimpieza = false,
+    string? CodigoAutorizacionMenor = null);   // IMP-152 (D29): codigo de otra persona si la politica de la sede lo exige
 
 /// <summary>
 /// Gancho de egreso (D13, firma fija del doc 4). Capa 9 (Hospitalizacion), 16 (Referencia) y 17 (cargo AU) lo

@@ -178,14 +178,26 @@ public sealed partial class UrgenciasEpisodioService
         var menor = ingreso?.MenorSinAcompanante == true;
         var avisoMenor = X.TieneAviso(extra, AvisoAutoridadMotivo.MenorSinAcompanante);
         var pendAvisoMenor = false;
+        Guid? tokenMenor = null, autorizoMenor = null;
         if (menor && tipo is EpisodioTipoEgreso.AltaMedica or EpisodioTipoEgreso.AltaVoluntaria or EpisodioTipoEgreso.Remision)
         {
             var faltan = new List<string>();
             if (cmd.AutorizacionMenorDocumentoId is null) faltan.Add("el documento de autorizacion firmado");
             if (!tienePermisoEgresoMenor) faltan.Add("un usuario con el permiso urgencias.egreso_menor_autorizar");
             if (!avisoMenor) faltan.Add("el aviso a la autoridad registrado");
+            // IMP-152 (D29): si la sede lo exige, tambien el codigo que genera otra persona. Sin el servicio no se cierra.
+            var exigeCodigo = (await politicas.GetAsync(await SedeDelEpisodioAsync(db, e, ct), ct)).EgresoMenorExigeCodigo;
+            if (exigeCodigo && (string.IsNullOrWhiteSpace(cmd.CodigoAutorizacionMenor) || autorizaciones is null))
+                faltan.Add("el codigo de autorizacion generado por otra persona");
             if (faltan.Count > 0)
                 throw new InvalidOperationException("El egreso de un menor sin acompanante exige " + string.Join(", ", faltan) + ".");
+            if (exigeCodigo)
+            {
+                var uso = await autorizaciones!.ConsumirParaOperacionAsync(db, cmd.CodigoAutorizacionMenor!, Tenancy.AutorizacionOperaciones.UrgenciasEgresoMenor, e.Id,
+                    "Egreso de un menor sin acompanante", actor, null, ct);
+                if (!uso.Ok) throw new InvalidOperationException(uso.Mensaje ?? "El codigo de autorizacion no es valido.");
+                (tokenMenor, autorizoMenor) = (uso.TokenId, uso.GeneradoPorUsuarioId);
+            }
         }
         else if (menor && tipo is EpisodioTipoEgreso.Fallecimiento or EpisodioTipoEgreso.Fuga or EpisodioTipoEgreso.Abandono && !avisoMenor)
             pendAvisoMenor = true;
@@ -282,6 +294,7 @@ public sealed partial class UrgenciasEpisodioService
             ["cerradoPor"] = actor.ToString(),
             ["nota"] = nota,
             ["autorizacionMenorDocumentoId"] = cmd.AutorizacionMenorDocumentoId?.ToString(),
+            ["autorizacionMenorTokenId"] = tokenMenor?.ToString(),
             ["documentoResponsabilidadId"] = cmd.DocumentoResponsabilidadId?.ToString(),
         };
         var merge = new List<(string, JsonNode?)> { (X.Egreso, egreso) };
@@ -313,7 +326,7 @@ public sealed partial class UrgenciasEpisodioService
                     cmd.CausaSospechosa, CertificadoDaneRegistrado = dane is not null }, tenantId);
         if (menor && cmd.AutorizacionMenorDocumentoId is Guid autorizado)
             audit.Auditar(db, tenant, "urgencias.egreso_menor_autorizar", nameof(Episodio), e.Id, null,
-                new { DocumentoId = autorizado, AvisoRegistrado = avisoMenor, TipoEgreso = tipo.ToString() }, tenantId);
+                new { DocumentoId = autorizado, AvisoRegistrado = avisoMenor, TipoEgreso = tipo.ToString(), AutorizacionTokenId = tokenMenor, AutorizoUsuarioId = autorizoMenor }, tenantId);
         await db.SaveChangesAsync(ct);
     }
 

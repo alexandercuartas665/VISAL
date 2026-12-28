@@ -95,6 +95,7 @@
             <div class="ase-card-h">Cambio de nivel y alertas</div>
             <div class="urc-body">
                 <label class="ase-chk"><input type="checkbox" @bind="_f.OverrideRequiereSegundoUsuario" /> <span>Cambiar el nivel de triaje requiere un segundo usuario</span></label>
+                <label class="ase-chk"><input type="checkbox" @bind="_f.EgresoMenorExigeCodigo" data-testid="urc-menor-codigo" /> <span>El egreso de un menor sin acompanante requiere el codigo de otra persona (se genera en Autorizaciones)</span></label>
                 <div class="urc-grid">
                     <label>Justificacion minima del cambio de nivel (caracteres)<input type="number" min="0" class="form-control form-control-sm" @bind="_f.OverrideMinChars" /></label>
                     <label>Escalar alerta sin acuse a los (min)<input type="number" min="0" class="form-control form-control-sm" @bind="_f.EscalarAlertaSinAcuseMin" /></label>
@@ -437,6 +438,7 @@
         public bool OrdenNivelesAscendente { get; set; }
         public bool OverrideRequiereSegundoUsuario { get; set; }
         public int OverrideMinChars { get; set; }
+        public bool EgresoMenorExigeCodigo { get; set; }
         public int EscalarAlertaSinAcuseMin { get; set; }
         public string EscalarRol { get; set; } = "";
         public int NnProlongadoHoras { get; set; }
@@ -473,6 +475,7 @@
             PermitirProtocoloNoAprobado = d.PermitirProtocoloNoAprobado, HospitalesTxt = string.Join("\n", d.HospitalesDesvio),
             NivelCriticoMax = d.NivelCriticoMax, CriticoSinUbicacionMin = d.CriticoSinUbicacionMin, OrdenNivelesAscendente = d.OrdenNivelesAscendente,
             OverrideRequiereSegundoUsuario = d.OverrideRequiereSegundoUsuario, OverrideMinChars = d.OverrideMinChars,
+            EgresoMenorExigeCodigo = d.EgresoMenorExigeCodigo,
             EscalarAlertaSinAcuseMin = d.EscalarAlertaSinAcuseMin, EscalarRol = d.EscalarAlertaARolId?.ToString() ?? "",
             NnProlongadoHoras = d.NnProlongadoHoras, PrealertaSinLlegadaMin = d.PrealertaSinLlegadaMin,
             SeguirReevaluandoEnAtencion = d.SeguirReevaluandoEnAtencion, SaturacionAmarillaPct = d.SaturacionAmarillaPct,
@@ -486,6 +489,7 @@
             HospitalesDesvioJson = Hospitales(HospitalesTxt),
             CriticoSinUbicacionMin = CriticoSinUbicacionMin, OrdenNivelesAscendente = OrdenNivelesAscendente,
             OverrideRequiereSegundoUsuario = OverrideRequiereSegundoUsuario, OverrideMinChars = OverrideMinChars,
+            EgresoMenorExigeCodigo = EgresoMenorExigeCodigo,
             EscalarAlertaSinAcuseMin = EscalarAlertaSinAcuseMin, EscalarAlertaARolId = Guid.TryParse(EscalarRol, out var r) ? r : null,
             NnProlongadoHoras = NnProlongadoHoras, PrealertaSinLlegadaMin = PrealertaSinLlegadaMin, SeguirReevaluandoEnAtencion = SeguirReevaluandoEnAtencion,
             SaturacionAmarillaPct = SaturacionAmarillaPct, SaturacionRojaPct = SaturacionRojaPct, SaturacionNegraPct = SaturacionNegraPct,

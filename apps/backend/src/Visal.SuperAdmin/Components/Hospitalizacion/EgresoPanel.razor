@@ -191,6 +191,16 @@
                                 <label>Documento<input class="form-control form-control-sm" @bind="_acudienteDoc" maxlength="60" data-testid="hos-eg-acudiente-doc" /></label>
                                 <label>Parentesco<input class="form-control form-control-sm" @bind="_acudienteParentesco" maxlength="60" data-testid="hos-eg-acudiente-par" /></label>
                                 <label>o codigo de coordinacion medica<input class="form-control form-control-sm" @bind="_codigo" maxlength="20" autocomplete="off" data-testid="hos-eg-codigo" /></label>
+                                @if (_v.ExigeDocumentoMenor)
+                                {
+                                    <label style="grid-column: 1 / -1">Documento firmado que autoriza la salida (obligatorio sin acudiente)
+                                        <select class="form-select form-select-sm" @bind="_docMenor" data-testid="hos-eg-doc-menor">
+                                            <option value="">Elige el consentimiento firmado...</option>
+                                            @foreach (var d in _v.DocumentosFirmados) { <option value="@d.Id">@($"{d.Formato} #{d.Consecutivo} - {UrgenciasUi.FechaHora(d.FechaCierre)}{(d.DelEpisodio ? " (este episodio)" : "")}")</option> }
+                                        </select>
+                                        @if (_v.DocumentosFirmados.Count == 0) { <small class="text-muted">El paciente no tiene consentimientos cerrados: se firman en su historia clinica.</small> }
+                                    </label>
+                                }
                             </div>
                         }
                         @if (Permisos.SaltarLimpieza)
@@ -227,7 +237,7 @@
         {
             <div class="urg-sec" data-testid="hos-eg-salida-hecha">
                 <div class="urg-sec-t"><span>4. Salida fisica <span class="urg-chip urg-sev-4">registrada</span></span></div>
-                <div>Salio @UrgenciasUi.FechaHora(e.SalidaFisicaEn)@(e.MedioSalida is null ? "" : " - " + e.MedioSalida)@(e.SaltoLimpieza ? " - cama sin limpieza" : "")@(e.AcudienteNombre is null ? "" : " - con " + e.AcudienteNombre)@(e.AutorizacionMenor ? " - autorizado por coordinacion" : "")</div>
+                <div>Salio @UrgenciasUi.FechaHora(e.SalidaFisicaEn)@(e.MedioSalida is null ? "" : " - " + e.MedioSalida)@(e.SaltoLimpieza ? " - cama sin limpieza" : "")@(e.AcudienteNombre is null ? "" : " - con " + e.AcudienteNombre)@(e.AutorizacionMenor ? " - autorizado por coordinacion" : "")@(e.AutorizacionMenorDocumento ? " con documento firmado" : "")</div>
                 @if (e.Pendientes is not null) { <div class="urg-chip urg-chip-alerta" data-testid="hos-eg-pendientes">Pendiente: @e.Pendientes</div> }
             </div>
             @* ---------- 5. cierre administrativo ---------- *@
@@ -305,7 +315,7 @@
     private List<Cita> _citas = [];
     private EpisodioTipoEgreso _tipoNoRetorno = EpisodioTipoEgreso.Fuga;
     private bool _anular, _saltar, _conciliada, _noRetorno;
-    private string _epicrisis = "", _medicoNoRetorno = "";
+    private string _epicrisis = "", _medicoNoRetorno = "", _docMenor = "";
     private string? _error, _errorMotivo, _salidaEn, _tardio, _medio, _notaSalida, _saltarMotivo, _acudiente, _acudienteDoc, _acudienteParentesco, _codigo;
     private string? _conciliacionNota, _doc, _docA, _docParentesco, _notaCierre;
 
@@ -426,7 +436,8 @@
     {
         await Svc.RegistrarSalidaFisicaAsync(new SalidaFisicaCmd(D.Episodio.Id, Hora(_salidaEn), UrgenciasUi.Vacio(_medio), UrgenciasUi.Vacio(_notaSalida), _saltar,
             UrgenciasUi.Vacio(_saltarMotivo), UrgenciasUi.Vacio(_tardio), null, null, UrgenciasUi.Vacio(_acudiente), UrgenciasUi.Vacio(_acudienteDoc),
-            UrgenciasUi.Vacio(_acudienteParentesco), UrgenciasUi.Vacio(_codigo)), Permisos);
+            UrgenciasUi.Vacio(_acudienteParentesco), UrgenciasUi.Vacio(_codigo),
+            _v!.ExigeDocumentoMenor ? Id(_docMenor) : null), Permisos);
         _codigo = null;
     }, "Salida registrada: la cama pasa a limpieza.");
 

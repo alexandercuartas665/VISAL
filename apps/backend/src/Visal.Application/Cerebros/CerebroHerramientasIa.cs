@@ -72,8 +72,9 @@ public static class CerebroHerramientasIa
                 return JsonSerializer.Serialize(new
                 {
                     total = hits.Count,
-                    notas = hits.Select(h => new { cerebro = h.CerebroSlug, cerebro_nombre = h.CerebroNombre, titulo = h.Titulo, fragmento = h.Fragmento }),
-                    aviso = hits.Count == 0 ? "Sin coincidencias. Prueba otras palabras clave (sin articulos ni conectores)." : null,
+                    notas = hits.Select(h => new { cerebro = h.CerebroSlug, cerebro_nombre = h.CerebroNombre, titulo = h.Titulo, carpeta = h.Carpeta, estado = h.Derogada ? CerebroConsultaService.MarcaDerogada : null, fragmento = h.Fragmento }),
+                    aviso = hits.Count == 0 ? "Sin coincidencias. Prueba otras palabras clave (sin articulos ni conectores)."
+                        : hits.Any(h => h.Derogada) ? CerebroConsultaService.AvisoDerogadas : null,
                 }, Json);
             }
             case ToolVer:
@@ -88,7 +89,9 @@ public static class CerebroHerramientasIa
                 if (recortada) { cuerpo = CerebroRelevancia.Recortar(cuerpo, MaxCaracteresNota - MarcaRecorte.Length) + MarcaRecorte; }
                 return JsonSerializer.Serialize(new
                 {
-                    cerebro = nota.CerebroSlug, cerebro_nombre = nota.CerebroNombre, titulo = nota.Titulo, cuerpo,
+                    cerebro = nota.CerebroSlug, cerebro_nombre = nota.CerebroNombre, titulo = nota.Titulo, carpeta = nota.Carpeta,
+                    estado = nota.Derogada ? CerebroConsultaService.MarcaDerogada : null,
+                    aviso = nota.Derogada ? CerebroConsultaService.AvisoDerogadas : null, cuerpo,
                     recortada = recortada ? true : (bool?)null, enlaces = nota.Enlaces, etiquetas = nota.Etiquetas,
                 }, Json);
             }

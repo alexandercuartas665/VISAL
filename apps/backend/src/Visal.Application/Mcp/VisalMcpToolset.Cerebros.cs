@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Visal.Application.Cerebros;
+using Visal.Domain.Entities;
 
 namespace Visal.Application.Mcp;
 
@@ -54,7 +55,7 @@ public sealed partial class VisalMcpToolset
 
         yield return new Herramienta(new McpToolSpec("crear_nota",
             "Crea una nota markdown en un cerebro que NO sea de solo lectura. Usa [[Titulo]] para enlazar otras notas y #etiqueta para clasificar.",
-            "{\"type\":\"object\",\"properties\":{" + ArgCerebro + ",\"titulo\":{\"type\":\"string\"},\"cuerpo\":{\"type\":\"string\"}," + ArgMotivo + "},\"required\":[\"cerebro\",\"titulo\",\"cuerpo\",\"motivo\"]}",
+            "{\"type\":\"object\",\"properties\":{" + ArgCerebro + ",\"titulo\":{\"type\":\"string\"},\"cuerpo\":{\"type\":\"string\"},\"carpeta\":{\"type\":\"string\",\"description\":\"Carpeta con / (ej. Normas/2025). Vacia = raiz\"}," + ArgMotivo + "},\"required\":[\"cerebro\",\"titulo\",\"cuerpo\",\"motivo\"]}",
             ReadOnly: false), PermisoCerebrosEditar, CrearNotaCerebroAsync);
 
         yield return new Herramienta(new McpToolSpec("editar_nota",
@@ -99,8 +100,9 @@ public sealed partial class VisalMcpToolset
         return Ok(new
         {
             total = hits.Count,
-            notas = hits.Select(h => new { cerebro = h.CerebroSlug, cerebro_nombre = h.CerebroNombre, titulo = h.Titulo, fragmento = h.Fragmento, puntaje = h.Puntaje }),
-            aviso = hits.Count == 0 ? "Sin coincidencias. Prueba otras palabras (sin articulos ni conectores) o lista las notas con grafo_cerebro." : null
+            notas = hits.Select(h => new { cerebro = h.CerebroSlug, cerebro_nombre = h.CerebroNombre, titulo = h.Titulo, carpeta = h.Carpeta, estado = h.Derogada ? CerebroConsultaService.MarcaDerogada : null, fragmento = h.Fragmento, puntaje = h.Puntaje }),
+            aviso = hits.Count == 0 ? "Sin coincidencias. Prueba otras palabras (sin articulos ni conectores) o lista las notas con grafo_cerebro."
+                : hits.Any(h => h.Derogada) ? CerebroConsultaService.AvisoDerogadas : null
         });
     }
 
@@ -114,7 +116,8 @@ public sealed partial class VisalMcpToolset
         {
             cerebro = nota.CerebroSlug, cerebro_nombre = nota.CerebroNombre, titulo = nota.Titulo, version = nota.Version,
             solo_lectura = nota.SoloLectura, actualizada = nota.ActualizadaEn, enlaces = nota.Enlaces, etiquetas = nota.Etiquetas,
-            cuerpo = nota.Cuerpo
+            carpeta = nota.Carpeta, estado = nota.Derogada ? CerebroConsultaService.MarcaDerogada : null,
+            aviso = nota.Derogada ? CerebroConsultaService.AvisoDerogadas : null, cuerpo = nota.Cuerpo
         });
     }
 
@@ -133,7 +136,7 @@ public sealed partial class VisalMcpToolset
             faltantes = g.Nodos.Count(n => n.Tipo == "missing"),
             conexiones = g.Aristas.Count,
             nodos = g.Nodos.OrderByDescending(n => n.Grado).ThenBy(n => n.Etiqueta, StringComparer.OrdinalIgnoreCase).Take(maxNodos)
-                .Select(n => new { tipo = n.Tipo == "missing" ? "faltante" : n.Tipo == CerebroEnlaceTipos.Nota ? "nota" : "etiqueta", n.Etiqueta, conexiones = n.Grado }),
+                .Select(n => new { tipo = n.Tipo == "missing" ? "faltante" : n.Tipo == CerebroEnlaceTipos.Nota ? "nota" : "etiqueta", n.Etiqueta, n.Carpeta, conexiones = n.Grado }),
             aristas = g.Aristas.Take(maxAristas).Select(e => new { de = etiqueta.GetValueOrDefault(e.Origen, e.Origen), a = etiqueta.GetValueOrDefault(e.Destino, e.Destino) }),
             recortado = g.Nodos.Count > maxNodos || g.Aristas.Count > maxAristas
         });
@@ -180,7 +183,7 @@ public sealed partial class VisalMcpToolset
         var motivo = a.Motivo();
         var titulo = a.TextoObligatorio("titulo");
         var cuerpo = a.Texto("cuerpo") ?? throw new ArgumentException("Falta el argumento 'cuerpo'.");
-        var r = await cerebroNotas.GuardarNotaAsync(slug, null, titulo, cuerpo, null, ActorCerebro(actor), ct);
+        var r = await cerebroNotas.GuardarNotaAsync(slug, null, titulo, cuerpo, null, ActorCerebro(actor), new CerebroCambio(CerebroCambioOrigenes.Ia, motivo), a.Texto("carpeta"), ct);
         if (!r.EsOk) { return Error(r.Mensaje ?? "No se pudo crear la nota."); }
         return Ok(new { ok = true, cerebro = slug, titulo = r.Valor!.Titulo, version = r.Valor.Version, mensaje = "Nota creada." },
             despues: new { cerebro = slug, titulo = r.Valor.Titulo, caracteres = r.Valor.Cuerpo.Length, motivo });
@@ -196,7 +199,7 @@ public sealed partial class VisalMcpToolset
         var nuevoTitulo = a.Texto("nuevo_titulo") ?? actual.Titulo;
         var cuerpo = a.Tiene("cuerpo") ? a.Texto("cuerpo") ?? string.Empty : actual.Cuerpo;
         long version = a.Entero("version") is int v ? v : actual.Version;
-        var r = await cerebroNotas.GuardarNotaAsync(slug, actual.Id, nuevoTitulo, cuerpo, version, ActorCerebro(actor), ct);
+        var r = await cerebroNotas.GuardarNotaAsync(slug, actual.Id, nuevoTitulo, cuerpo, version, ActorCerebro(actor), new CerebroCambio(CerebroCambioOrigenes.Ia, motivo), null, ct);
         if (!r.EsOk) { return Error(r.Mensaje ?? "No se pudo editar la nota."); }
         return Ok(new { ok = true, cerebro = slug, titulo = r.Valor!.Titulo, version = r.Valor.Version, mensaje = "Nota actualizada." },
             antes: new { cerebro = slug, titulo = actual.Titulo, version = actual.Version, caracteres = actual.Cuerpo.Length },

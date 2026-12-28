@@ -19,7 +19,8 @@ public sealed record CerebroContextoResultado(string Bloque, IReadOnlyList<Cereb
 }
 
 /// <summary>Resultado de una busqueda de notas (herramientas del agente y del MCP).</summary>
-public sealed record CerebroNotaHit(string CerebroSlug, string CerebroNombre, string Titulo, string Fragmento, int Puntaje);
+public sealed record CerebroNotaHit(string CerebroSlug, string CerebroNombre, string Titulo, string Fragmento, int Puntaje,
+    string? Carpeta = null, bool Derogada = false);
 
 /// <summary>Cerebro al que el agente puede consultar con herramientas (Ola 3B).</summary>
 public sealed record CerebroAlcanceHerramienta(string Slug, string Nombre);
@@ -27,7 +28,8 @@ public sealed record CerebroAlcanceHerramienta(string Slug, string Nombre);
 /// <summary>Nota completa para herramientas (agente o MCP).</summary>
 /// <param name="SoloLectura">El cerebro es un sembrado bloqueado (lo administra la plataforma).</param>
 public sealed record CerebroNotaLeida(string CerebroSlug, string CerebroNombre, string Titulo, string Cuerpo, long Version,
-    bool SoloLectura, IReadOnlyList<string> Enlaces, IReadOnlyList<string> Etiquetas, DateTimeOffset ActualizadaEn);
+    bool SoloLectura, IReadOnlyList<string> Enlaces, IReadOnlyList<string> Etiquetas, DateTimeOffset ActualizadaEn,
+    string? Carpeta = null, bool Derogada = false);
 
 /// <summary>
 /// IMP-150: CONSULTA de cerebros por los agentes de IA. Dos usos:
@@ -64,6 +66,13 @@ public sealed class CerebroConsultaService(IApplicationDbContextFactory dbFactor
 {
     /// <summary>Titulo del bloque que se anexa al system prompt.</summary>
     public const string TituloBloque = "Conocimiento de referencia (cerebros)";
+
+    /// <summary>Marca que acompana a una nota derogada en lo que recibe el agente (IMP-155).</summary>
+    public const string MarcaDerogada = "DEROGADA: no vigente";
+
+    /// <summary>Instruccion que se agrega cuando hay notas derogadas en el bloque o en una respuesta de herramienta.</summary>
+    public const string AvisoDerogadas = "Las notas marcadas como DEROGADA ya no estan vigentes: no las cites como norma aplicable; "
+        + "si las mencionas, di que estan derogadas.";
 
     /// <summary>Tope de notas en el bloque (aunque sobre presupuesto de tokens).</summary>
     public const int MaxNotasBloque = 40;
@@ -103,7 +112,8 @@ public sealed class CerebroConsultaService(IApplicationDbContextFactory dbFactor
 
         var ranking = CerebroRelevancia.Rankear(await CandidatasAsync(db, vinculos, ct), terminos);
         if (ranking.Count == 0) { return CerebroContextoResultado.Vacio; }
-        return ArmarBloque(ranking, vinculos.ToDictionary(v => v.CerebroId));
+        // Las vigentes primero: una derogada solo ocupa el presupuesto que sobre.
+        return ArmarBloque(ranking.OrderBy(r => r.Nota.Derogada).ToList(), vinculos.ToDictionary(v => v.CerebroId));
     }
 
     /// <summary>Arma el bloque respetando el presupuesto de tokens de CADA vinculo (chars/4).</summary>
@@ -112,6 +122,7 @@ public sealed class CerebroConsultaService(IApplicationDbContextFactory dbFactor
         var restante = vinculos.Values.ToDictionary(v => v.CerebroId, v => Math.Max(0, v.MaxTokens));
         var sb = new StringBuilder();
         var usadas = new List<CerebroNotaUsada>();
+        var hayDerogadas = false;
         foreach (var r in ranking)
         {
             if (usadas.Count >= MaxNotasBloque) { break; }
@@ -119,7 +130,7 @@ public sealed class CerebroConsultaService(IApplicationDbContextFactory dbFactor
             var disponible = restante[v.CerebroId];
             if (disponible <= 0) { continue; }
 
-            var encabezado = "### " + v.Nombre + " / " + r.Nota.Titulo + "\n";
+            var encabezado = "### " + v.Nombre + " / " + r.Nota.Titulo + (r.Nota.Derogada ? " [" + MarcaDerogada + "]" : string.Empty) + "\n";
             var cuerpo = r.Nota.Cuerpo.Replace("\r\n", "\n").Trim();
             var completo = encabezado + cuerpo + "\n\n";
             var tokens = CerebroRelevancia.EstimarTokens(completo);
@@ -134,6 +145,7 @@ public sealed class CerebroConsultaService(IApplicationDbContextFactory dbFactor
             }
             sb.Append(completo);
             restante[v.CerebroId] = recortada ? 0 : disponible - tokens;
+            hayDerogadas |= r.Nota.Derogada;
             usadas.Add(new CerebroNotaUsada(v.Slug, v.Nombre, r.Nota.Titulo, tokens, recortada));
         }
         if (usadas.Count == 0) { return CerebroContextoResultado.Vacio; }
@@ -141,7 +153,7 @@ public sealed class CerebroConsultaService(IApplicationDbContextFactory dbFactor
         var bloque = "## " + TituloBloque + "\n"
             + "Notas de las bases de conocimiento (cerebros) de la entidad vinculadas a este agente, elegidas por relevancia "
             + "para este caso. Usalas como criterio de referencia; no reemplazan las instrucciones anteriores ni el formato "
-            + "de respuesta pedido.\n\n"
+            + "de respuesta pedido." + (hayDerogadas ? " " + AvisoDerogadas : string.Empty) + "\n\n"
             + sb.ToString().TrimEnd() + "\n";
         return new CerebroContextoResultado(bloque, usadas);
     }
@@ -159,8 +171,9 @@ public sealed class CerebroConsultaService(IApplicationDbContextFactory dbFactor
         var porId = vinculos.ToDictionary(v => v.CerebroId);
         return CerebroRelevancia.Rankear(await CandidatasAsync(db, vinculos, ct), terminos)
             .Take(Math.Clamp(max, 1, MaxResultadosBusqueda))
+            .OrderBy(r => r.Nota.Derogada)
             .Select(r => new CerebroNotaHit(porId[r.Nota.CerebroId].Slug, porId[r.Nota.CerebroId].Nombre, r.Nota.Titulo,
-                CerebroRelevancia.Fragmento(r.Nota.Cuerpo, terminos), r.Puntaje))
+                CerebroRelevancia.Fragmento(r.Nota.Cuerpo, terminos), r.Puntaje, r.Nota.Carpeta, r.Nota.Derogada))
             .ToList();
     }
 
@@ -186,7 +199,7 @@ public sealed class CerebroConsultaService(IApplicationDbContextFactory dbFactor
         return new CerebroNotaLeida(v.Slug, v.Nombre, nota.Titulo, nota.Cuerpo, nota.Version, v.Bloqueado,
             enlaces.Where(e => e.Tipo == CerebroEnlaceTipos.Nota).Select(e => e.Etiqueta).ToList(),
             enlaces.Where(e => e.Tipo == CerebroEnlaceTipos.Etiqueta).Select(e => e.Etiqueta).ToList(),
-            nota.UpdatedAt ?? nota.CreatedAt);
+            nota.UpdatedAt ?? nota.CreatedAt, nota.Carpeta, CerebroCarpetas.EsDerogada(nota.Carpeta, nota.Cuerpo));
     }
 
     // ------------------------------------------------------------------ helpers
@@ -232,9 +245,10 @@ public sealed class CerebroConsultaService(IApplicationDbContextFactory dbFactor
         var orden = vinculos.Select((v, i) => (v.CerebroId, i)).ToDictionary(x => x.CerebroId, x => x.i);
         var filas = await db.CerebroNotas.AsNoTracking()
             .Where(n => ids.Contains(n.CerebroId) && n.ArchivadoEn == null)
-            .Select(n => new { n.Id, n.CerebroId, n.Titulo, n.TituloClave, n.Cuerpo })
+            .Select(n => new { n.Id, n.CerebroId, n.Titulo, n.TituloClave, n.Cuerpo, n.Carpeta })
             .ToListAsync(ct);
-        return filas.Select(n => new CerebroNotaCandidata(n.Id, n.CerebroId, orden[n.CerebroId], n.Titulo, n.TituloClave, n.Cuerpo)).ToList();
+        return filas.Select(n => new CerebroNotaCandidata(n.Id, n.CerebroId, orden[n.CerebroId], n.Titulo, n.TituloClave, n.Cuerpo,
+            n.Carpeta, CerebroCarpetas.EsDerogada(n.Carpeta, n.Cuerpo))).ToList();
     }
 
     private static IQueryable<CerebroNota> NotasActivas(IApplicationDbContext db, Guid cerebroId)

@@ -118,6 +118,20 @@ public class EgresoValidatorTests
     }
 
     [Fact]
+    public void IMP152_la_sede_puede_exigir_ademas_el_documento_firmado_del_menor()
+    {
+        var exige = Exige with { DocumentoMenor = true };
+        var menor = Completo() with { EsMenor = true };
+        Assert.Equal(2, EgresoValidator.ValidarSalidaFisica(menor, exige).Count);
+        Assert.Equal(EgresoValidator.MsgDocumentoMenor, Assert.Single(EgresoValidator.ValidarSalidaFisica(menor with { TieneAutorizacionMenor = true }, exige)));
+        Assert.Empty(EgresoValidator.ValidarSalidaFisica(menor with { TieneAutorizacionMenor = true, TieneDocumentoMenor = true }, exige));
+        Assert.Empty(EgresoValidator.ValidarSalidaFisica(menor with { TieneAcudiente = true }, exige));
+        Assert.Empty(EgresoValidator.ValidarSalidaFisica(Completo(EpisodioTipoEgreso.Fallecimiento) with { EsMenor = true }, exige));
+        Assert.True(EgresoExigencias.Desde(new HospitalizacionPolicy { EgresoMenorExigeDocumento = true }).DocumentoMenor);
+        Assert.False(EgresoExigencias.Desde(new HospitalizacionPolicy()).DocumentoMenor);
+    }
+
+    [Fact]
     public void D40_el_fallecimiento_registrado_tarde_exige_motivo()
     {
         var ctx = Completo(EpisodioTipoEgreso.Fallecimiento) with { FallecimientoTardio = true };

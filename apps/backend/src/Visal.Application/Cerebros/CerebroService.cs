@@ -271,7 +271,8 @@ public sealed partial class CerebroService(IApplicationDbContextFactory dbFactor
                 AutorUsuarioId = actor.UsuarioId,
                 AutorNombre = usuario,
                 ActualizadoPorNombre = usuario,
-                ImportadoDe = n.ImportadoDe
+                ImportadoDe = n.ImportadoDe,
+                Carpeta = n.Carpeta
             };
             db.CerebroNotas.Add(nota);
             CerebroComun.AgregarEnlaces(db, nota);

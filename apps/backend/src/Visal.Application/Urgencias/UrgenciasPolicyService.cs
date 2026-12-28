@@ -233,6 +233,7 @@ public sealed class UrgenciasPolicyService(
         p.KpiUmbralesJson = string.IsNullOrWhiteSpace(d.KpiUmbralesJson) ? "{}" : d.KpiUmbralesJson.Trim();
         p.OverrideRequiereSegundoUsuario = d.OverrideRequiereSegundoUsuario;
         p.OverrideMinChars = d.OverrideMinChars;
+        p.EgresoMenorExigeCodigo = d.EgresoMenorExigeCodigo;   // IMP-152
         p.EscalarAlertaSinAcuseMin = d.EscalarAlertaSinAcuseMin;
         p.EscalarAlertaARolId = d.EscalarAlertaARolId;
         p.NnProlongadoHoras = d.NnProlongadoHoras;
@@ -319,7 +320,8 @@ public sealed class UrgenciasPolicyService(
         p.NnProlongadoHoras, p.PrealertaSinLlegadaMin, p.SeguirReevaluandoEnAtencion, p.SaturacionAmarillaPct, p.SaturacionRojaPct,
         p.SaturacionNegraPct, p.SaturacionAutomatica, p.WorkerIntervaloSeg, p.NotificarCodigosWhatsApp, p.CodigosChecklistJson, p.TableroRefrescoSeg,
         p.HospitalesDesvioJson, p.ReservaTraumaMin, p.RolTrabajoSocialId, p.RolPsiquiatriaId, p.RolCalidadId,
-        DestinatariosAuditables(p.CodigosWhatsAppDestinatariosJson), p.SaturacionChecklistJson, p.CertificantesTiposJson);
+        DestinatariosAuditables(p.CodigosWhatsAppDestinatariosJson), p.SaturacionChecklistJson, p.CertificantesTiposJson,
+        p.EgresoMenorExigeCodigo);
 
     private sealed record ConfiguracionPolicy(bool HabilitadoProduccion, bool PermitirProtocoloNoAprobado, int NivelCriticoMax,
         int CriticoSinUbicacionMin, bool OrdenNivelesAscendente, string KpiUmbralesJson, bool OverrideRequiereSegundoUsuario, int OverrideMinChars,
@@ -327,7 +329,7 @@ public sealed class UrgenciasPolicyService(
         decimal SaturacionAmarillaPct, decimal SaturacionRojaPct, decimal SaturacionNegraPct, bool SaturacionAutomatica, int WorkerIntervaloSeg,
         bool NotificarCodigosWhatsApp, string? CodigosChecklistJson, int TableroRefrescoSeg, string? HospitalesDesvioJson,
         int? ReservaTraumaMin, Guid? RolTrabajoSocialId, Guid? RolPsiquiatriaId, Guid? RolCalidadId, string? CodigosWhatsAppDestinatarios,
-        string? SaturacionChecklistJson, string? CertificantesTiposJson);
+        string? SaturacionChecklistJson, string? CertificantesTiposJson, bool EgresoMenorExigeCodigo);
 
     private void Guardar(Guid tid, string key, UrgenciasPolicyDto dto)
     {

@@ -87,11 +87,70 @@ public class CerebroNota : TenantEntity
     /// <summary>Ruta del .md de origen cuando la nota llego importando un vault de Obsidian.</summary>
     public string? ImportadoDe { get; set; }
 
+    /// <summary>Carpeta de la nota: ruta con '/' (p.ej. "Normas/2025"). Null = raiz del cerebro (max 300).</summary>
+    public string? Carpeta { get; set; }
+
     public long Version { get; set; }
 
     public DateTimeOffset? ArchivadoEn { get; set; }
 
     public Guid? ArchivadoPor { get; set; }
+}
+
+/// <summary>
+/// Version ANTERIOR de una nota: foto de titulo y cuerpo tomada en el mismo SaveChanges que la reemplaza (editar,
+/// renombrar, importar sobrescribiendo o restaurar). La version vigente vive en <see cref="CerebroNota"/>. No se edita
+/// ni se borra desde la aplicacion.
+/// </summary>
+public class CerebroNotaVersion : TenantEntity
+{
+    public Guid CerebroId { get; set; }
+
+    public Guid NotaId { get; set; }
+
+    public CerebroNota? Nota { get; set; }
+
+    /// <summary>Numero de version que tenia la nota con este contenido (<see cref="CerebroNota.Version"/>).</summary>
+    public long Version { get; set; }
+
+    public string Titulo { get; set; } = string.Empty;
+
+    /// <summary>Cuerpo en markdown (texto largo). No se registra en logs.</summary>
+    public string Cuerpo { get; set; } = string.Empty;
+
+    /// <summary>Quien escribio este contenido.</summary>
+    public string? EscritaPorNombre { get; set; }
+
+    /// <summary>Desde cuando estuvo vigente este contenido.</summary>
+    public DateTimeOffset VigenteDesde { get; set; }
+
+    /// <summary>Quien la reemplazo (el momento es <c>CreatedAt</c>).</summary>
+    public string? ReemplazadaPorNombre { get; set; }
+
+    /// <summary>Por donde llego el cambio que la reemplazo (ver <see cref="CerebroCambioOrigenes"/>).</summary>
+    public string Origen { get; set; } = CerebroCambioOrigenes.Pantalla;
+
+    /// <summary>Motivo del cambio que la reemplazo (lo exige la conexion MCP).</summary>
+    public string? Motivo { get; set; }
+}
+
+/// <summary>Por donde llega un cambio al contenido de una nota.</summary>
+public static class CerebroCambioOrigenes
+{
+    /// <summary>Editada en la pagina del cerebro.</summary>
+    public const string Pantalla = "pantalla";
+
+    /// <summary>Editada por una IA conectada (MCP).</summary>
+    public const string Ia = "ia";
+
+    /// <summary>Sobrescrita al importar un vault.</summary>
+    public const string Importar = "importar";
+
+    /// <summary>Se renombro otra nota y aqui se reescribieron sus enlaces.</summary>
+    public const string Renombrar = "renombrar";
+
+    /// <summary>Se restauro una version anterior.</summary>
+    public const string Restaurar = "restaurar";
 }
 
 /// <summary>

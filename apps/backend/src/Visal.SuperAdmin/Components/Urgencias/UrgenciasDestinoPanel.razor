@@ -2,6 +2,7 @@
 @using Visal.Application.Urgencias
 @using Visal.Domain.Entities
 @inject IUrgenciasEpisodioService Urg
+@inject IUrgenciasPolicyService Politicas
 @inject Visal.Application.Hospitalizacion.IHospitalizacionFeature Hospitalizacion
 
 @*
@@ -236,6 +237,13 @@ else if (cerrado)
                             @foreach (var d in _documentos) { <option value="@d.Id">@EtiquetaDoc(d)</option> }
                         </select>
                     </label>
+                    @if (_menorExigeCodigo)
+                    {
+                        <label style="grid-column: 1 / -1"><span class="urg-req">Codigo de autorizacion de otra persona</span>
+                            <input class="form-control form-control-sm" style="max-width:220px" @bind="_codigoMenor" maxlength="20" autocomplete="off" data-testid="urg-destino-codigo-menor" />
+                            <small class="text-muted">Lo genera en Autorizaciones otro usuario con permiso, para la operacion "Urgencias - Egreso de menor sin acompanante". Vence a los 30 minutos.</small>
+                        </label>
+                    }
                 }
                 @if (Tipo == EpisodioTipoEgreso.AltaVoluntaria)
                 {
@@ -369,6 +377,8 @@ else if (cerrado)
     [Parameter] public EventCallback OnCambio { get; set; }
     [Parameter] public EventCallback<string> OnIrATab { get; set; }
 
+    private bool _menorExigeCodigo;   // IMP-152: politica de la sede
+    private string? _codigoMenor;
     private bool _ocupado, _confirmando, _sospechosa, _saltarLimpieza, _evalConHc;
     private string? _error, _ok;
     private string _tipoTxt = "", _fin = "", _certificante = "", _docMenor = "", _docResp = "", _boxObs = "";
@@ -421,6 +431,7 @@ else if (cerrado)
                 // Ola 8A (item 12, O1 6B) + R-fix H-R-7: vinculados a la sede y de un tipo certificante de la politica; el cierre valida lo mismo.
                 _profesionales = (await Urg.ListarCertificantesAsync(Episodio.Episodio.Id)).ToList();
                 _documentos = (await Urg.ListarDocumentosFirmadosAsync(Episodio.Episodio.Id)).ToList();
+                _menorExigeCodigo = Episodio.Ingreso.MenorSinAcompanante && (await Politicas.GetAsync(Episodio.Episodio.SucursalId)).EgresoMenorExigeCodigo;
             }
             // R-fix O-R-3: se consulta siempre (sin permiso extra) para saber si la sede tiene observacion; pasar sigue con urgencias.ubicar.
             if (!Episodio.EnObservacion)
@@ -478,9 +489,11 @@ else if (cerrado)
             AutorizacionMenorDocumentoId: Episodio.Ingreso.MenorSinAcompanante && Permisos.EgresoMenor ? Id(_docMenor) : null,
             DocumentoResponsabilidadId: tipo == EpisodioTipoEgreso.AltaVoluntaria ? Id(_docResp) : null,
             CausaSospechosa: fall && _sospechosa, CertificadoDane: fall ? UrgenciasUi.Vacio(_dane) : null,
-            SaltarLimpieza: !fall && _saltarLimpieza && Permisos.SaltarLimpieza);
+            SaltarLimpieza: !fall && _saltarLimpieza && Permisos.SaltarLimpieza,
+            CodigoAutorizacionMenor: _menorExigeCodigo ? UrgenciasUi.Vacio(_codigoMenor) : null);
         await Urg.CerrarAsync(cmd, Permisos.Cerrar, Permisos.SaltarLimpieza, Permisos.EgresoMenor);
         _confirmando = false;
+        _codigoMenor = null;
     }, "Egreso registrado: el episodio quedo cerrado.");
 
     private Task PasarObservacionAsync() => Ejecutar(async () =>

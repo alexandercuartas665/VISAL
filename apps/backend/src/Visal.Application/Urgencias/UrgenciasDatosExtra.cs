@@ -7,7 +7,7 @@ namespace Visal.Application.Urgencias;
 /// <summary>
 /// Capa 8 Ola 6A (G15): datos del egreso SIN columna en doc 3, guardados en Episodio.DatosExtraJson (la bolsa de
 /// extensiones por tipo de la 8.1) con ActualizarDatosExtraAsync(db). Claves de primer nivel (la 8.1 mezcla por clave):
-/// - "egreso":                 { cerradoPor, nota, autorizacionMenorDocumentoId, documentoResponsabilidadId }
+/// - "egreso":                 { cerradoPor, nota, autorizacionMenorDocumentoId, autorizacionMenorTokenId, documentoResponsabilidadId }
 /// - "fallecimiento":          { causaCodigo, causaNombre, certificanteProfesionalId, certificadoDane, causaSospechosa, fallecidoAlLlegar,
 ///                               comunicacionFamilia: { hora, receptorNombre, receptorParentesco, comunicadoPorProfesionalId, nota,
 ///                                                      registradoPor, registradoEn }   (R-fix R07.5)

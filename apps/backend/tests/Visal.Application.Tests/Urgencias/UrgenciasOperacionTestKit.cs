@@ -70,7 +70,7 @@ internal sealed class UrgenciasOperacionTestKit
         var aprobacion = new AprobacionClinicaService(factory, Tenant, new UsuarioTenantActual(factory, Tenant), registry, audit, Clock);
         Politicas = new UrgenciasPolicyService(factory, Tenant, new MemoryCache(new MemoryCacheOptions()), audit, aprobacion);
         Urgencias = new UrgenciasEpisodioService(factory, Tenant, audit, Clock, Episodios, Ubicaciones, cons, Alertas, Politicas,
-            egresoListeners, NullLogger<UrgenciasEpisodioService>.Instance);
+            egresoListeners, NullLogger<UrgenciasEpisodioService>.Instance, autorizaciones: Autorizaciones);
         Tablero = new UrgenciasTableroService(factory, Clock, Politicas);
         Protocolos = new ProtocoloTriajeService(factory, Tenant, audit, Clock, aprobacion, Politicas);
         Triaje = new TriajeService(factory, Tenant, audit, Clock, Episodios, Protocolos, Politicas, Alertas, Autorizaciones);

@@ -74,7 +74,7 @@ public static class ModuloCatalogo
         new("urgencias.alertas", "Urgencias - Acusar y gestionar alertas", "Operacion Hospitalaria"),
         new("urgencias.kpis", "Urgencias - Ver indicadores (incluye por profesional)", "Operacion Hospitalaria"),
         new("urgencias.protocolo_aprobar", "Urgencias - Aprobar versiones de protocolo y politica (ademas debe ser aprobador clinico del ambito y sede)", "Operacion Hospitalaria"),
-        new("urgencias.egreso_menor_autorizar", "Urgencias - Autorizar egreso de menor sin acompanante con documento firmado", "Operacion Hospitalaria"),
+        new("urgencias.egreso_menor_autorizar", "Urgencias - Autorizar egreso de menor sin acompanante (documento firmado y codigo de segunda persona)", "Operacion Hospitalaria"),
         new("urgencias.ver_casos_sensibles", "Urgencias - Ver casos sensibles (violencia y salud mental)", "Operacion Hospitalaria"),
         new("urgencias.autorizar_saturacion_negra", "Urgencias - Autorizar: saturacion negra (codigo de Direccion Medica)", "Operacion Hospitalaria"),
         // IMP-34 (Ola 8B-1, clave de la fila IMP-34): genera el codigo de segunda persona para cambiar el nivel de triaje.

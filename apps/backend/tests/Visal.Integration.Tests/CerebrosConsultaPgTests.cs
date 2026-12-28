@@ -118,6 +118,47 @@ public sealed class CerebrosConsultaPgTests(CerebrosPgFixture fx) : IClassFixtur
     }
 
     [Fact]
+    public async Task Las_derogadas_llegan_marcadas_y_despues_de_las_vigentes()
+    {
+        var agente = await AgenteAsync(_tenantA, "Normas");
+        var actor = new CerebroActor(_tenantA, _usuarioA, "Admin", PuedeEditar: true, EsAdmin: true);
+        var cerebro = await CerebroAsync(_tenantA, "Normas salud", ("Afiliacion vigente", "Reglas de traslado."));
+        var (_, notasSvc) = Servicios(_tenantA);
+        // La derogada puntua mas alto (la palabra esta en el titulo y en el cuerpo) y aun asi va despues.
+        Assert.True((await notasSvc.GuardarNotaAsync(cerebro.Slug, null, "Traslado traslado EPS", "Traslado, traslado y traslado.", null, actor, null, "Derogadas/1998")).EsOk);
+        await VincularAsync(_tenantA, agente, (cerebro, AiAgentCerebroModos.Ambos, 6000));
+        var svc = Consulta(_tenantA);
+
+        var ctx = await svc.BuscarRelevantesAsync(agente, "traslado");
+        Assert.Equal(new[] { "Afiliacion vigente", "Traslado traslado EPS" }, ctx.Notas.Select(n => n.Titulo));
+        Assert.Contains("Traslado traslado EPS [" + CerebroConsultaService.MarcaDerogada + "]", ctx.Bloque);
+        Assert.Contains(CerebroConsultaService.AvisoDerogadas, ctx.Bloque);
+
+        var hits = await svc.BuscarNotasAsync(agente, "traslado");
+        Assert.Equal(new[] { false, true }, hits.Select(h => h.Derogada));
+        Assert.Equal("Derogadas/1998", hits[1].Carpeta);
+        Assert.True((await svc.VerNotaAsync(agente, cerebro.Slug, "Traslado traslado EPS"))!.Derogada);
+
+        // MCP: la busqueda y la nota avisan; crear_nota acepta la carpeta.
+        var tools = Toolset(_tenantA);
+        var editor = ActorMcp(_tenantA, admin: false, "cerebros", "cerebros.editar");
+        var nota = Json(await tools.ExecuteAsync("ver_nota", $"{{\"cerebro\":\"{cerebro.Slug}\",\"titulo\":\"Traslado traslado EPS\"}}", editor, default));
+        Assert.Equal(CerebroConsultaService.MarcaDerogada, nota.GetProperty("estado").GetString());
+        var creada = await tools.ExecuteAsync("crear_nota", $"{{\"cerebro\":\"{cerebro.Slug}\",\"titulo\":\"Nueva\",\"cuerpo\":\"x\",\"carpeta\":\"Normas/2025\",\"motivo\":\"Prueba de MCP\"}}", editor, default);
+        Assert.False(creada.IsError, creada.Json);
+        Assert.Equal("Normas/2025", (await svc.VerNotaAsync(null, cerebro.Slug, "Nueva"))!.Carpeta);
+    }
+
+    [Fact]
+    public async Task Sin_derogadas_el_bloque_no_lleva_el_aviso()
+    {
+        var agente = await AgenteAsync(_tenantA, "Sin derogadas");
+        var cerebro = await CerebroAsync(_tenantA, "Vigentes", ("Traslados", "Reglas de traslado."));
+        await VincularAsync(_tenantA, agente, (cerebro, AiAgentCerebroModos.Contexto, 6000));
+        Assert.DoesNotContain("DEROGADA", (await Consulta(_tenantA).BuscarRelevantesAsync(agente, "traslado")).Bloque);
+    }
+
+    [Fact]
     public async Task Aislamiento_entre_tenants()
     {
         var agenteA = await AgenteAsync(_tenantA, "Auditor A");
@@ -270,6 +311,12 @@ public sealed class CerebrosConsultaPgTests(CerebrosPgFixture fx) : IClassFixtur
         Assert.False(editada.IsError, editada.Json);
         var leida = await Consulta(_tenantA).VerNotaAsync(null, libre.Slug, "Nueva renombrada");
         Assert.Equal("Ver [[Guia de curaciones]]", leida!.Cuerpo);
+        // Lo que cambia la IA queda en el historial con su origen y motivo.
+        await using (var raw = CreateContext(null))
+        {
+            var version = await raw.CerebroNotaVersiones.IgnoreQueryFilters().SingleAsync(v => v.TenantId == _tenantA && v.Titulo == "Nueva");
+            Assert.Equal(("ia", "Prueba de MCP"), (version.Origen, version.Motivo));
+        }
 
         // Otro tenant no ve nada del A.
         var deB = Json(await Toolset(_tenantB).ExecuteAsync("buscar_notas", "{\"consulta\":\"curaciones\"}", ActorMcp(_tenantB, admin: true), default));

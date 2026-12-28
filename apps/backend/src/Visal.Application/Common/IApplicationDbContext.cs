@@ -247,6 +247,7 @@ public interface IApplicationDbContext : System.IDisposable, System.IAsyncDispos
     DbSet<CerebroCategoria> CerebroCategorias { get; }
     DbSet<CerebroNota> CerebroNotas { get; }
     DbSet<CerebroNotaEnlace> CerebroNotaEnlaces { get; }
+    DbSet<CerebroNotaVersion> CerebroNotaVersiones { get; }
     DbSet<CerebroAdjunto> CerebroAdjuntos { get; }
     DbSet<CerebroPlantilla> CerebroPlantillas { get; }
     DbSet<CerebroPlantillaNota> CerebroPlantillaNotas { get; }

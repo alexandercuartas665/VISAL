@@ -155,4 +155,20 @@ public sealed class ConteoFisicoServiceTests
         await h.VencerAsync();
         Assert.Empty(h.Alertas(HospitalizacionAlertaTipos.ConteoFisicoPendiente));
     }
+
+    [Fact]
+    public async Task IMP152_la_salida_fisica_registrada_en_el_egreso_resuelve_la_cama_que_se_vio_vacia()
+    {
+        var h = await H.CrearAsync(p => p.ExigirEpicrisisParaSalida = false);
+        var ep = await h.IngresadoAsync("8120", "101A");
+        var c = await h.Conteo.IniciarAsync(h.Unidad, "Manana", Conteo);
+        c = await h.Conteo.CerrarAsync((await MarcarAsync(h, c, new() { ["101A"] = ConteoFisicoMarca.Vacia })).Id, Conteo);
+        Assert.Equal(ep, c.Items.Single(i => i.Codigo == "101A").EpisodioId);   // con esto la pantalla abre su egreso
+
+        await h.Egresos.RegistrarAltaMedicaAsync(h.CmdAlta(ep), H.Todo);
+        await h.Egresos.RegistrarSalidaFisicaAsync(new SalidaFisicaCmd(ep), H.Todo);
+        c = await h.Conteo.ResolverDiscrepanciaAsync(new(c.Id, h.Camas["101A"], ConteoFisicoAccion.Correccion, null), Conteo);
+
+        Assert.True(c.Resuelto);
+    }
 }

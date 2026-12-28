@@ -21,9 +21,35 @@ public interface ICerebroNotasService
     /// <summary>
     /// Crea (<paramref name="id"/> null) o actualiza una nota. Al actualizar exige la <paramref name="versionEsperada"/>
     /// leida (conflicto si otro la cambio). Si el titulo cambia, reescribe los <c>[[...]]</c> de las demas notas que
-    /// apuntaban a ella.
+    /// apuntaban a ella. Lo que se reemplaza queda en el historial con el origen y motivo de <paramref name="cambio"/>.
     /// </summary>
     Task<CerebroResultado<CerebroNotaDto>> GuardarNotaAsync(string slug, Guid? id, string titulo, string cuerpo, long? versionEsperada,
+        CerebroActor actor, CerebroCambio? cambio = null, string? carpeta = null, CancellationToken ct = default);
+
+    /// <summary>
+    /// Mueve notas a una carpeta (null o vacia = raiz). No cambia su contenido: no crea version en el historial. Devuelve
+    /// cuantas cambiaron de carpeta.
+    /// </summary>
+    Task<CerebroResultado<int>> MoverNotasAsync(string slug, IReadOnlyCollection<Guid> ids, string? carpeta, CerebroActor actor,
+        CancellationToken ct = default);
+
+    /// <summary>
+    /// Cambia la ruta de una carpeta y de todo lo que tiene dentro (renombrar o mover). Si el destino ya existe, las notas
+    /// se juntan con las de alli. Devuelve cuantas notas cambiaron.
+    /// </summary>
+    Task<CerebroResultado<int>> MoverCarpetaAsync(string slug, string origen, string? destino, CerebroActor actor, CancellationToken ct = default);
+
+    /// <summary>Historial: versiones anteriores de una nota activa, la mas reciente primero (max <see cref="CerebroNotasService.MaxVersionesListadas"/>).</summary>
+    Task<IReadOnlyList<CerebroNotaVersionResumenDto>> ListarVersionesAsync(string slug, Guid notaId, CancellationToken ct = default);
+
+    /// <summary>Contenido de una version anterior. Null si no es de esa nota.</summary>
+    Task<CerebroNotaVersionDto?> ObtenerVersionAsync(string slug, Guid notaId, Guid versionId, CancellationToken ct = default);
+
+    /// <summary>
+    /// Vuelve la nota al titulo y contenido de una version anterior. Es una edicion mas: lo que habia pasa al historial.
+    /// Exige la <paramref name="versionEsperada"/> de la nota que el usuario estaba viendo.
+    /// </summary>
+    Task<CerebroResultado<CerebroNotaDto>> RestaurarVersionAsync(string slug, Guid notaId, Guid versionId, long versionEsperada,
         CerebroActor actor, CancellationToken ct = default);
 
     Task<CerebroResultado<bool>> ArchivarNotaAsync(string slug, Guid id, CerebroActor actor, CancellationToken ct = default);
@@ -63,6 +89,9 @@ public sealed class CerebroNotasService(IApplicationDbContextFactory dbFactory, 
     public const int MaxNotasPorCerebro = CerebroComun.MaxNotasPorCerebro;
     public const int MaxEnlacesPorNota = CerebroComun.MaxEnlacesPorNota;
 
+    /// <summary>Versiones que muestra el historial (las mas viejas se conservan en la base).</summary>
+    public const int MaxVersionesListadas = 200;
+
     private const string MensajeConflictoNota = "Otra persona modifico la nota mientras la editabas. Recargala para ver sus cambios.";
 
     // ------------------------------------------------------------------ lectura
@@ -82,13 +111,14 @@ public sealed class CerebroNotasService(IApplicationDbContextFactory dbFactory, 
         var notas = await query
             .OrderByDescending(n => n.UpdatedAt ?? n.CreatedAt)
             .Take(MaxNotasPorCerebro)
-            .Select(n => new { n.Id, n.Titulo, n.TituloClave, n.Cuerpo, n.CreatedAt, n.UpdatedAt, n.ActualizadoPorNombre, n.AutorNombre })
+            .Select(n => new { n.Id, n.Titulo, n.TituloClave, n.Cuerpo, n.CreatedAt, n.UpdatedAt, n.ActualizadoPorNombre, n.AutorNombre, n.Carpeta })
             .ToListAsync(ct);
 
         var conteos = await ConteoEnlacesAsync(db, cerebro.Id, ct);
         return notas.Select(n => new CerebroNotaResumenDto(
                 n.Id, n.Titulo, CerebroEnlaces.Resumen(n.Cuerpo), n.UpdatedAt ?? n.CreatedAt, n.ActualizadoPorNombre ?? n.AutorNombre,
-                conteos.Salientes.GetValueOrDefault(n.Id), conteos.Entrantes.GetValueOrDefault(n.TituloClave)))
+                conteos.Salientes.GetValueOrDefault(n.Id), conteos.Entrantes.GetValueOrDefault(n.TituloClave),
+                n.Carpeta, CerebroCarpetas.EsDerogada(n.Carpeta, n.Cuerpo)))
             .ToList();
     }
 
@@ -117,7 +147,7 @@ public sealed class CerebroNotasService(IApplicationDbContextFactory dbFactory, 
         var cerebro = await BuscarCerebroAsync(db, slug, ct);
         if (cerebro is null) { return null; }
         var notas = await NotasActivas(db, cerebro.Id)
-            .Select(n => new { n.Id, n.Titulo, n.TituloClave })
+            .Select(n => new { n.Id, n.Titulo, n.TituloClave, n.Carpeta, Inicio = n.Cuerpo.Substring(0, CerebroCarpetas.MaxEncabezado) })
             .ToListAsync(ct);
         var enlaces = await EnlacesActivos(db, cerebro.Id)
             .Select(l => new { l.NotaOrigenId, l.TipoDestino, l.ClaveDestino, l.Etiqueta })
@@ -128,7 +158,8 @@ public sealed class CerebroNotasService(IApplicationDbContextFactory dbFactory, 
         foreach (var n in notas)
         {
             var nid = IdNodoNota(n.Id);
-            nodos[nid] = new CerebroNodoDto(nid, CerebroEnlaceTipos.Nota, n.Titulo, 0, n.Id, n.TituloClave);
+            nodos[nid] = new CerebroNodoDto(nid, CerebroEnlaceTipos.Nota, n.Titulo, 0, n.Id, n.TituloClave,
+                n.Carpeta, CerebroCarpetas.EsDerogada(n.Carpeta, n.Inicio));
         }
 
         var aristas = new HashSet<(string, string)>();
@@ -174,7 +205,7 @@ public sealed class CerebroNotasService(IApplicationDbContextFactory dbFactory, 
     // ------------------------------------------------------------------ escritura de notas
 
     public async Task<CerebroResultado<CerebroNotaDto>> GuardarNotaAsync(string slug, Guid? id, string titulo, string cuerpo, long? versionEsperada,
-        CerebroActor actor, CancellationToken ct = default)
+        CerebroActor actor, CerebroCambio? cambio = null, string? carpeta = null, CancellationToken ct = default)
     {
         if (!CerebroComun.MismoTenant(tenant, actor)) { return CerebroResultado<CerebroNotaDto>.Forbidden(CerebroComun.MensajeOtraEntidad); }
         if (!actor.PuedeEditar) { return CerebroResultado<CerebroNotaDto>.Forbidden(CerebroComun.MensajeSinPermiso); }
@@ -186,6 +217,8 @@ public sealed class CerebroNotasService(IApplicationDbContextFactory dbFactory, 
         if (errorTitulo is not null) { return CerebroResultado<CerebroNotaDto>.Invalid(errorTitulo); }
         var cuerpoLimpio = (cuerpo ?? string.Empty).Replace("\r\n", "\n");
         if (cuerpoLimpio.Length > MaxCuerpoLength) { return CerebroResultado<CerebroNotaDto>.Invalid($"La nota supera {MaxCuerpoLength:N0} caracteres."); }
+        var (carpetaLimpia, errorCarpeta) = CerebroCarpetas.Limpiar(carpeta);
+        if (errorCarpeta is not null) { return CerebroResultado<CerebroNotaDto>.Invalid(errorCarpeta); }
         var clave = CerebroEnlaces.NormalizarTitulo(tituloLimpio);
         var usuario = CerebroComun.Recortar(actor.Nombre, 150);
 
@@ -201,6 +234,10 @@ public sealed class CerebroNotasService(IApplicationDbContextFactory dbFactory, 
             nota = encontrada;
             if (versionEsperada is long v && v != nota.Version) { return CerebroResultado<CerebroNotaDto>.Conflict(MensajeConflictoNota); }
             if (nota.TituloClave != clave) { claveVieja = nota.TituloClave; }
+            if (nota.Titulo != tituloLimpio || nota.Cuerpo != cuerpoLimpio)
+            {
+                CerebroComun.GuardarVersionAnterior(db, nota, usuario, cambio ?? CerebroCambio.Pantalla);
+            }
             nota.Titulo = tituloLimpio!;
             nota.TituloClave = clave;
             nota.Cuerpo = cuerpoLimpio;
@@ -221,7 +258,8 @@ public sealed class CerebroNotasService(IApplicationDbContextFactory dbFactory, 
                 Cuerpo = cuerpoLimpio,
                 AutorUsuarioId = actor.UsuarioId,
                 AutorNombre = usuario,
-                ActualizadoPorNombre = usuario
+                ActualizadoPorNombre = usuario,
+                Carpeta = carpetaLimpia
             };
             db.CerebroNotas.Add(nota);
         }
@@ -241,6 +279,8 @@ public sealed class CerebroNotasService(IApplicationDbContextFactory dbFactory, 
                 {
                     var reescrito = CerebroEnlaces.ReescribirEnlacesNota(otra.Cuerpo, claveVieja, nota.Titulo);
                     if (reescrito == otra.Cuerpo) { continue; }
+                    CerebroComun.GuardarVersionAnterior(db, otra, usuario,
+                        new CerebroCambio(CerebroCambioOrigenes.Renombrar, $"Se renombro una nota enlazada: ahora es '{nota.Titulo}'."));
                     otra.Cuerpo = reescrito;
                     otra.ActualizadoPorNombre = usuario;
                     otra.Version++;
@@ -254,7 +294,7 @@ public sealed class CerebroNotasService(IApplicationDbContextFactory dbFactory, 
         // Sin el cuerpo: la auditoria guarda titulo y tamano, nunca el contenido de la nota.
         audit.Write(db, actor.UsuarioId, id is null ? "cerebro.nota.crear" : "cerebro.nota.editar", nameof(CerebroNota), nota.Id,
             previousValue: claveVieja is null ? null : new { titulo = claveVieja },
-            newValue: new { cerebro = cerebro.Slug, nota.Titulo, caracteres = nota.Cuerpo.Length, notasRenombradas = renombradas },
+            newValue: new { cerebro = cerebro.Slug, nota.Titulo, caracteres = nota.Cuerpo.Length, notasRenombradas = renombradas, origen = (cambio ?? CerebroCambio.Pantalla).Origen },
             tenantId: actor.TenantId, reason: CerebroComun.MotivoAuditoria);
         try
         {
@@ -271,6 +311,108 @@ public sealed class CerebroNotasService(IApplicationDbContextFactory dbFactory, 
 
         var guardada = await db.CerebroNotas.AsNoTracking().FirstAsync(n => n.Id == nota.Id, ct);
         return CerebroResultado<CerebroNotaDto>.Ok(await ADtoAsync(db, guardada, ct));
+    }
+
+    // ------------------------------------------------------------------ carpetas
+
+    public async Task<CerebroResultado<int>> MoverNotasAsync(string slug, IReadOnlyCollection<Guid> ids, string? carpeta, CerebroActor actor,
+        CancellationToken ct = default)
+    {
+        var (destino, error) = CerebroCarpetas.Limpiar(carpeta);
+        if (error is not null) { return CerebroResultado<int>.Invalid(error); }
+        return await ReubicarAsync(slug, actor, n => ids.Contains(n.Id) ? (true, destino) : (false, null),
+            new { notas = ids.Count }, new { carpeta = destino ?? "(raiz)" }, "cerebro.nota.mover", ct);
+    }
+
+    public async Task<CerebroResultado<int>> MoverCarpetaAsync(string slug, string origen, string? destino, CerebroActor actor, CancellationToken ct = default)
+    {
+        var (desde, errorDesde) = CerebroCarpetas.Limpiar(origen);
+        var (hacia, errorHacia) = CerebroCarpetas.Limpiar(destino);
+        if ((errorDesde ?? errorHacia) is { } error) { return CerebroResultado<int>.Invalid(error); }
+        if (desde is null) { return CerebroResultado<int>.Invalid("Elige la carpeta."); }
+        if (hacia is null) { return CerebroResultado<int>.Invalid("Escribe el nombre de la carpeta."); }
+        if (!string.Equals(desde, hacia, StringComparison.OrdinalIgnoreCase) && CerebroCarpetas.EstaEn(hacia, desde))
+        {
+            return CerebroResultado<int>.Invalid("Una carpeta no se puede mover dentro de si misma.");
+        }
+        return await ReubicarAsync(slug, actor,
+            n => CerebroCarpetas.EstaEn(n.Carpeta, desde) ? (true, hacia + n.Carpeta![desde.Length..]) : (false, null),
+            new { carpeta = desde }, new { carpeta = hacia }, "cerebro.carpeta.mover", ct);
+    }
+
+    /// <summary>Cambia la carpeta de las notas activas que indique <paramref name="regla"/>, en un solo SaveChanges.</summary>
+    private async Task<CerebroResultado<int>> ReubicarAsync(string slug, CerebroActor actor, Func<CerebroNota, (bool Aplica, string? Carpeta)> regla,
+        object antes, object despues, string accion, CancellationToken ct)
+    {
+        if (!CerebroComun.MismoTenant(tenant, actor)) { return CerebroResultado<int>.Forbidden(CerebroComun.MensajeOtraEntidad); }
+        if (!actor.PuedeEditar) { return CerebroResultado<int>.Forbidden(CerebroComun.MensajeSinPermiso); }
+        using var db = dbFactory.Create();
+        var cerebro = await BuscarCerebroAsync(db, slug, ct);
+        if (cerebro is null) { return CerebroResultado<int>.NotFound($"No existe el cerebro '{slug}'."); }
+        if (cerebro.Bloqueado) { return CerebroResultado<int>.Forbidden(CerebroComun.MensajeBloqueado); }
+
+        var movidas = 0;
+        foreach (var nota in await db.CerebroNotas.Where(n => n.CerebroId == cerebro.Id && n.ArchivadoEn == null).ToListAsync(ct))
+        {
+            var (aplica, carpeta) = regla(nota);
+            if (!aplica || nota.Carpeta == carpeta) { continue; }
+            if (carpeta is { Length: > CerebroCarpetas.MaxLength })
+            {
+                return CerebroResultado<int>.Invalid($"La ruta de una de las subcarpetas supera {CerebroCarpetas.MaxLength} caracteres.");
+            }
+            // Sin subir Version: mover no toca el contenido y no debe chocar con quien esta editando la nota.
+            nota.Carpeta = carpeta;
+            movidas++;
+        }
+        if (movidas == 0) { return CerebroResultado<int>.Ok(0); }
+        audit.Write(db, actor.UsuarioId, accion, nameof(Cerebro), cerebro.Id, previousValue: antes,
+            newValue: new { cerebro = cerebro.Slug, destino = despues, movidas }, tenantId: actor.TenantId, reason: CerebroComun.MotivoAuditoria);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return CerebroResultado<int>.Conflict("Otra persona cambio las notas mientras se movian. Intenta de nuevo.");
+        }
+        return CerebroResultado<int>.Ok(movidas);
+    }
+
+    // ------------------------------------------------------------------ historial
+
+    public async Task<IReadOnlyList<CerebroNotaVersionResumenDto>> ListarVersionesAsync(string slug, Guid notaId, CancellationToken ct = default)
+    {
+        using var db = dbFactory.Create();
+        var cerebro = await BuscarCerebroAsync(db, slug, ct);
+        if (cerebro is null || !await NotasActivas(db, cerebro.Id).AnyAsync(n => n.Id == notaId, ct)) { return Array.Empty<CerebroNotaVersionResumenDto>(); }
+        return await db.CerebroNotaVersiones.AsNoTracking()
+            .Where(v => v.CerebroId == cerebro.Id && v.NotaId == notaId)
+            .OrderByDescending(v => v.Version)
+            .Take(MaxVersionesListadas)
+            .Select(v => new CerebroNotaVersionResumenDto(v.Id, v.Version, v.Titulo, v.Cuerpo.Length, v.EscritaPorNombre, v.VigenteDesde,
+                v.CreatedAt, v.ReemplazadaPorNombre, v.Origen, v.Motivo))
+            .ToListAsync(ct);
+    }
+
+    public async Task<CerebroNotaVersionDto?> ObtenerVersionAsync(string slug, Guid notaId, Guid versionId, CancellationToken ct = default)
+    {
+        using var db = dbFactory.Create();
+        var cerebro = await BuscarCerebroAsync(db, slug, ct);
+        if (cerebro is null || !await NotasActivas(db, cerebro.Id).AnyAsync(n => n.Id == notaId, ct)) { return null; }
+        return await db.CerebroNotaVersiones.AsNoTracking()
+            .Where(v => v.Id == versionId && v.CerebroId == cerebro.Id && v.NotaId == notaId)
+            .Select(v => new CerebroNotaVersionDto(v.Id, v.Version, v.Titulo, v.Cuerpo))
+            .FirstOrDefaultAsync(ct);
+    }
+
+    public async Task<CerebroResultado<CerebroNotaDto>> RestaurarVersionAsync(string slug, Guid notaId, Guid versionId, long versionEsperada,
+        CerebroActor actor, CancellationToken ct = default)
+    {
+        var anterior = await ObtenerVersionAsync(slug, notaId, versionId, ct);
+        if (anterior is null) { return CerebroResultado<CerebroNotaDto>.NotFound("Esa version ya no esta disponible en el historial de la nota."); }
+        // Permiso, candado del cerebro, version optimista, enlaces y auditoria: los mismos de cualquier edicion.
+        return await GuardarNotaAsync(slug, notaId, anterior.Titulo, anterior.Cuerpo, versionEsperada, actor,
+            new CerebroCambio(CerebroCambioOrigenes.Restaurar, $"Se restauro la version {anterior.Version + 1}."), null, ct);
     }
 
     public async Task<CerebroResultado<bool>> ArchivarNotaAsync(string slug, Guid id, CerebroActor actor, CancellationToken ct = default)
@@ -435,9 +577,14 @@ public sealed class CerebroNotasService(IApplicationDbContextFactory dbFactory, 
             {
                 if (!sobrescribir) { omitidas++; continue; }
                 nota = actual;
+                if (nota.Cuerpo != v.Cuerpo)
+                {
+                    CerebroComun.GuardarVersionAnterior(db, nota, usuario, new CerebroCambio(CerebroCambioOrigenes.Importar, $"Importada de {v.Ruta}"));
+                }
                 nota.Cuerpo = v.Cuerpo;
                 nota.ActualizadoPorNombre = usuario;
                 nota.ImportadoDe = CerebroComun.Recortar(v.Ruta, 500);
+                nota.Carpeta = v.Carpeta;
                 nota.Version++;
                 await CerebroComun.QuitarEnlacesAsync(db, nota.Id, ct);
                 actualizadas++;
@@ -454,7 +601,8 @@ public sealed class CerebroNotasService(IApplicationDbContextFactory dbFactory, 
                     AutorUsuarioId = actor.UsuarioId,
                     AutorNombre = usuario,
                     ActualizadoPorNombre = usuario,
-                    ImportadoDe = CerebroComun.Recortar(v.Ruta, 500)
+                    ImportadoDe = CerebroComun.Recortar(v.Ruta, 500),
+                    Carpeta = v.Carpeta
                 };
                 db.CerebroNotas.Add(nota);
                 porClave[clave] = nota;
@@ -532,9 +680,9 @@ public sealed class CerebroNotasService(IApplicationDbContextFactory dbFactory, 
         if (cerebro is null) { return CerebroResultado<CerebroExportZip>.NotFound($"No existe el cerebro '{slug}'."); }
 
         var notas = (await NotasActivas(db, cerebro.Id)
-                .Select(n => new { n.Titulo, n.Cuerpo, n.CreatedAt, n.UpdatedAt })
+                .Select(n => new { n.Titulo, n.Cuerpo, n.CreatedAt, n.UpdatedAt, n.Carpeta })
                 .ToListAsync(ct))
-            .Select(n => new CerebroExportNota(n.Titulo, n.Cuerpo, n.UpdatedAt ?? n.CreatedAt))
+            .Select(n => new CerebroExportNota(n.Titulo, n.Cuerpo, n.UpdatedAt ?? n.CreatedAt, n.Carpeta))
             .ToList();
         var adjuntos = (await db.CerebroAdjuntos.AsNoTracking()
                 .Where(a => a.CerebroId == cerebro.Id)
@@ -764,7 +912,8 @@ public sealed class CerebroNotasService(IApplicationDbContextFactory dbFactory, 
                 .ToList();
 
         return new CerebroNotaDto(nota.Id, nota.Titulo, nota.Cuerpo, nota.Version, nota.AutorUsuarioId, nota.AutorNombre, nota.ActualizadoPorNombre,
-            nota.CreatedAt, nota.UpdatedAt ?? nota.CreatedAt, nota.ImportadoDe, enlaces, referencias);
+            nota.CreatedAt, nota.UpdatedAt ?? nota.CreatedAt, nota.ImportadoDe, enlaces, referencias,
+            nota.Carpeta, CerebroCarpetas.EsDerogada(nota.Carpeta, nota.Cuerpo));
     }
 
     private static string IdNodoNota(Guid id) => "note:" + id.ToString("N");

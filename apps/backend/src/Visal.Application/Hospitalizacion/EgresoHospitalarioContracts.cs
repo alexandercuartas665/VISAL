@@ -58,10 +58,12 @@ public sealed record AltaMedicaCmd(Guid EpisodioId, Guid MedicoAltaProfesionalId
 /// <param name="TipoEgresoNoRetorno">Fuga o Abandono: salida sin alta medica.</param>
 /// <param name="ProfesionalNoRetornoId">Medico que declara el no retorno.</param>
 /// <param name="CodigoAutorizacionMenor">Codigo de segunda persona (IMP-34) cuando el menor sale sin acudiente (D29).</param>
+/// <param name="AutorizacionMenorDocumentoId">IMP-152: documento firmado que autoriza esa salida; obligatorio si la politica de la sede lo exige.</param>
 public sealed record SalidaFisicaCmd(Guid EpisodioId, DateTimeOffset? SalidaEn = null, string? MedioSalida = null, string? Nota = null,
     bool SaltarLimpieza = false, string? SaltoLimpiezaMotivo = null, string? MotivoTardio = null,
     EpisodioTipoEgreso? TipoEgresoNoRetorno = null, Guid? ProfesionalNoRetornoId = null,
-    string? AcudienteNombre = null, string? AcudienteDocumento = null, string? AcudienteParentesco = null, string? CodigoAutorizacionMenor = null);
+    string? AcudienteNombre = null, string? AcudienteDocumento = null, string? AcudienteParentesco = null, string? CodigoAutorizacionMenor = null,
+    Guid? AutorizacionMenorDocumentoId = null);
 
 /// <param name="PlazoDias">En cuantos dias debe ser la cita.</param>
 public sealed record CitaControlDto(string Especialidad, int? PlazoDias, bool Agendada, string? Nota);
@@ -81,7 +83,8 @@ public sealed record EgresoHospitalarioDto(Guid Id, Guid EpisodioId,
     Guid? ChecklistVersionId, string? ChecklistVersionNombre, IReadOnlyList<ChecklistEgresoItem> Checklist, bool ChecklistCompleto,
     DateTimeOffset? SalidaFisicaEn, DateTimeOffset? SalidaRegistradaEn, string? RegistroTardioMotivo, string? MedioSalida, string? SalidaNota,
     bool SaltoLimpieza, string? AcudienteNombre, bool AutorizacionMenor,
-    DateTimeOffset? CierreAdministrativoEn, string? CierreAdministrativoNota, string? Pendientes)
+    DateTimeOffset? CierreAdministrativoEn, string? CierreAdministrativoNota, string? Pendientes,
+    bool AutorizacionMenorDocumento = false)
 {
     public bool EsNoRetorno => AltaMedicaEn is null && TipoEgreso is EpisodioTipoEgreso.Fuga or EpisodioTipoEgreso.Abandono;
     public bool EpicrisisPendiente => SalidaFisicaEn is not null && EpicrisisDocumentoId is null;
@@ -95,7 +98,7 @@ public sealed record EpicrisisCandidataDto(Guid DocumentoId, long Numero, DateTi
 public sealed record EgresoVistaDto(Guid EpisodioId, EgresoHospitalarioDto? Egreso, IReadOnlyList<string> FaltantesSalida, string? ListaActiva,
     IReadOnlyList<string> Condiciones, IReadOnlyList<EpicrisisCandidataDto> Epicrisis, string? EpicrisisFormato,
     IReadOnlyList<UrgenciasDocumentoFirmadoDto> DocumentosFirmados, bool EsMenor, bool EsSaludMental, bool TienePermisoVigente, string? HijoAbierto,
-    bool ExigeEpicrisis, bool ExigeConciliacion, bool ExigeCierreHc);
+    bool ExigeEpicrisis, bool ExigeConciliacion, bool ExigeCierreHc, bool ExigeDocumentoMenor = false);
 
 public sealed record AltaPrevistaDto(HospitalizacionEpisodioDto Episodio, DateTimeOffset? AltaPrevistaEn, DateTimeOffset? AltaMedicaEn,
     int ChecklistHechos, int ChecklistTotal, IReadOnlyList<string> Faltantes);

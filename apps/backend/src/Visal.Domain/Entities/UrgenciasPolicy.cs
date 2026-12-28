@@ -40,6 +40,11 @@ public class UrgenciasPolicy : TenantEntity, IVersionClinicaAprobable
 
     public bool OverrideRequiereSegundoUsuario { get; set; }
     public int OverrideMinChars { get; set; } = 10;
+    /// <summary>
+    /// IMP-152 (D29): el egreso de un menor sin acompanante exige ademas el codigo de Autorizaciones que genera otra persona.
+    /// false = como antes (documento firmado, permiso y aviso a la autoridad).
+    /// </summary>
+    public bool EgresoMenorExigeCodigo { get; set; }
     public int EscalarAlertaSinAcuseMin { get; set; } = 10;
     /// <summary>Rol del tenant al que se escala; null = no escala.</summary>
     public Guid? EscalarAlertaARolId { get; set; }

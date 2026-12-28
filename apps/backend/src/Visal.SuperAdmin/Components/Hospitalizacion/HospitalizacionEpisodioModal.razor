@@ -197,6 +197,8 @@
     /// <summary>Ola 5: pestana con la que abre (el selector de codigo azul del mapa abre en TabCodigo).</summary>
     [Parameter] public string? TabInicial { get; set; }
     public const string TabCodigo = "codigo";
+    /// <summary>IMP-152: desde el conteo fisico. Con las mismas condiciones de la pestana.</summary>
+    public const string TabEgreso = "egreso";
     [Parameter] public EventCallback OnCambio { get; set; }
     /// <summary>El ingreso se anulo; trae el mensaje para la pagina.</summary>
     [Parameter] public EventCallback<string> OnAnulado { get; set; }
@@ -229,6 +231,7 @@
             _d = await Svc.GetAsync(EpisodioId, Permisos);
             if (_d is null) { return; }
             await EvaluarAccesoAsync();
+            if (TabInicial == TabEgreso && _d.Ingreso is not null && Permisos.VerNombre && _acceso is { Permitido: true }) { _tab = TabEgreso; }
             if (Permisos.Ingresar && _d.Episodio.Estado == EpisodioEstado.Arrived)
             {
                 _profesionales = await Solicitudes.ListarProfesionalesAsync(_d.Episodio.SucursalId);

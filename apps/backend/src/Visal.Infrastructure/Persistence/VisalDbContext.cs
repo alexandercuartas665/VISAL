@@ -314,6 +314,7 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
     public DbSet<CerebroCategoria> CerebroCategorias => Set<CerebroCategoria>();
     public DbSet<CerebroNota> CerebroNotas => Set<CerebroNota>();
     public DbSet<CerebroNotaEnlace> CerebroNotaEnlaces => Set<CerebroNotaEnlace>();
+    public DbSet<CerebroNotaVersion> CerebroNotaVersiones => Set<CerebroNotaVersion>();
     public DbSet<CerebroAdjunto> CerebroAdjuntos => Set<CerebroAdjunto>();
     public DbSet<CerebroPlantilla> CerebroPlantillas => Set<CerebroPlantilla>();
     public DbSet<CerebroPlantillaNota> CerebroPlantillaNotas => Set<CerebroPlantillaNota>();
@@ -3142,6 +3143,7 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
             b.Property(x => x.AutorNombre).HasMaxLength(150);
             b.Property(x => x.ActualizadoPorNombre).HasMaxLength(150);
             b.Property(x => x.ImportadoDe).HasMaxLength(500);
+            b.Property(x => x.Carpeta).HasMaxLength(300);
             b.Property(x => x.Version).IsConcurrencyToken();
             b.HasOne(x => x.Cerebro).WithMany().HasForeignKey(x => x.CerebroId).OnDelete(DeleteBehavior.Restrict);
             b.HasIndex(x => new { x.CerebroId, x.TituloClave }).IsUnique().HasFilter("archivado_en IS NULL")
@@ -3157,6 +3159,20 @@ public class VisalDbContext : DbContext, IApplicationDbContext, IDataProtectionK
             b.Property(x => x.Etiqueta).HasMaxLength(200);
             b.HasOne(x => x.NotaOrigen).WithMany().HasForeignKey(x => x.NotaOrigenId).OnDelete(DeleteBehavior.Cascade);
             b.HasIndex(x => new { x.CerebroId, x.TipoDestino, x.ClaveDestino });
+        });
+
+        modelBuilder.Entity<CerebroNotaVersion>(b =>
+        {
+            b.ToTable("cerebro_nota_versiones");
+            b.Property(x => x.Titulo).HasMaxLength(200).IsRequired();
+            b.Property(x => x.Cuerpo).HasColumnType("text").IsRequired();
+            b.Property(x => x.EscritaPorNombre).HasMaxLength(150);
+            b.Property(x => x.ReemplazadaPorNombre).HasMaxLength(150);
+            b.Property(x => x.Origen).HasMaxLength(20).IsRequired();
+            b.Property(x => x.Motivo).HasMaxLength(500);
+            b.HasOne(x => x.Nota).WithMany().HasForeignKey(x => x.NotaId).OnDelete(DeleteBehavior.Cascade);
+            b.HasIndex(x => new { x.NotaId, x.Version }).IsUnique().HasDatabaseName("ux_cerebro_nota_versiones_nota_version");
+            b.HasIndex(x => x.TenantId);
         });
 
         modelBuilder.Entity<CerebroAdjunto>(b =>

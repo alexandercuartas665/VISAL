@@ -62,6 +62,7 @@ public sealed record HospitalizacionPolicyDto
     public bool ExigirEpicrisisParaSalida { get; set; }
     public bool ExigirCierreHcParaSalida { get; set; }
     public bool ExigirConciliacionParaSalida { get; set; }
+    public bool EgresoMenorExigeDocumento { get; set; }
     public int SalidaTrasAltaHoras { get; set; }
     public string CondicionesEgresoJson { get; set; } = "";
     public bool NotificarAltaWhatsApp { get; set; }

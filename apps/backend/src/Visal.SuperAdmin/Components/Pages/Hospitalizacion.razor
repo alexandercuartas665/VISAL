@@ -108,7 +108,7 @@ else
         default:
             <HospitalizacionMapaCamas Mapa="_mapa" Permisos="_perm" OnAbrir="id => _episodioId = id" OnIngresar="s => Abrir(Ventana.Ingresar, s)" OnLiberar="s => Abrir(Ventana.Liberar, s)"
                                       OnRenovar="RenovarAsync" OnAsignar="c => { _s = null; _camaId = c.Cama.Id; _ventana = Ventana.Camas; }" OnCambio="RecargarAsync"
-                                      OnConteo="() => _ventana = Ventana.Conteo" OnCodigo="id => { _tabModal = HospitalizacionEpisodioModal.TabCodigo; _episodioId = id; }" OnLimpieza='_ => _tab = "limpieza"' />
+                                      OnConteo="() => (_ventana, _conteoId) = (Ventana.Conteo, null)" OnCodigo="id => { _tabModal = HospitalizacionEpisodioModal.TabCodigo; _episodioId = id; }" OnLimpieza='_ => _tab = "limpieza"' />
             break;
     }
 }
@@ -117,7 +117,7 @@ else
 {
     @if (_episodioId is Guid ep)
     {
-        <HospitalizacionEpisodioModal EpisodioId="ep" Permisos="_perm" ProfesionalId="_profesionalId" TabInicial="@_tabModal" OnCerrar="() => (_episodioId, _tabModal) = (null, null)" OnCambio="RecargarAsync" OnAbrirOrigen="AbrirOrigen" OnAnulado="AnuladoAsync" />
+        <HospitalizacionEpisodioModal EpisodioId="ep" Permisos="_perm" ProfesionalId="_profesionalId" TabInicial="@_tabModal" OnCerrar="CerrarEpisodio" OnCambio="RecargarAsync" OnAbrirOrigen="AbrirOrigen" OnAnulado="AnuladoAsync" />
     }
     @if (_origenId is Guid og && _permUrg is not null)
     {
@@ -133,7 +133,7 @@ else
                                OnReservada="@(s => HechoAsync($"Cama {s.CamaAsignadaCodigo} reservada para {s.EpisodioNumero}."))" OnIngresar="IngresarEnCama" />
             break;
         case Ventana.Conteo when _unidadId is Guid uc:
-            <ConteoFisicoModal UnidadId="uc" UnidadNombre="@_mapa?.UnidadNombre" Permisos="_perm" OnCerrar="Cerrar" OnCambio="RecargarAsync" />
+            <ConteoFisicoModal UnidadId="uc" UnidadNombre="@_mapa?.UnidadNombre" Permisos="_perm" OnCerrar="Cerrar" OnCambio="RecargarAsync" ConteoInicial="_conteoId" OnSalida="SalidaDesdeConteo" />
             break;
         case Ventana.Ingresar when _s is not null:
             <IngresarModal Solicitud="_s" Cama="_cama" Permisos="_perm" OnCerrar="Cerrar" OnIngresado="IngresadoAsync" />
@@ -159,7 +159,7 @@ else
     private string? _tabModal;
     private HospitalizacionPermisos? _perm;
     private UrgenciasPermisos? _permUrg;
-    private Guid? _profesionalId, _sedeId, _unidadId, _episodioId, _origenId, _camaId;
+    private Guid? _profesionalId, _sedeId, _unidadId, _episodioId, _origenId, _camaId, _conteoId;
     private List<SucursalDto> _sedes = [];
     private IReadOnlyList<UnidadResumenDto> _unidades = [];
     private MapaCamasDto? _mapa;
@@ -251,6 +251,20 @@ else
 
     private void Cerrar() => Abrir(Ventana.Ninguna, null);
 
+    /// <summary>IMP-152: del conteo al egreso del paciente. Se recuerda el conteo para volver a el.</summary>
+    private void SalidaDesdeConteo((Guid ConteoId, Guid EpisodioId) x)
+    {
+        Cerrar();
+        (_conteoId, _tabModal, _episodioId) = (x.ConteoId, HospitalizacionEpisodioModal.TabEgreso, x.EpisodioId);
+    }
+
+    private void CerrarEpisodio()
+    {
+        var volver = _tabModal == HospitalizacionEpisodioModal.TabEgreso && _conteoId is not null;
+        (_episodioId, _tabModal) = (null, null);
+        if (volver) { _ventana = Ventana.Conteo; }
+    }
+
     private void AbrirAlerta(AlertaClinicaDto a)
     {
         if (a.EpisodioId is Guid id) { _episodioId = id; }
@@ -258,7 +272,7 @@ else
 
     private Task AnuladoAsync(string mensaje)
     {
-        _episodioId = null;
+        (_episodioId, _tabModal) = (null, null);
         return HechoAsync(mensaje);
     }
 

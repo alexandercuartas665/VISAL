@@ -5,7 +5,8 @@ namespace Visal.Application.Cerebros;
 
 /// <summary>Nota candidata para el ranking (sin dependencias de EF: se prueba en unitarias).</summary>
 /// <param name="Orden">Orden del vinculo agente-cerebro (desempate: el cerebro listado primero gana).</param>
-public sealed record CerebroNotaCandidata(Guid Id, Guid CerebroId, int Orden, string Titulo, string TituloClave, string Cuerpo);
+public sealed record CerebroNotaCandidata(Guid Id, Guid CerebroId, int Orden, string Titulo, string TituloClave, string Cuerpo,
+    string? Carpeta = null, bool Derogada = false);
 
 /// <summary>Nota con su puntaje. <see cref="Puntaje"/> en cuartos de punto (entero, para un orden determinista).</summary>
 public sealed record CerebroNotaPuntuada(CerebroNotaCandidata Nota, int Puntaje, bool PorEnlace);

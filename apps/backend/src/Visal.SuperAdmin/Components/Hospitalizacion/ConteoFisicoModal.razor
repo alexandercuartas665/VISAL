@@ -5,7 +5,8 @@
 @*
     Capa 9 ola 5 (doc 4 seccion 5.8, D13, D31): conteo fisico del turno. Enfermeria marca cama por cama lo que ve; al cerrar
     salen las discrepancias. Se resuelven con la correccion de ubicacion hecha en la ficha del episodio o con una
-    justificacion; "Registrar salida fisica" llega en la ola 6. Solo iniciales del paciente.
+    justificacion. IMP-152: "Registrar salida fisica" abre el egreso del paciente; al cerrar la ficha se vuelve a este conteo.
+    Solo iniciales del paciente.
 *@
 
 <div class="urg-backdrop" @onclick="() => OnCerrar.InvokeAsync()"></div>
@@ -83,7 +84,11 @@
                                             <div class="hos-acc" style="justify-content:flex-start">
                                                 <button class="btn btn-outline-primary btn-sm py-0" disabled="@_ocupado" @onclick="() => ResolverAsync(i, ConteoFisicoAccion.Correccion)" data-testid="hos-conteo-correccion"
                                                         title="Primero corrige la ubicacion en la ficha del episodio">Ya se corrigio</button>
-                                                <button class="btn btn-outline-secondary btn-sm py-0" disabled title="Llega en la ola 6">Registrar salida fisica</button>
+                                                @if (i.EpisodioId is Guid ep && i.Fisico is ConteoFisicoMarca.Vacia or ConteoFisicoMarca.OtroPaciente && (Permisos.Egresar || Permisos.EgresoNoRetorno))
+                                                {
+                                                    <button class="btn btn-outline-secondary btn-sm py-0" disabled="@_ocupado" @onclick="() => OnSalida.InvokeAsync((_c!.Id, ep))" data-testid="hos-conteo-salida"
+                                                            title="Abre el egreso del paciente; al volver, marca Ya se corrigio">Registrar salida fisica</button>
+                                                }
                                                 <button class="btn btn-outline-secondary btn-sm py-0" disabled="@_ocupado" @onclick="() => _justificando = i.LocationId" data-testid="hos-conteo-justificar">Justificar</button>
                                             </div>
                                             @if (_justificando == i.LocationId)
@@ -125,6 +130,10 @@
     [Parameter, EditorRequired] public HospitalizacionPermisos Permisos { get; set; } = default!;
     [Parameter] public EventCallback OnCerrar { get; set; }
     [Parameter] public EventCallback OnCambio { get; set; }
+    /// <summary>IMP-152: el paciente ya no esta; la pagina abre su egreso y despues vuelve a este conteo.</summary>
+    [Parameter] public EventCallback<(Guid ConteoId, Guid EpisodioId)> OnSalida { get; set; }
+    /// <summary>Conteo que se muestra al abrir (al volver del egreso).</summary>
+    [Parameter] public Guid? ConteoInicial { get; set; }
 
     private ConteoFisicoResumenDto? _r;
     private ConteoFisicoDto? _c;
@@ -140,7 +149,8 @@
             _r = await Svc.ResumenAsync(UnidadId, Permisos);
             _turno = _r.TurnoActual ?? _r.Turnos.FirstOrDefault();
             // Si el turno actual ya tiene un conteo abierto, se retoma.
-            _c = _r.Recientes.FirstOrDefault(x => x.Fecha == _r.Hoy && x.Turno == _r.TurnoActual && !x.Cerrado);
+            _c = _r.Recientes.FirstOrDefault(x => x.Id == ConteoInicial)
+                ?? _r.Recientes.FirstOrDefault(x => x.Fecha == _r.Hoy && x.Turno == _r.TurnoActual && !x.Cerrado);
         }
         catch (InvalidOperationException ex) { _error = ex.Message; }
     }

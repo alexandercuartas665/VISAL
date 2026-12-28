@@ -192,7 +192,7 @@ public sealed partial class RevisionMcpToolsService : IRevisionMcpToolsService
         }
         var formato = await db.FormDefinitions.AsNoTracking()
             .Where(f => f.Id == hc.FormDefinitionId)
-            .Select(f => new { f.Codigo, f.Nombre }).FirstOrDefaultAsync(ct);
+            .Select(f => new { f.Codigo, f.Nombre, f.SchemaJson, f.PrefillRoutesJson }).FirstOrDefaultAsync(ct);
 
         // Fechas con nombres AUTO-EXPLICATIVOS para que el agente NO confunda la fecha del servicio
         // con las administrativas: la fecha de la atencion es SIEMPRE fecha_atencion_servicio;
@@ -220,7 +220,8 @@ public sealed partial class RevisionMcpToolsService : IRevisionMcpToolsService
             hc.RipsFinalidadNombre,
             hc.RipsCausaExternaCodigo,
             hc.RipsCausaExternaNombre,
-            hc.ValoresJson,
+            // IMP-153: sin las claves que el prellenado dejo en campos que el formato ya no tiene.
+            ValoresJson = ValoresParaAgente.Limpiar(hc.ValoresJson, formato?.SchemaJson, formato?.PrefillRoutesJson),
         };
         return JsonSerializer.Serialize(payload, JsonOpts);
     }
@@ -276,13 +277,34 @@ public sealed partial class RevisionMcpToolsService : IRevisionMcpToolsService
         return JsonSerializer.Serialize(notas, JsonOpts);
     }
 
+    /// <summary>IMP-153: esquema y prellenado de cada formato, para limpiar los valores que se envian al agente.</summary>
+    private static async Task<FormatosParaLimpiar> FormatosDeAsync(IApplicationDbContext db, IEnumerable<Guid> ids, CancellationToken ct)
+    {
+        var lista = ids.Distinct().ToList();
+        if (lista.Count == 0) { return new([]); }
+        var filas = await db.FormDefinitions.AsNoTracking().Where(f => lista.Contains(f.Id))
+            .Select(f => new { f.Id, f.SchemaJson, f.PrefillRoutesJson }).ToListAsync(ct);
+        return new(filas.ToDictionary(f => f.Id, f => (f.SchemaJson, f.PrefillRoutesJson)));
+    }
+
+    private sealed record FormatosParaLimpiar(Dictionary<Guid, (string? Schema, string? Prefill)> Mapa)
+    {
+        public string? Limpiar(Guid formato, string? valoresJson) =>
+            Mapa.TryGetValue(formato, out var f) ? ValoresParaAgente.Limpiar(valoresJson, f.Schema, f.Prefill) : valoresJson;
+    }
+
     private static async Task<string> ListEscalasHcAsync(IApplicationDbContext db, Guid hcId, CancellationToken ct)
     {
         var escalas = await db.HistoriaClinicaEscalas.AsNoTracking()
             .Where(x => x.HistoriaClinicaId == hcId)
             .Select(x => new { x.Id, x.FormDefinitionId, x.FechaApertura, x.FechaCierre, x.EspecialistaNombre, x.ValoresJson })
             .ToListAsync(ct);
-        return JsonSerializer.Serialize(escalas, JsonOpts);
+        var formatos = await FormatosDeAsync(db, escalas.Select(x => x.FormDefinitionId), ct);
+        return JsonSerializer.Serialize(escalas.Select(x => new
+        {
+            x.Id, x.FormDefinitionId, x.FechaApertura, x.FechaCierre, x.EspecialistaNombre,
+            ValoresJson = formatos.Limpiar(x.FormDefinitionId, x.ValoresJson),
+        }), JsonOpts);
     }
 
     private static async Task<string> ListEvolucionesHcAsync(IApplicationDbContext db, Guid hcId, CancellationToken ct)
@@ -291,7 +313,12 @@ public sealed partial class RevisionMcpToolsService : IRevisionMcpToolsService
             .Where(x => x.HistoriaClinicaId == hcId && x.Tipo == "EVOLUCION")
             .Select(x => new { x.Id, x.FormDefinitionId, x.FechaApertura, x.FechaCierre, x.EspecialistaNombre, x.ValoresJson })
             .ToListAsync(ct);
-        return JsonSerializer.Serialize(docs, JsonOpts);
+        var formatos = await FormatosDeAsync(db, docs.Select(x => x.FormDefinitionId), ct);
+        return JsonSerializer.Serialize(docs.Select(x => new
+        {
+            x.Id, x.FormDefinitionId, x.FechaApertura, x.FechaCierre, x.EspecialistaNombre,
+            ValoresJson = formatos.Limpiar(x.FormDefinitionId, x.ValoresJson),
+        }), JsonOpts);
     }
 
     private static async Task<string> ListConsentimientosHcAsync(IApplicationDbContext db, Guid hcId, CancellationToken ct)
@@ -300,7 +327,12 @@ public sealed partial class RevisionMcpToolsService : IRevisionMcpToolsService
             .Where(x => x.HistoriaClinicaId == hcId && x.Tipo == "CONSENTIMIENTO")
             .Select(x => new { x.Id, x.FormDefinitionId, x.FechaApertura, x.FechaCierre, x.EspecialistaNombre, x.ValoresJson })
             .ToListAsync(ct);
-        return JsonSerializer.Serialize(docs, JsonOpts);
+        var formatos = await FormatosDeAsync(db, docs.Select(x => x.FormDefinitionId), ct);
+        return JsonSerializer.Serialize(docs.Select(x => new
+        {
+            x.Id, x.FormDefinitionId, x.FechaApertura, x.FechaCierre, x.EspecialistaNombre,
+            ValoresJson = formatos.Limpiar(x.FormDefinitionId, x.ValoresJson),
+        }), JsonOpts);
     }
 
     private static async Task<string> ListAsignacionesRelacionadasAsync(IApplicationDbContext db, Guid hcId, int ventanaDias, CancellationToken ct)

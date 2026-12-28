@@ -42,6 +42,13 @@ public sealed record CerebroActor(Guid TenantId, Guid UsuarioId, string Nombre, 
     public const string PermisoEditar = "cerebros.editar";
 }
 
+/// <summary>De donde viene un cambio de contenido y por que: queda en el historial de la nota.</summary>
+/// <param name="Origen">Ver <see cref="CerebroCambioOrigenes"/>.</param>
+public sealed record CerebroCambio(string Origen, string? Motivo = null)
+{
+    public static readonly CerebroCambio Pantalla = new(CerebroCambioOrigenes.Pantalla);
+}
+
 // ---------------------------------------------------------------------- DTOs del catalogo
 
 /// <summary>Tarjeta de la galeria de cerebros.</summary>
@@ -60,7 +67,8 @@ public sealed record CerebroCategoriaDto(Guid Id, string Nombre, string? Color, 
 
 /// <summary>Nota en la lista del cerebro.</summary>
 public sealed record CerebroNotaResumenDto(
-    Guid Id, string Titulo, string Resumen, DateTimeOffset ActualizadaEn, string? ActualizadaPorNombre, int EnlacesSalientes, int EnlacesEntrantes);
+    Guid Id, string Titulo, string Resumen, DateTimeOffset ActualizadaEn, string? ActualizadaPorNombre, int EnlacesSalientes, int EnlacesEntrantes,
+    string? Carpeta = null, bool Derogada = false);
 
 /// <summary>Enlace saliente de una nota, ya resuelto (si el destino existe).</summary>
 public sealed record CerebroNotaEnlaceDto(string Tipo, string Clave, string Etiqueta, bool Existe, Guid? NotaId);
@@ -72,11 +80,20 @@ public sealed record CerebroNotaRefDto(Guid Id, string Titulo, string Resumen);
 public sealed record CerebroNotaDto(
     Guid Id, string Titulo, string Cuerpo, long Version, Guid? AutorUsuarioId, string? AutorNombre, string? ActualizadaPorNombre,
     DateTimeOffset CreadaEn, DateTimeOffset ActualizadaEn, string? ImportadoDe,
-    IReadOnlyList<CerebroNotaEnlaceDto> Enlaces, IReadOnlyList<CerebroNotaRefDto> Referencias);
+    IReadOnlyList<CerebroNotaEnlaceDto> Enlaces, IReadOnlyList<CerebroNotaRefDto> Referencias, string? Carpeta = null, bool Derogada = false);
+
+/// <summary>Version anterior de una nota en la lista del historial (sin el cuerpo).</summary>
+public sealed record CerebroNotaVersionResumenDto(
+    Guid Id, long Version, string Titulo, int Caracteres, string? EscritaPorNombre, DateTimeOffset VigenteDesde,
+    DateTimeOffset ReemplazadaEn, string? ReemplazadaPorNombre, string Origen, string? Motivo);
+
+/// <summary>Contenido completo de una version anterior.</summary>
+public sealed record CerebroNotaVersionDto(Guid Id, long Version, string Titulo, string Cuerpo);
 
 /// <summary>Nodo del grafo. Id = "{tipo}:{llave}" (nota por id; el resto por llave).</summary>
 /// <param name="Tipo">note | tag | missing (nota enlazada que aun no existe).</param>
-public sealed record CerebroNodoDto(string Id, string Tipo, string Etiqueta, int Grado, Guid? NotaId, string? Clave);
+public sealed record CerebroNodoDto(string Id, string Tipo, string Etiqueta, int Grado, Guid? NotaId, string? Clave,
+    string? Carpeta = null, bool Derogada = false);
 
 public sealed record CerebroAristaDto(string Origen, string Destino);
 
@@ -157,6 +174,26 @@ internal static class CerebroComun
 
     /// <summary>El actor opera sobre el tenant del contexto (defensa: las filas nuevas llevan el TenantId del actor).</summary>
     public static bool MismoTenant(ITenantContext tenant, CerebroActor actor) => tenant.TenantId is Guid t && t == actor.TenantId;
+
+    /// <summary>
+    /// Agrega al change tracker la foto del contenido VIGENTE de la nota. Se llama ANTES de cambiar titulo, cuerpo,
+    /// autor de la edicion o version, y se guarda en el mismo SaveChanges que el cambio.
+    /// </summary>
+    public static void GuardarVersionAnterior(IApplicationDbContext db, CerebroNota nota, string? reemplazadaPor, CerebroCambio cambio)
+        => db.CerebroNotaVersiones.Add(new CerebroNotaVersion
+        {
+            TenantId = nota.TenantId,
+            CerebroId = nota.CerebroId,
+            NotaId = nota.Id,
+            Version = nota.Version,
+            Titulo = nota.Titulo,
+            Cuerpo = nota.Cuerpo,
+            EscritaPorNombre = nota.ActualizadoPorNombre ?? nota.AutorNombre,
+            VigenteDesde = nota.UpdatedAt ?? nota.CreatedAt,
+            ReemplazadaPorNombre = reemplazadaPor,
+            Origen = cambio.Origen,
+            Motivo = Recortar(cambio.Motivo, 500)
+        });
 
     /// <summary>Enlaces derivados de la nota (sin autoenlace, tope por nota). Se agregan al change tracker.</summary>
     public static int AgregarEnlaces(IApplicationDbContext db, CerebroNota nota)

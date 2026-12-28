@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Visal.Application.Episodios;
+using Visal.Application.Tenancy;
 using Visal.Application.Urgencias;
 using Visal.Domain.Entities;
 using Visal.Domain.Enums;
@@ -19,9 +20,10 @@ public sealed class Ola6AServicioTests
 {
     private sealed record Montaje(Kit K, Sucursal Suc, Guid Unidad, List<Guid> Boxes, Guid Enfermera, Guid Medico, Guid Prot);
 
-    private static async Task<Montaje> MontarAsync(string? dbName = null, Guid? tenantId = null, IEnumerable<IUrgenciasEgresoListener>? listeners = null)
+    private static async Task<Montaje> MontarAsync(string? dbName = null, Guid? tenantId = null, IEnumerable<IUrgenciasEgresoListener>? listeners = null,
+        bool conAutorizaciones = false)
     {
-        var k = new Kit(tenantId ?? Kit.TenantA, dbName ?? Guid.NewGuid().ToString(), egresoListeners: listeners);
+        var k = new Kit(tenantId ?? Kit.TenantA, dbName ?? Guid.NewGuid().ToString(), egresoListeners: listeners, conAutorizaciones: conAutorizaciones);
         var s = k.Sucursal();
         var (u, b) = await k.UnidadAsync(s, boxes: 3);
         return new Montaje(k, s, u, b, k.Profesional("ENFERMERA").Id, k.Profesional("MEDICO URGENCIAS").Id, k.Protocolo(s.Id));
@@ -353,6 +355,54 @@ public sealed class Ola6AServicioTests
         Assert.Equal(doc, dto.Egreso!.AutorizacionMenorDocumentoId);
         Assert.Empty(dto.Egreso.Pendientes);
         Assert.Equal(1, m.K.Auditorias("urgencias.egreso_menor_autorizar", ep));
+    }
+
+    // ---------- IMP-152 (D29): codigo de segunda persona, configurable por sede ----------
+
+    [Fact]
+    public async Task IMP152_con_la_politica_el_egreso_del_menor_exige_el_codigo_de_otra_persona()
+    {
+        var m = await MontarAsync(conAutorizaciones: true);
+        await m.K.PoliticaAsync(m.Suc.Id, p => p with { EgresoMenorExigeCodigo = true });
+        var ep = await EnAtencionAsync(m, await LlegarAsync(m, menor: true));
+        var (_, doc) = Hc(m.K, PacienteDe(m.K, ep));
+        await AvisoAsync(m, ep, AvisoAutoridadMotivo.MenorSinAcompanante);
+        var cmd = Cmd(ep, EpisodioTipoEgreso.AltaMedica) with { AutorizacionMenorDocumentoId = doc };
+        Task<string> CodigoAsync(Guid quien, string operacion) => m.K.Autorizaciones!.GenerarAsync("Aval de prueba", "COORDINADOR", quien, operacion, true);
+        async Task<string> ErrorAsync(string? codigo) => (await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            CerrarAsync(m, cmd with { CodigoAutorizacionMenor = codigo }, permisoMenor: true))).Message;
+
+        Assert.Contains("codigo de autorizacion generado por otra persona", await ErrorAsync(null));
+        Assert.Contains("no encontrado", await ErrorAsync("NOEXISTE"));
+        Assert.Equal(AutorizacionTokenService.MsgMismoUsuario, await ErrorAsync(await CodigoAsync(Kit.UsuarioA, AutorizacionOperaciones.UrgenciasEgresoMenor)));
+        Assert.Equal(AutorizacionTokenService.MsgOtraOperacion, await ErrorAsync(await CodigoAsync(Kit.UsuarioB, AutorizacionOperaciones.UrgenciasOverrideTriaje)));
+        Assert.Equal(EpisodioEstado.InProgress, m.K.Episodio(ep).Estado);
+
+        var codigo = await CodigoAsync(Kit.UsuarioB, AutorizacionOperaciones.UrgenciasEgresoMenor);
+        var dto = await CerrarAsync(m, cmd with { CodigoAutorizacionMenor = codigo }, permisoMenor: true);
+
+        Assert.Equal(EpisodioEstado.Finished, dto.Episodio.Estado);
+        using var db = m.K.Nuevo();
+        var token = db.AutorizacionTokens.AsNoTracking().Single(t => t.Codigo == codigo);
+        Assert.Equal((AutorizacionTokenEstado.Usado, (Guid?)ep, (Guid?)Kit.UsuarioA), (token.Estado, token.OperacionRef, token.UsadoPorUserId));
+        var auditoria = NuevoValor(m.K, "urgencias.egreso_menor_autorizar", ep)!;
+        Assert.Contains(token.Id.ToString(), auditoria);
+        Assert.Contains(Kit.UsuarioB.ToString(), auditoria);
+        Assert.DoesNotContain(codigo, auditoria);
+    }
+
+    [Fact]
+    public async Task IMP152_con_la_politica_y_sin_el_servicio_de_codigos_no_se_cierra_y_la_fuga_no_pide_codigo()
+    {
+        var m = await MontarAsync();
+        await m.K.PoliticaAsync(m.Suc.Id, p => p with { EgresoMenorExigeCodigo = true });
+        var ep = await EnAtencionAsync(m, await LlegarAsync(m, menor: true));
+        var (_, doc) = Hc(m.K, PacienteDe(m.K, ep));
+        await AvisoAsync(m, ep, AvisoAutoridadMotivo.MenorSinAcompanante);
+
+        Assert.Contains("codigo de autorizacion", (await Assert.ThrowsAsync<InvalidOperationException>(() => CerrarAsync(m,
+            Cmd(ep, EpisodioTipoEgreso.AltaMedica) with { AutorizacionMenorDocumentoId = doc, CodigoAutorizacionMenor = "ABC123" }, permisoMenor: true))).Message);
+        Assert.Equal(EpisodioEstado.Finished, (await CerrarAsync(m, Cmd(ep, EpisodioTipoEgreso.Fuga))).Episodio.Estado);
     }
 
     [Fact]

@@ -207,6 +207,46 @@ public sealed class EgresoHospitalarioServiceTests
     }
 
     [Fact]
+    public async Task IMP152_con_la_politica_el_menor_sin_acudiente_exige_codigo_y_documento_firmado()
+    {
+        var h = await H.CrearAsync(p => (p.ExigirEpicrisisParaSalida, p.EgresoMenorExigeDocumento) = (false, true));
+        var ep = await h.IngresadoAsync("8113", "101A");
+        h.Editar(db => db.Pacientes.Single(p => p.Id == db.Episodios.Single(e => e.Id == ep).PacienteId).FechaNacimiento = new DateOnly(2015, 3, 1));
+        await h.Egresos.RegistrarAltaMedicaAsync(h.CmdAlta(ep), H.Todo);
+        Assert.True((await h.Egresos.GetAsync(ep, H.Todo)).ExigeDocumentoMenor);
+        var tokens = new AutorizacionTokenService(h.K.Factory, h.K.Tenant, new Visal.Application.Common.AuditWriter(h.K.Db), h.K.Clock);
+        var codigo = await tokens.GenerarAsync("Menor sin acudiente", "COORDINADOR", Guid.NewGuid(), AutorizacionOperaciones.HospitalizacionEgresoMenor, true);
+        var doc = h.Historia(ep, "CONSENTIMIENTO");
+
+        // Los dos motivos juntos; con uno solo falta el otro.
+        var nada = await ErrorAsync(() => h.Egresos.RegistrarSalidaFisicaAsync(Salida(ep), H.Todo));
+        Assert.Contains("acudiente identificado", nada);
+        Assert.Contains(EgresoValidator.MsgDocumentoMenor, nada);
+        Assert.Equal(EgresoValidator.MsgDocumentoMenor, await ErrorAsync(() => h.Egresos.RegistrarSalidaFisicaAsync(Salida(ep) with { CodigoAutorizacionMenor = codigo }, H.Todo)));
+        Assert.Contains("acudiente identificado", await ErrorAsync(() => h.Egresos.RegistrarSalidaFisicaAsync(Salida(ep) with { AutorizacionMenorDocumentoId = doc }, H.Todo)));
+        Assert.Contains("consentimiento cerrado", await ErrorAsync(() => h.Egresos.RegistrarSalidaFisicaAsync(
+            Salida(ep) with { CodigoAutorizacionMenor = codigo, AutorizacionMenorDocumentoId = Guid.NewGuid() }, H.Todo)));
+
+        var dto = await h.Egresos.RegistrarSalidaFisicaAsync(Salida(ep) with { CodigoAutorizacionMenor = codigo, AutorizacionMenorDocumentoId = doc }, H.Todo);
+
+        Assert.True(dto is { AutorizacionMenor: true, AutorizacionMenorDocumento: true });
+        Assert.Equal(doc, h.Leer(db => db.EgresosHospitalarios.Single(x => x.EpisodioId == ep).AutorizacionMenorDocumentoId));
+    }
+
+    [Fact]
+    public async Task IMP152_con_la_politica_el_menor_con_acudiente_sale_sin_codigo_ni_documento()
+    {
+        var h = await H.CrearAsync(p => (p.ExigirEpicrisisParaSalida, p.EgresoMenorExigeDocumento) = (false, true));
+        var ep = await h.IngresadoAsync("8114", "101A");
+        h.Editar(db => db.Pacientes.Single(p => p.Id == db.Episodios.Single(e => e.Id == ep).PacienteId).FechaNacimiento = new DateOnly(2015, 3, 1));
+        await h.Egresos.RegistrarAltaMedicaAsync(h.CmdAlta(ep), H.Todo);
+
+        var dto = await h.Egresos.RegistrarSalidaFisicaAsync(Salida(ep) with { AcudienteNombre = "ANA PEREZ", AcudienteDocumento = "123", AcudienteParentesco = "Madre" }, H.Todo);
+
+        Assert.True(dto is { AutorizacionMenor: false, AutorizacionMenorDocumento: false });
+    }
+
+    [Fact]
     public async Task El_menor_con_acudiente_identificado_sale_sin_codigo()
     {
         var h = await H.CrearAsync(p => p.ExigirEpicrisisParaSalida = false);

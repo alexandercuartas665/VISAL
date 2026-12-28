@@ -13,6 +13,8 @@ public static class AutorizacionOperaciones
 {
     public const string UrgenciasOverrideTriaje = "urgencias.override_triaje";
     public const string UrgenciasSaturacionNegra = "urgencias.saturacion_negra";
+    /// <summary>IMP-152 (D29): egreso de urgencias de un menor sin acompanante, si la sede lo exige.</summary>
+    public const string UrgenciasEgresoMenor = "urgencias.egreso_menor";
     /// <summary>Capa 9 (D29): un menor sale de hospitalizacion sin acudiente identificado.</summary>
     public const string HospitalizacionEgresoMenor = "hospitalizacion.egreso_menor";
 
@@ -20,6 +22,7 @@ public static class AutorizacionOperaciones
     [
         new(UrgenciasOverrideTriaje, "Urgencias - Cambio de nivel de triaje", "urgencias.autorizar_cambio_triaje"),
         new(UrgenciasSaturacionNegra, "Urgencias - Saturacion negra (Direccion Medica)", "urgencias.autorizar_saturacion_negra"),
+        new(UrgenciasEgresoMenor, "Urgencias - Egreso de menor sin acompanante", "urgencias.egreso_menor_autorizar"),
         new(HospitalizacionEgresoMenor, "Hospitalizacion - Egreso de menor sin acudiente", "hospitalizacion.egreso_menor_autorizar"),
     ];
 

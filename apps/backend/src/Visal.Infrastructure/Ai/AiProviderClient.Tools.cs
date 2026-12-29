@@ -56,6 +56,7 @@ public sealed partial class AiProviderClient
         for (var ronda = 0; ; ronda++)
         {
             var conHerramientas = ronda < rondas;
+            if (!conHerramientas && ronda > 0) { d.AppendNotice(AiToolCalling.AvisoCierre); }
             using var req = d.Request(conHerramientas);
             using var resp = await _http.SendAsync(req, ct);
             var raw = await resp.Content.ReadAsStringAsync(ct);
@@ -149,6 +150,9 @@ public sealed partial class AiProviderClient
         public abstract void AppendAssistant(ToolStep paso);
 
         public abstract void AppendResults(IReadOnlyList<ToolOutcome> resultados);
+
+        /// <summary>Texto del sistema despues de los resultados (cierre de la ultima llamada).</summary>
+        public abstract void AppendNotice(string texto);
     }
 
     private static JsonNode Schema(AiToolDef t)
@@ -274,6 +278,8 @@ public sealed partial class AiProviderClient
                 });
             }
         }
+
+        public override void AppendNotice(string texto) => _messages.Add(new JsonObject { ["role"] = "user", ["content"] = texto });
     }
 
     // ---------------------------------------------------------------------------------------------- Claude
@@ -364,6 +370,10 @@ public sealed partial class AiProviderClient
             }
             _messages.Add(new JsonObject { ["role"] = "user", ["content"] = bloques });
         }
+
+        // En el mismo turno user de los resultados: el texto va despues de los tool_result.
+        public override void AppendNotice(string texto)
+            => _messages[^1]!["content"]!.AsArray().Add(new JsonObject { ["type"] = "text", ["text"] = texto });
     }
 
     // ---------------------------------------------------------------------------------------------- Gemini
@@ -457,6 +467,9 @@ public sealed partial class AiProviderClient
             }
             _contents.Add(new JsonObject { ["role"] = "user", ["parts"] = parts });
         }
+
+        public override void AppendNotice(string texto)
+            => _contents.Add(new JsonObject { ["role"] = "user", ["parts"] = new JsonArray(new JsonObject { ["text"] = texto }) });
 
         /// <summary>Si el resultado es JSON se envia como objeto (Gemini lo lee mejor); si no, como texto.</summary>
         private static JsonNode? ComoNodo(string contenido)

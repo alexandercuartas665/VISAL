@@ -120,6 +120,36 @@ public sealed class CerebrosUiTests(SuperAdminFactory fx) : IClassFixture<SuperA
         Assert.Equal(HttpStatusCode.Forbidden, sinPermiso.StatusCode);
     }
 
+    [Fact]
+    public async Task Mapa_por_partes_con_permiso_y_aislado_por_entidad()
+    {
+        var s = await SembrarAsync();
+        var (otroTenant, otraSuc) = await fx.NuevoTenantAsync();
+        var url = CerebroEndpoints.UrlMapa(s.Cerebro.Slug);
+
+        var r = await fx.Cliente(s.TenantId, s.Suc, "cerebros").GetAsync(url);
+        var sinPermiso = await fx.Cliente(s.TenantId, s.Suc, "pacientes").GetAsync(url);
+        var otraEntidad = await fx.Cliente(otroTenant, otraSuc, "cerebros").GetAsync(url);
+        var pedido = new HttpRequestMessage(HttpMethod.Get, url);
+        pedido.Headers.TryAddWithoutValidation("Accept-Encoding", "gzip");
+        var comprimido = await fx.Cliente(s.TenantId, s.Suc, "cerebros").SendAsync(pedido);
+
+        Assert.Equal(HttpStatusCode.OK, r.StatusCode);
+        Assert.Equal("application/x-ndjson", r.Content.Headers.ContentType?.MediaType);
+        var texto = await r.Content.ReadAsStringAsync();
+        var lineas = texto.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Contains("\"t\":\"meta\"", lineas[0], StringComparison.Ordinal);
+        Assert.Contains("Inicio", texto, StringComparison.Ordinal);
+        Assert.DoesNotContain("Hola", texto, StringComparison.Ordinal); // el cuerpo de las notas no viaja
+        Assert.Equal("{\"t\":\"fin\"}", lineas[^1]);
+        Assert.Equal(HttpStatusCode.Forbidden, sinPermiso.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, otraEntidad.StatusCode);
+
+        Assert.Equal("gzip", Assert.Single(comprimido.Content.Headers.ContentEncoding));
+        await using var gz = new System.IO.Compression.GZipStream(await comprimido.Content.ReadAsStreamAsync(), System.IO.Compression.CompressionMode.Decompress);
+        Assert.Equal(texto, await new StreamReader(gz).ReadToEndAsync());
+    }
+
     [Theory]
     [InlineData("<script>alert(1)</script>")]
     [InlineData("<img src=x onerror=alert(1)>")]

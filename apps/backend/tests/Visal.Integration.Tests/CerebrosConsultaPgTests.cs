@@ -118,6 +118,43 @@ public sealed class CerebrosConsultaPgTests(CerebrosPgFixture fx) : IClassFixtur
     }
 
     [Fact]
+    public async Task Buscar_dentro_de_una_norma_recorre_todas_sus_partes()
+    {
+        var agente = await AgenteAsync(_tenantA, "Partes");
+        var cerebro = await CerebroAsync(_tenantA, "Partes", ("Norma 3100", "Indice de la norma."),
+            ("Norma 3100 - parte 01 de 02", "Reglas generales."), ("Norma 3100 - parte 02 de 02", "15.4. La encriptacion de la informacion."),
+            ("Norma 31000 - parte 01 de 01", "Otra encriptacion."));
+        await VincularAsync(_tenantA, agente, (cerebro, AiAgentCerebroModos.Herramientas, 6000));
+        var svc = Consulta(_tenantA);
+
+        Assert.Equal(new[] { "Norma 3100 - parte 01 de 02", "Norma 3100 - parte 02 de 02" },
+            (await svc.PartesAsync(agente, cerebro.Slug, "norma 3100")).Select(p => p.Titulo));
+        Assert.Empty(await svc.PartesAsync(await AgenteAsync(_tenantA, "Sin vinculo"), cerebro.Slug, "Norma 3100"));
+        var json = await CerebroHerramientasIa.EjecutarAsync(svc, agente, CerebroHerramientasIa.ToolVer,
+            $$"""{"cerebro":"{{cerebro.Slug}}","titulo":"Norma 3100","buscar":"encriptacion"}""");
+        Assert.Contains("15.4. La encriptacion", json);
+        Assert.Contains("\"titulo\":\"Norma 3100 - parte 02 de 02\"", json);
+        Assert.DoesNotContain("Otra encriptacion", json);
+        Assert.DoesNotContain("Reglas generales", json);
+        Assert.Contains("Ningun pasaje", await CerebroHerramientasIa.EjecutarAsync(svc, agente, CerebroHerramientasIa.ToolVer,
+            $$"""{"cerebro":"{{cerebro.Slug}}","titulo":"Norma 3100","buscar":"telemedicina"}"""));
+    }
+
+    [Fact]
+    public async Task Una_nota_larga_no_se_queda_con_todo_el_cupo()
+    {
+        var agente = await AgenteAsync(_tenantA, "Reparto");
+        var larga = "Sondas sondas sondas.\n" + string.Join("\n", Enumerable.Range(1, 2000).Select(i => $"Linea {i:D4} de una norma muy larga."));
+        var cerebro = await CerebroAsync(_tenantA, "Reparto", ("Sondas larga", larga), ("Cuidado B", "Las sondas se cambian."), ("Cuidado C", "Las sondas se revisan."));
+        await VincularAsync(_tenantA, agente, (cerebro, AiAgentCerebroModos.Contexto, 9000));
+
+        var ctx = await Consulta(_tenantA).BuscarRelevantesAsync(agente, "sondas");
+
+        Assert.Equal(new[] { "Sondas larga", "Cuidado B", "Cuidado C" }, ctx.Notas.Select(n => n.Titulo));
+        Assert.True(ctx.Notas[0].Recortada && ctx.Notas[0].TokensEstimados <= 3000, $"{ctx.Notas[0].TokensEstimados}");
+    }
+
+    [Fact]
     public async Task Las_derogadas_llegan_marcadas_y_despues_de_las_vigentes()
     {
         var agente = await AgenteAsync(_tenantA, "Normas");

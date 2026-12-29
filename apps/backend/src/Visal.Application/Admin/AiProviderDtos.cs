@@ -58,8 +58,8 @@ public static class AiProviderCatalog
             new[] { "gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.0-flash" }, "https://generativelanguage.googleapis.com"),
         AiProvider.ChatGpt => new("OpenAI ChatGPT", "gpt-4o",
             new[] { "gpt-4o", "gpt-4o-mini", "o3", "o3-mini" }, "https://api.openai.com/v1"),
-        AiProvider.DeepSeek => new("DeepSeek", "deepseek-chat",
-            new[] { "deepseek-chat", "deepseek-reasoner" }, "https://api.deepseek.com"),
+        AiProvider.DeepSeek => new("DeepSeek", "deepseek-flash",
+            new[] { "deepseek-flash", "deepseek-v4-pro" }, "https://api.deepseek.com"),
         _ => new(p.ToString(), "", Array.Empty<string>(), null)
     };
 }

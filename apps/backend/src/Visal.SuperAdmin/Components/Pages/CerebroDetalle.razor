@@ -13,8 +13,9 @@
 @inject NavigationManager Nav
 
 @* Pagina de un CEREBRO (portado de ECOREX CerebroPage + MaquetaCerebro, sin maquetas/pantallas/tarjetas/chat):
-   lista de notas con busqueda, editor markdown con vista previa ([[enlaces]] clicables, #etiquetas, adjuntos
-   embebidos servidos por /cerebros/{slug}/adjuntos/{id}), backlinks, grafo local y completo (cerebro.js, sin
+   abre en el MAPA (cerebro-mapa.js, datos por partes desde /cerebros/{slug}/mapa); un clic lee la nota al lado. La vista
+   NOTAS trae la lista con busqueda, editor markdown con vista previa ([[enlaces]] clicables, #etiquetas, adjuntos
+   embebidos servidos por /cerebros/{slug}/adjuntos/{id}), backlinks, grafo local (cerebro.js, sin
    dependencias), adjuntos, papelera e importar/exportar vault de Obsidian. Solo lectura si el cerebro esta bloqueado
    (sembrado por la plataforma) o el usuario no tiene "cerebros.editar" (el servicio lo exige igual).
    Sin DbContext en el componente: solo los servicios. Solo ASCII. *@
@@ -46,6 +47,10 @@ else
                 <span class="ce-name">@_cerebro.Nombre</span>
                 <small>@(_cerebro.CategoriaNombre ?? "Sin categoria")@(string.IsNullOrWhiteSpace(_cerebro.Descripcion) ? "" : " - " + _cerebro.Descripcion)</small>
             </div>
+            <div class="ce-seg ce-vista" role="group" aria-label="Vista del cerebro">
+                <button class="@(_enMapa ? "on" : null)" aria-pressed="@(_enMapa ? "true" : "false")" @onclick="VerMapa">Mapa</button>
+                <button class="@(!_enMapa ? "on" : null)" aria-pressed="@(!_enMapa ? "true" : "false")" @onclick="VerNotas">Notas</button>
+            </div>
             @if (SoloLectura)
             {
                 <span class="ce-locked" title="@(_cerebro.Bloqueado ? "Cerebro de la plataforma: lo actualiza la plataforma al publicar. Duplicalo como propio para editar una copia." : "Tu rol no tiene el permiso de editar cerebros (cerebros.editar)")">@(_cerebro.Bloqueado ? "Cerebro de la plataforma - solo lectura" : "Solo lectura")</span>
@@ -56,6 +61,43 @@ else
             }
         </header>
 
+        @* El mapa se conserva al pasar a Notas (oculto y en pausa): volver es inmediato. Lo de adentro lo pinta el JS. *@
+        <div class="ce-shell ce-mapa" style="@(_enMapa ? null : "display:none")">
+            <div class="cm-root" id="@_idMapa"></div>
+            @if (_enMapa && _actual is not null)
+            {
+                <aside class="cm-panel">
+                    <div class="cm-panel-head">
+                        <div>
+                            <h3>@_actual.Titulo</h3>
+                            <small>@(_actual.Carpeta ?? "Sin carpeta")</small>
+                            @if (_actual.Derogada)
+                            {
+                                <span class="ce-old">Derogada: no vigente</span>
+                            }
+                        </div>
+                        <button class="modal-close" title="Cerrar la nota" aria-label="Cerrar la nota" @onclick="CerrarNotaMapaAsync">&times;</button>
+                    </div>
+                    <div class="ce-preview" @ref="_panelRef">
+                        @if (string.IsNullOrWhiteSpace(_borradorCuerpo))
+                        {
+                            <div class="ce-muted">Nota vacia.</div>
+                        }
+                        else
+                        {
+                            @((MarkupString)VistaPrevia)
+                        }
+                    </div>
+                    <div class="cm-panel-foot">
+                        <span>@_actual.Referencias.Count notas la enlazan</span>
+                        <button class="btn btn-sm btn-primary" @onclick="VerNotas">@(SoloLectura ? "Abrir en Notas" : "Editar en Notas")</button>
+                    </div>
+                </aside>
+            }
+        </div>
+
+        @if (!_enMapa)
+        {
         <div class="ce-shell">
             <aside class="ce-list">
                 <div class="ce-list-head">
@@ -72,7 +114,7 @@ else
                         }
                     </div>
                     <div class="ce-list-actions">
-                        <button class="btn btn-sm btn-outline-secondary" title="Grafo completo del cerebro" @onclick="AbrirGrafoAsync">Grafo</button>
+                        <button class="btn btn-sm btn-outline-secondary" title="Volver al mapa del cerebro" @onclick="VerMapa">Mapa</button>
                         <button class="btn btn-sm btn-outline-secondary" title="Adjuntos del cerebro (imagenes y PDF)" @onclick="AbrirAdjuntosAsync">Adjuntos</button>
                     </div>
                     <div class="ce-list-actions">
@@ -329,39 +371,7 @@ else
                 </div>
             </aside>
         </div>
-    </div>
-}
-
-@if (_mostrarGrafo)
-{
-    <div class="modal-overlay">
-        <div class="modal-dialog ce-modal-graph">
-            <div class="modal-head">
-                <h3>Grafo de @_cerebro?.Nombre</h3>
-                <input class="form-control form-control-sm ce-graph-search" placeholder="Buscar una nota en el grafo" @bind="_buscaGrafo" @bind:event="oninput" @bind:after="AlBuscarEnGrafo" />
-                @if (_hallados is { } h)
-                {
-                    <span class="ce-count">@(h == 1 ? "1 coincidencia" : $"{h} coincidencias")</span>
-                }
-                <div class="ce-filters">
-                    <label><input type="checkbox" @bind="_verSueltas" @bind:after="PintarGrafoCompletoAsync" /> Notas sueltas</label>
-                    <button class="btn btn-sm btn-outline-secondary" title="Volver a ver todo el grafo" @onclick="EncuadrarGrafoAsync">Ver todo</button>
-                    <span class="ce-count">@(_grafo?.Nodos.Count ?? 0) nodos &middot; @(_grafo?.Aristas.Count ?? 0) enlaces</span>
-                </div>
-                <button class="modal-close" @onclick="CerrarGrafoAsync">&times;</button>
-            </div>
-            <div class="ce-full-graph" id="@_idGrafoCompleto"></div>
-            <div class="ce-legend">
-                @foreach (var g in Leyenda())
-                {
-                    <button class="@(_gruposOcultos.Contains(g.Clave) ? "off" : null)" aria-pressed="@(_gruposOcultos.Contains(g.Clave) ? "false" : "true")"
-                            title="Mostrar u ocultar" @onclick="() => AlternarGrupoAsync(g.Clave)">
-                        <i style="@(g.Hueco ? "border:1.5px solid " + g.Color : "background:" + g.Color)"></i>@g.Nombre <small>@g.Total</small>
-                    </button>
-                }
-            </div>
-            <div class="ce-modal-note">El color es la carpeta. Rueda para acercar (los nombres aparecen al acercarte), arrastra el fondo para mover, pasa el puntero por un punto para ver sus conexiones. Clic en una nota la abre.</div>
-        </div>
+        }
     </div>
 }
 
@@ -700,13 +710,6 @@ else
 .ce-place { display:flex; align-items:center; gap:8px; padding:6px 16px; border-bottom:1px solid var(--border); font-size:12px; color:var(--muted-foreground); flex-wrap:wrap; }
 .ce-place-btn { border:0; background:none; padding:0; font-size:12px; font-weight:600; color:var(--primary); cursor:pointer; text-align:left; }
 .ce-place-btn:hover { text-decoration:underline; }
-.ce-graph-search { width:240px; }
-.ce-legend { display:flex; flex-wrap:wrap; gap:4px; padding:8px 18px 0; background:var(--card); }
-.ce-legend button { display:inline-flex; align-items:center; gap:6px; border:0; background:none; border-radius:999px; padding:3px 9px; font-size:12px; color:var(--foreground); cursor:pointer; }
-.ce-legend button:hover { background:var(--muted); }
-.ce-legend button.off { opacity:.45; text-decoration:line-through; }
-.ce-legend i { width:10px; height:10px; border-radius:50%; box-sizing:border-box; }
-.ce-legend small { color:var(--muted-foreground); }
 .ce-muted { color:var(--muted-foreground); font-size:13px; padding:10px 6px; }
 .ce-muted.sm { font-size:11.5px; padding:2px 0; }
 .ce-center { flex:1; min-width:0; display:flex; flex-direction:column; min-height:0; }
@@ -776,12 +779,54 @@ else
 .ce-tags { display:flex; flex-wrap:wrap; gap:4px; margin-top:6px; }
 .ce-chip { border:0; background:#dcfce7; color:#15803d; border-radius:999px; padding:1px 8px; font-size:11.5px; cursor:pointer; }
 .ce-local-graph { flex:1; min-height:200px; border:1px solid var(--border); border-radius:8px; background:#14161d; overflow:hidden; }
-.ce-modal-graph { max-width:1700px !important; width:96vw; height:92vh; display:flex; flex-direction:column; overflow:hidden !important; }
-.ce-modal-graph .modal-head { gap:12px; flex-wrap:wrap; }
-.ce-filters { display:flex; gap:14px; align-items:center; font-size:12.5px; flex:1; flex-wrap:wrap; }
-.ce-filters label { display:flex; gap:5px; align-items:center; cursor:pointer; }
-.ce-full-graph { flex:1; min-height:0; background:#14161d; }
-.ce-modal-note { padding:8px 22px; border-top:1px solid var(--border); font-size:11.5px; color:var(--muted-foreground); }
+.ce-vista button { padding:6px 16px; font-size:13px; }
+.ce-mapa { position:relative; background:#0b0b1a; border-color:#23223d; }
+.cm-root { position:relative; flex:1; min-width:0; overflow:hidden; color:#dfe3f3; }
+.cm-stage, .cm-canvas, .cm-over { position:absolute; inset:0; width:100%; height:100%; }
+.cm-canvas { cursor:grab; touch-action:none; }
+.cm-over { pointer-events:none; }
+.cm-find { position:absolute; left:14px; top:14px; width:min(300px, calc(100% - 28px)); }
+.cm-input { width:100%; box-sizing:border-box; padding:8px 12px; border-radius:9px; border:1px solid rgba(190,196,240,.22); background:rgba(20,20,42,.78); color:#eef0fb; font-size:13.5px; outline:none; }
+.cm-input::placeholder { color:#9aa1bf; }
+.cm-input:focus { border-color:#a78bfa; box-shadow:0 0 0 3px rgba(167,139,250,.22); }
+.cm-hits { margin-top:6px; padding:5px; border-radius:9px; background:rgba(20,20,42,.94); border:1px solid rgba(190,196,240,.18); }
+.cm-hits button { display:flex; align-items:center; gap:8px; width:100%; padding:6px 8px; border:0; border-radius:6px; background:none; color:#dfe3f3; font-size:13px; text-align:left; cursor:pointer; }
+.cm-hits button:hover, .cm-hits button:focus-visible { background:rgba(167,139,250,.2); outline:none; }
+.cm-hits span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.cm-hits i { flex:0 0 8px; height:8px; border-radius:50%; }
+.cm-hits small { display:block; padding:5px 8px 3px; color:#9aa1bf; }
+.cm-count { margin-top:8px; padding-left:2px; font-size:12px; color:#aab0cc; font-variant-numeric:tabular-nums; text-shadow:0 1px 4px #0b0b1a; }
+.cm-tools { position:absolute; right:14px; top:14px; display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end; max-width:calc(100% - 340px); }
+.cm-btn { padding:7px 12px; border-radius:9px; border:1px solid rgba(190,196,240,.2); background:rgba(20,20,42,.78); color:#dfe3f3; font-size:12.5px; cursor:pointer; white-space:nowrap; }
+.cm-btn:hover { background:rgba(60,54,110,.9); color:#fff; }
+.cm-btn:focus-visible, .cm-legend button:focus-visible { outline:2px solid #a78bfa; outline-offset:1px; }
+.cm-legend { position:absolute; left:14px; bottom:14px; display:flex; flex-direction:column; align-items:flex-start; gap:1px; max-height:46%; max-width:min(320px, calc(100% - 28px)); overflow-y:auto; scrollbar-width:thin; scrollbar-color:#3b3963 transparent; }
+.cm-legend button { display:flex; align-items:center; gap:9px; max-width:100%; padding:4px 10px 4px 6px; border:0; border-radius:7px; background:none; color:#dfe3f3; font-size:12.5px; text-align:left; cursor:pointer; text-shadow:0 1px 4px #0b0b1a; }
+.cm-legend button:hover { background:rgba(60,54,110,.55); }
+.cm-legend button.off { opacity:.45; }
+.cm-legend i { flex:0 0 11px; height:11px; border-radius:50%; box-sizing:border-box; }
+.cm-legend span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.cm-legend small { color:#9aa1bf; font-variant-numeric:tabular-nums; }
+.cm-tip { position:absolute; left:0; top:0; max-width:320px; padding:9px 12px; border-radius:9px; background:rgba(22,21,46,.96); border:1px solid rgba(190,196,240,.2); pointer-events:none; display:flex; flex-direction:column; gap:2px; font-size:12px; color:#aab0cc; box-shadow:0 8px 24px rgba(0,0,0,.35); }
+.cm-tip b { color:#fff; font-size:13px; line-height:1.35; }
+.cm-bar { position:absolute; right:16px; bottom:16px; width:230px; display:flex; flex-direction:column; gap:6px; align-items:flex-end; transition:opacity .5s; }
+.cm-bar.done { opacity:0; pointer-events:none; }
+.cm-track { width:100%; height:3px; border-radius:3px; background:rgba(190,196,240,.16); overflow:hidden; }
+.cm-track i { display:block; height:100%; background:#a78bfa; transform:scaleX(0); transform-origin:left; transition:transform .25s; }
+.cm-bar-text { font-size:12px; color:#c3c8e0; font-variant-numeric:tabular-nums; }
+.cm-bar.error .cm-track { display:none; }
+.cm-empty { position:absolute; left:50%; top:50%; transform:translate(-50%, -50%); max-width:380px; text-align:center; font-size:14px; line-height:1.5; }
+.cm-panel { width:430px; flex:0 0 430px; min-height:0; display:flex; flex-direction:column; background:var(--card); color:var(--foreground); border-left:1px solid #23223d; }
+.cm-panel-head { display:flex; align-items:flex-start; justify-content:space-between; gap:10px; padding:14px 18px 10px; border-bottom:1px solid var(--border); }
+.cm-panel-head h3 { margin:0 0 2px; font-size:16.5px; font-weight:700; line-height:1.3; overflow-wrap:anywhere; }
+.cm-panel-head small { display:block; color:var(--muted-foreground); font-size:12px; }
+.cm-panel-foot { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:10px 18px; border-top:1px solid var(--border); font-size:12px; color:var(--muted-foreground); }
+@@media (max-width: 900px) {
+  .cm-panel { position:absolute; left:0; right:0; bottom:0; width:auto; height:58%; z-index:2; border-left:0; border-top:1px solid #23223d; }
+  .cm-tools { top:auto; bottom:14px; right:14px; max-width:46%; }
+  .cm-legend { max-width:48%; max-height:34%; }
+}
+@@media (prefers-reduced-motion: reduce) { .cm-bar, .cm-track i { transition:none; } }
 .ce-trash-row { display:flex; align-items:flex-start; gap:10px; padding:9px 0; border-bottom:1px solid var(--border); }
 .ce-trash-main { flex:1; min-width:0; }
 .ce-trash-title { font-weight:600; font-size:13.5px; }
@@ -818,7 +863,7 @@ else
     private const string ColorPorDefecto = "#7c3aed";
 
     private readonly string _idGrafoLocal = "ce-local-" + Guid.NewGuid().ToString("N")[..8];
-    private readonly string _idGrafoCompleto = "ce-full-" + Guid.NewGuid().ToString("N")[..8];
+    private readonly string _idMapa = "ce-mapa-" + Guid.NewGuid().ToString("N")[..8];
 
     private CerebroActor? _actor;
     private Guid? _sucursal;
@@ -846,12 +891,13 @@ else
 
     private CerebroGrafoDto? _grafo;
     private bool _grafoLocalPendiente;
-    private bool _mostrarGrafo;
-    private bool _grafoCompletoPendiente;
-    private readonly HashSet<string> _gruposOcultos = new(StringComparer.OrdinalIgnoreCase);
-    private string _buscaGrafo = string.Empty;
-    private int? _hallados;
-    private bool _verSueltas = true;
+
+    // Mapa (vista principal). _mapaPendiente: hay que (volver a) cargarlo la proxima vez que se vea.
+    private bool _enMapa = true;
+    private bool _mapaPendiente;
+    private bool _mapaEnfocar;
+    private bool _notasPendientes;
+    private ElementReference _panelRef;
 
     // Arbol de carpetas (IMP-155). Una carpeta existe mientras tenga notas; las recien creadas viven aqui hasta entonces.
     private enum ModalCarpeta { Ninguno, Nueva, Editar, Mover }
@@ -969,12 +1015,9 @@ else
             try
             {
                 _cerebro = await EjecutarAsync(() => CerebroSvc.ObtenerAsync(Slug));
-                if (_cerebro is not null)
-                {
-                    await RecargarListaAsync();
-                    await CargarGrafoAsync();
-                    if (!string.IsNullOrWhiteSpace(Nota)) { await AbrirNotaPorTituloAsync(Nota); }
-                }
+                // Primero se ve el mapa; la lista y el grafo local se cargan despues de pintar (OnAfterRenderAsync).
+                _mapaPendiente = _notasPendientes = _cargandoLista = _cerebro is not null;
+                _enMapa = string.IsNullOrWhiteSpace(Nota);
             }
             catch (Exception ex)
             {
@@ -995,7 +1038,6 @@ else
         _todas = new();
         _abiertas.Clear();
         _vacias.Clear();
-        _gruposOcultos.Clear();
         _borradorCarpeta = null;
         _modalCarpeta = ModalCarpeta.Ninguno;
         ArmarArbol();
@@ -1007,7 +1049,6 @@ else
         _error = null;
         _conflicto = false;
         _grafo = null;
-        _mostrarGrafo = false;
         _mostrarPapelera = false;
         _mostrarHistorial = false;
         _mostrarAdjuntos = false;
@@ -1019,6 +1060,32 @@ else
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (_self is null || _cerebro is null) { return; }
+        if (_enMapa && _mapaPendiente)
+        {
+            _mapaPendiente = _mapaEnfocar = false;
+            try { await JS.InvokeVoidAsync("visalCerebroMapa.abrir", _idMapa, CerebroEndpoints.UrlMapa(_cerebro.Slug), _self, new { focus = _actual?.Id.ToString() }); }
+            catch (JSException) { }
+        }
+        if (_enMapa && _mapaEnfocar)
+        {
+            _mapaEnfocar = false;
+            try { await JS.InvokeVoidAsync("visalCerebroMapa.seleccionar", _idMapa, _actual?.Id.ToString()); } catch (JSException) { }
+        }
+        if (_notasPendientes)
+        {
+            _notasPendientes = false;
+            await CargarNotasAsync();
+            StateHasChanged();
+            return;
+        }
+        if (_enMapa)
+        {
+            if (_actual is not null)
+            {
+                try { await JS.InvokeVoidAsync("visalCerebro.bindPreview", _panelRef, _self); } catch (JSException) { }
+            }
+            return;
+        }
         if (_editandoNota && _editorPendiente)
         {
             _editorPendiente = false;
@@ -1049,11 +1116,52 @@ else
             _grafoLocalPendiente = false;
             await PintarGrafoLocalAsync();
         }
-        if (_mostrarGrafo && _grafoCompletoPendiente)
+    }
+
+    /// <summary>Lista, adjuntos y grafo local, despues del primer pintado. Un fallo aqui no tumba el mapa.</summary>
+    private async Task CargarNotasAsync()
+    {
+        var mapaPendiente = _mapaPendiente;
+        try
         {
-            _grafoCompletoPendiente = false;
-            await PintarGrafoCompletoAsync();
+            await RecargarListaAsync();
+            await CargarGrafoAsync();
+            _mapaPendiente = mapaPendiente; // nada cambio: si el mapa ya se pidio, no se repite
+            if (!string.IsNullOrWhiteSpace(Nota) && _actual is null) { await AbrirNotaPorTituloAsync(Nota); }
         }
+        catch (Exception ex)
+        {
+            _cargandoLista = false;
+            Toast(UiError.Tecnico("CBR", 920, ex));
+        }
+    }
+
+    private void VerMapa()
+    {
+        if (_enMapa) { return; }
+        _enMapa = true;
+        _mapaEnfocar = true;
+    }
+
+    private void VerNotas()
+    {
+        if (!_enMapa) { return; }
+        _enMapa = false;
+        // El editor, la vista previa y el grafo local se vuelven a crear: hay que enlazarlos otra vez.
+        _editorPendiente = _editandoNota;
+        _previewPendiente = !_editandoNota;
+        _grafoLocalPendiente = true;
+    }
+
+    private async Task CerrarNotaMapaAsync()
+    {
+        if (!await ConfirmarDescarteAsync()) { return; }
+        _actual = null;
+        _esNueva = false;
+        _borradorTitulo = string.Empty;
+        _borradorCuerpo = string.Empty;
+        _editandoNota = false;
+        _mapaEnfocar = true;
     }
 
     // ------------------------------------------------------------------ JS -> .NET
@@ -1068,6 +1176,7 @@ else
                 await AbrirNotaPorTituloAsync(key);
                 break;
             case CerebroEnlaceTipos.Etiqueta:
+                VerNotas();
                 await BuscarEtiquetaAsync(key);
                 break;
         }
@@ -1079,17 +1188,16 @@ else
     {
         if (kind == CerebroEnlaceTipos.Nota && Guid.TryParse(noteId, out var id))
         {
-            await CerrarGrafoAsync();
+            // En el mapa la nota se lee al lado; desde el grafo local se abre en la misma vista.
             await AbrirNotaAsync(id);
         }
         else if (kind == "missing")
         {
-            await CerrarGrafoAsync();
-            if (!SoloLectura && await ConfirmarDescarteAsync()) { IniciarNueva(label, string.Empty); }
+            if (!SoloLectura && await ConfirmarDescarteAsync()) { VerNotas(); IniciarNueva(label, string.Empty); }
         }
         else if (kind == CerebroEnlaceTipos.Etiqueta)
         {
-            await CerrarGrafoAsync();
+            VerNotas();
             await BuscarEtiquetaAsync(key);
         }
         await InvokeAsync(StateHasChanged);
@@ -1187,7 +1295,7 @@ else
         var nota = await EjecutarAsync(() => NotasSvc.ObtenerNotaAsync(Slug, null, titulo));
         if (nota is not null) { MostrarNota(nota); }
         else if (SoloLectura) { Toast($"La nota '{titulo}' no existe en este cerebro."); }
-        else if (CerebroEnlaces.LimpiarTitulo(titulo).Titulo is { } limpio) { IniciarNueva(limpio, string.Empty); }
+        else if (CerebroEnlaces.LimpiarTitulo(titulo).Titulo is { } limpio) { VerNotas(); IniciarNueva(limpio, string.Empty); }
     }
 
     private async Task AlClicEnlaceLateralAsync(CerebroNotaEnlaceDto enlace)
@@ -1211,6 +1319,7 @@ else
         _editorPendiente = _editandoNota;
         _previewPendiente = !_editandoNota;
         _grafoLocalPendiente = true;
+        _mapaEnfocar = true;
     }
 
     private void IniciarNueva(string titulo, string cuerpo, string? carpeta = null)
@@ -1356,7 +1465,7 @@ else
 
     private void ArmarArbol()
     {
-        _colores = CalcularColores();
+        _colores = CerebroMapa.Colores(_todas.Select(n => (n.Carpeta, n.Derogada)));
         _rutas = CerebroCarpetas.Rutas(_todas.Select(n => n.Carpeta), _vacias);
         _filas = _rutas.Count == 0 ? new() : CerebroCarpetas.Filas(_todas, _abiertas, _vacias).ToList();
     }
@@ -1850,105 +1959,10 @@ else
     {
         _grafo = await EjecutarAsync(() => NotasSvc.ObtenerGrafoAsync(Slug));
         _grafoLocalPendiente = true;
-        _grafoCompletoPendiente = _mostrarGrafo;
+        _mapaPendiente = true; // algo cambio: el mapa se vuelve a cargar al verlo
     }
 
-    private async Task AbrirGrafoAsync()
-    {
-        try { await CargarGrafoAsync(); }
-        catch (Exception ex) { Toast(UiError.Tecnico("CBR", 932, ex)); return; }
-        _mostrarGrafo = true;
-        _grafoCompletoPendiente = true;
-    }
-
-    private async Task CerrarGrafoAsync()
-    {
-        _mostrarGrafo = false;
-        _buscaGrafo = string.Empty;
-        _hallados = null;
-        await JsDisponerAsync(_idGrafoCompleto);
-    }
-
-    private async Task PintarGrafoCompletoAsync()
-    {
-        if (_grafo is null || _self is null || !_mostrarGrafo) { return; }
-        var nodos = _grafo.Nodos.Where(n => !_gruposOcultos.Contains(GrupoDe(n))).ToList();
-        var ids = nodos.Select(n => n.Id).ToHashSet(StringComparer.Ordinal);
-        var aristas = _grafo.Aristas.Where(e => ids.Contains(e.Origen) && ids.Contains(e.Destino)).ToList();
-        if (!_verSueltas)
-        {
-            var conectados = aristas.SelectMany(e => new[] { e.Origen, e.Destino }).ToHashSet(StringComparer.Ordinal);
-            nodos = nodos.Where(n => conectados.Contains(n.Id)).ToList();
-        }
-        await PintarGrafoAsync(_idGrafoCompleto, nodos, aristas, false, NodoActual);
-    }
-
-    // Grupos de la leyenda que no son una carpeta ('|' no se admite en el nombre de una carpeta).
-    private const string GrupoDerogadas = "|derogadas";
-    private const string GrupoEtiquetas = "|etiquetas";
-    private const string GrupoPendientes = "|pendientes";
-    private const string ColorNeutro = "#aab2c5";
-
-    /// <summary>Colores por carpeta principal, en orden fijo (validados para fondo oscuro). De la novena en adelante: neutro.</summary>
-    private static readonly string[] ColoresCarpeta = { "#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#008300", "#9085e9", "#e66767" };
-
-    private sealed record GrupoLeyenda(string Clave, string Nombre, string Color, int Total, bool Hueco = false);
-
-    private static string GrupoDe(CerebroNodoDto n)
-        => n.Tipo == "missing" ? GrupoPendientes
-            : n.Tipo == CerebroEnlaceTipos.Etiqueta ? GrupoEtiquetas
-            : n.Derogada ? GrupoDerogadas : Principal(n.Carpeta);
-
-    private static string Principal(string? carpeta) => (carpeta ?? string.Empty).Split('/')[0];
-
-    /// <summary>Color de cada carpeta principal con notas vigentes: por orden alfabetico, para que no dependa de los filtros.</summary>
-    private Dictionary<string, string> CalcularColores()
-    {
-        var principales = _todas.Where(n => n.Carpeta is not null && !n.Derogada).Select(n => Principal(n.Carpeta))
-            .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(c => c, StringComparer.OrdinalIgnoreCase).ToList();
-        return principales.Select((c, i) => (c, Color: i < ColoresCarpeta.Length ? ColoresCarpeta[i] : ColorNeutro))
-            .ToDictionary(x => x.c, x => x.Color, StringComparer.OrdinalIgnoreCase);
-    }
-
-    private string ColorDeCarpeta(string ruta) => _colores.GetValueOrDefault(Principal(ruta), "#5d6475");
-
-    private List<GrupoLeyenda> Leyenda()
-    {
-        if (_grafo is null) { return new(); }
-        return _grafo.Nodos.GroupBy(GrupoDe, StringComparer.OrdinalIgnoreCase)
-            .Select(g => g.Key switch
-            {
-                GrupoDerogadas => (2, new GrupoLeyenda(g.Key, "Derogadas", "#5d6475", g.Count())),
-                GrupoEtiquetas => (3, new GrupoLeyenda(g.Key, "Etiquetas", "#5fd39a", g.Count())),
-                GrupoPendientes => (4, new GrupoLeyenda(g.Key, "Pendientes de crear", "#94a3b8", g.Count(), Hueco: true)),
-                "" => (1, new GrupoLeyenda(g.Key, "Sin carpeta", ColorNeutro, g.Count())),
-                _ => (0, new GrupoLeyenda(g.Key, g.Key, _colores.GetValueOrDefault(g.Key, ColorNeutro), g.Count()))
-            })
-            .OrderBy(x => x.Item1).ThenBy(x => x.Item2.Nombre, StringComparer.OrdinalIgnoreCase).Select(x => x.Item2).ToList();
-    }
-
-    private async Task AlternarGrupoAsync(string clave)
-    {
-        if (!_gruposOcultos.Remove(clave)) { _gruposOcultos.Add(clave); }
-        await PintarGrafoCompletoAsync();
-    }
-
-    private async Task AlBuscarEnGrafo()
-    {
-        try
-        {
-            var total = await JS.InvokeAsync<int>("visalCerebro.searchGraphById", _idGrafoCompleto, _buscaGrafo);
-            _hallados = string.IsNullOrWhiteSpace(_buscaGrafo) ? null : total;
-        }
-        catch (JSException) { }
-    }
-
-    private async Task EncuadrarGrafoAsync()
-    {
-        _buscaGrafo = string.Empty;
-        await AlBuscarEnGrafo();
-        try { await JS.InvokeVoidAsync("visalCerebro.fitGraphById", _idGrafoCompleto); } catch (JSException) { }
-    }
+    private string ColorDeCarpeta(string ruta) => _colores.GetValueOrDefault(CerebroMapa.Principal(ruta), CerebroMapa.ColorDerogadas);
 
     private async Task PintarGrafoLocalAsync()
     {
@@ -2047,7 +2061,10 @@ else
         _busquedaCts?.Cancel();
         _toastCts?.Cancel();
         await JsDisponerAsync(_idGrafoLocal);
-        await JsDisponerAsync(_idGrafoCompleto);
+        try { await JS.InvokeVoidAsync("visalCerebroMapa.cerrar", _idMapa); }
+        catch (JSException) { }
+        catch (JSDisconnectedException) { }
+        catch (TaskCanceledException) { }
         _self?.Dispose();
     }
 }

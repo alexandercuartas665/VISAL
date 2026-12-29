@@ -26,6 +26,12 @@ public static class CerebroHerramientasIa
     /// <summary>Tope del cuerpo de una nota leida (caracteres; ~3.000 tokens).</summary>
     public const int MaxCaracteresNota = 12_000;
 
+    /// <summary>Tope del texto que devuelve una busqueda dentro de una nota (caracteres; ~2.000 tokens).</summary>
+    public const int MaxCaracteresPasajes = 8_000;
+
+    /// <summary>Tope de enlaces y etiquetas que acompanan a una nota leida.</summary>
+    public const int MaxEnlaces = 40;
+
     /// <summary>Tope de los argumentos guardados en la traza.</summary>
     public const int MaxCaracteresArgsTraza = 200;
 
@@ -49,9 +55,12 @@ public static class CerebroHerramientasIa
                 + "Usala cuando necesites un criterio, una politica o una definicion de la entidad. Cerebros disponibles: " + cerebros + ".",
                 """{"type":"object","properties":{"consulta":{"type":"string","description":"Palabras clave a buscar"}},"required":["consulta"]}"""),
             new AiToolDef(ToolVer,
-                "Lee el texto completo de una nota de un cerebro por su titulo (acepta un titulo parcial si es unico). "
-                + "Usa el slug del cerebro y el titulo que devolvio " + ToolBuscar + ".",
-                """{"type":"object","properties":{"cerebro":{"type":"string","description":"Slug del cerebro"},"titulo":{"type":"string","description":"Titulo de la nota"}},"required":["cerebro","titulo"]}"""),
+                "Lee una nota de un cerebro por su titulo (acepta un titulo parcial si es unico). "
+                + "Usa el slug del cerebro y el titulo que devolvio " + ToolBuscar + ". "
+                + "Para una norma larga usa 'buscar' con las palabras o el numeral que necesitas (ej: \"plataformas telemedicina\", \"24.5\"): "
+                + "devuelve solo los pasajes que lo tratan, tambien dentro de todas las partes de una norma dividida. "
+                + "Sin 'buscar' lee desde el comienzo; si la nota llega recortada, vuelve a pedirla con 'desde' = el valor de 'sigue' para leer lo que falta.",
+                """{"type":"object","properties":{"cerebro":{"type":"string","description":"Slug del cerebro"},"titulo":{"type":"string","description":"Titulo de la nota"},"buscar":{"type":"string","description":"Palabras clave o numeral a ubicar dentro de la nota y sus partes (opcional, recomendado en normas largas)"},"desde":{"type":"integer","description":"Posicion desde la que seguir leyendo (opcional)"}},"required":["cerebro","titulo"]}"""),
         };
     }
 
@@ -85,14 +94,40 @@ public static class CerebroHerramientasIa
                     ?? throw new AiToolException($"No hay una nota '{titulo}' en el cerebro '{cerebro}' al alcance de este agente "
                         + $"(o el titulo parcial coincide con varias). Usa {ToolBuscar}.");
                 var cuerpo = nota.Cuerpo.Replace("\r\n", "\n");
+                if (Texto(args, "buscar") is string dentro)
+                {
+                    var partes = await consulta.PartesAsync(agentId, nota.CerebroSlug, nota.Titulo, ct);
+                    var pasajes = CerebroPasajes.Buscar(partes.Select(p => (p.Titulo, p.Cuerpo.Replace("\r\n", "\n"))).Prepend((nota.Titulo, cuerpo)),
+                        dentro, MaxCaracteresPasajes);
+                    return JsonSerializer.Serialize(new
+                    {
+                        cerebro = nota.CerebroSlug, titulo = nota.Titulo, carpeta = nota.Carpeta,
+                        estado = nota.Derogada ? CerebroConsultaService.MarcaDerogada : null,
+                        partes = partes.Count == 0 ? (int?)null : partes.Count,
+                        pasajes = pasajes.Select(p => new { titulo = p.Titulo, desde = p.Desde, texto = p.Texto.Trim() }),
+                        aviso = pasajes.Count == 0
+                            ? "Ningun pasaje de esta nota contiene esas palabras. Prueba sinonimos antes de concluir que la norma no lo trata."
+                            : (nota.Derogada ? CerebroConsultaService.AvisoDerogadas + " " : string.Empty)
+                                + "Son pasajes sueltos: para leer lo que sigue, pide la nota con su 'titulo' y 'desde'.",
+                    }, Json);
+                }
+                var desde = Math.Max(0, Entero(args, "desde") ?? 0);
+                if (desde > 0 && desde >= cuerpo.Length) { throw new AiToolException($"La nota termina en la posicion {cuerpo.Length}: no hay mas texto."); }
+                if (desde > 0) { cuerpo = cuerpo[desde..]; }
                 var recortada = cuerpo.Length > MaxCaracteresNota;
-                if (recortada) { cuerpo = CerebroRelevancia.Recortar(cuerpo, MaxCaracteresNota - MarcaRecorte.Length) + MarcaRecorte; }
+                int? sigue = null;
+                if (recortada)
+                {
+                    cuerpo = CerebroRelevancia.Recortar(cuerpo, MaxCaracteresNota - MarcaRecorte.Length);
+                    sigue = desde + cuerpo.Length;
+                    cuerpo += MarcaRecorte;
+                }
                 return JsonSerializer.Serialize(new
                 {
                     cerebro = nota.CerebroSlug, cerebro_nombre = nota.CerebroNombre, titulo = nota.Titulo, carpeta = nota.Carpeta,
                     estado = nota.Derogada ? CerebroConsultaService.MarcaDerogada : null,
                     aviso = nota.Derogada ? CerebroConsultaService.AvisoDerogadas : null, cuerpo,
-                    recortada = recortada ? true : (bool?)null, enlaces = nota.Enlaces, etiquetas = nota.Etiquetas,
+                    recortada = recortada ? true : (bool?)null, sigue, enlaces = nota.Enlaces.Take(MaxEnlaces), etiquetas = nota.Etiquetas.Take(MaxEnlaces),
                 }, Json);
             }
             default:
@@ -129,6 +164,11 @@ public static class CerebroHerramientasIa
             throw new AiToolException("Argumentos invalidos: se esperaba un objeto JSON.");
         }
     }
+
+    private static int? Entero(Dictionary<string, JsonElement> args, string nombre)
+        => !args.TryGetValue(nombre, out var v) ? null
+            : v.ValueKind == JsonValueKind.Number && v.TryGetDouble(out var d) && d is >= 0 and < int.MaxValue ? (int)d
+            : v.ValueKind == JsonValueKind.String && int.TryParse(v.GetString(), out var n) ? n : null;
 
     private static string? Texto(Dictionary<string, JsonElement> args, string nombre)
         => args.TryGetValue(nombre, out var v) && v.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(v.GetString())

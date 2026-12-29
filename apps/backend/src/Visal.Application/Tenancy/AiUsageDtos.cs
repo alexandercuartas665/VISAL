@@ -63,9 +63,15 @@ public static class AiCostEstimator
         [AiProvider.DeepSeek] = (0.27m, 1.10m)
     };
 
-    public static decimal Estimate(AiProvider provider, int inputTokens, int outputTokens)
+    /// <summary>Modelos con tarifa propia (el resto usa la de su proveedor).</summary>
+    private static readonly Dictionary<string, (decimal In, decimal Out)> RatesByModel = new(StringComparer.OrdinalIgnoreCase)
     {
-        if (!RatesPerMillion.TryGetValue(provider, out var r)) { return 0m; }
+        ["deepseek-v4-pro"] = (0.66m, 1.98m)
+    };
+
+    public static decimal Estimate(AiProvider provider, int inputTokens, int outputTokens, string? model = null)
+    {
+        if (!(model is not null && RatesByModel.TryGetValue(model, out var r)) && !RatesPerMillion.TryGetValue(provider, out r)) { return 0m; }
         return Math.Round((inputTokens * r.In + outputTokens * r.Out) / 1_000_000m, 6);
     }
 }

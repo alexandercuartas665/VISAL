@@ -141,7 +141,7 @@ else
                 <div class="field-row">
                     <div class="field">
                         <label class="form-label">Servicio de IA *</label>
-                        <select class="form-control" @bind="_fProvider" disabled="@(_providerOptions.Count == 0)">
+                        <select class="form-control" @bind="_fProvider" @bind:after="() => _fModel = null" disabled="@(_providerOptions.Count == 0)">
                             @foreach (var opt in EditorProviderOptions())
                             {
                                 <option value="@opt.Provider">@opt.DisplayName</option>
@@ -150,8 +150,14 @@ else
                     </div>
                     <div class="field">
                         <label class="form-label">Modelo</label>
-                        <input class="form-control" value="@EffectiveModel(_fProvider)" disabled />
-                        <div class="text-muted" style="font-size:11px;margin-top:4px;">Lo define el administrador de la plataforma.</div>
+                        <select class="form-control" aria-label="Modelo de IA" value="@(_fModel ?? "")" @onchange="e => _fModel = string.IsNullOrEmpty(e.Value?.ToString()) ? null : e.Value!.ToString()">
+                            <option value="">Predeterminado (@EffectiveModel(_fProvider))</option>
+                            @foreach (var m in ModelosParaElegir())
+                            {
+                                <option value="@m">@m</option>
+                            }
+                        </select>
+                        <div class="text-muted" style="font-size:11px;margin-top:4px;">Solo cambia este agente. El predeterminado lo define la plataforma.</div>
                     </div>
                 </div>
                 @if (_editId is not null)
@@ -603,8 +609,16 @@ else
         return opts;
     }
 
-    // Modelo que usara el agente: el que fijo el Super Admin para ese proveedor (o el guardado si el
-    // proveedor ya no esta habilitado). El cliente no lo elige.
+    // Modelos sugeridos del proveedor, mas el que ya tenia guardado el agente (para no perderlo al guardar).
+    private List<string> ModelosParaElegir()
+    {
+        var modelos = Visal.Application.Admin.AiProviderCatalog.For(_fProvider).Models.ToList();
+        if (!string.IsNullOrWhiteSpace(_fModel) && !modelos.Contains(_fModel)) { modelos.Insert(0, _fModel); }
+        return modelos;
+    }
+
+    // Modelo predeterminado del proveedor: el que fijo el Super Admin (o el guardado si el proveedor ya no
+    // esta habilitado).
     private string? EffectiveModel(AiProvider p)
     {
         var opt = _providerOptions.FirstOrDefault(o => o.Provider == p);
@@ -985,7 +999,7 @@ else
         try
         {
             var actor = await ActorAsync();
-            var model = EffectiveModel(_fProvider);
+            var model = _fModel;
             if (_editId is null)
             {
                 var created = await AgentsSvc.CreateAsync(new CreateAiAgentRequest(_fName, _fRole, _fProvider, model, _fPrompt), actor);

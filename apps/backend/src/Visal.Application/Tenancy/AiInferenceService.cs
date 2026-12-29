@@ -100,7 +100,7 @@ public sealed class AiInferenceService : IAiInferenceService
         {
             var conHerramientas = await _client.CompleteWithToolsAsync(agent.Provider, apiKey, providerCfg.BaseUrl, model, systemPrompt, turns,
                 CerebroHerramientasIa.Definiciones(herramientas), CerebroHerramientasIa.Ejecutor(_cerebros!, agentId),
-                AiToolCalling.DefaultMaxRounds, cancellationToken);
+                AiToolCalling.RondasAgente, cancellationToken);
             result = conHerramientas.Chat with { ToolCalls = conHerramientas.ToolCalls };
         }
 

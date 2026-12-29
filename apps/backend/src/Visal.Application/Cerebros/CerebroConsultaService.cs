@@ -60,6 +60,11 @@ public interface ICerebroConsultaService
 
     /// <summary>Nota por titulo (exacto sin mayusculas; si no, un unico titulo que lo contenga). Null si no esta en el alcance.</summary>
     Task<CerebroNotaLeida?> VerNotaAsync(Guid? agentId, string cerebroSlug, string titulo, CancellationToken ct = default);
+
+    /// <summary>
+    /// Partes de una norma dividida ("Titulo - parte 01 de 69"), en orden. Vacio si la nota no esta dividida.
+    /// </summary>
+    Task<IReadOnlyList<(string Titulo, string Cuerpo)>> PartesAsync(Guid? agentId, string cerebroSlug, string titulo, CancellationToken ct = default);
 }
 
 public sealed class CerebroConsultaService(IApplicationDbContextFactory dbFactory) : ICerebroConsultaService
@@ -79,6 +84,9 @@ public sealed class CerebroConsultaService(IApplicationDbContextFactory dbFactor
 
     /// <summary>Si a una nota le quedan menos caracteres que esto, no se recorta: se salta.</summary>
     public const int MinCaracteresRecorte = 200;
+
+    /// <summary>Una nota larga no ocupa todo el cupo del cerebro: hasta un tercio (y no menos de esto).</summary>
+    public const int MinTokensPorNota = 2000;
 
     public const int MaxResultadosBusqueda = 50;
 
@@ -127,8 +135,9 @@ public sealed class CerebroConsultaService(IApplicationDbContextFactory dbFactor
         {
             if (usadas.Count >= MaxNotasBloque) { break; }
             var v = vinculos[r.Nota.CerebroId];
-            var disponible = restante[v.CerebroId];
-            if (disponible <= 0) { continue; }
+            var libre = restante[v.CerebroId];
+            if (libre <= 0) { continue; }
+            var disponible = Math.Min(libre, Math.Max(MinTokensPorNota, v.MaxTokens / 3));
 
             var encabezado = "### " + v.Nombre + " / " + r.Nota.Titulo + (r.Nota.Derogada ? " [" + MarcaDerogada + "]" : string.Empty) + "\n";
             var cuerpo = r.Nota.Cuerpo.Replace("\r\n", "\n").Trim();
@@ -144,7 +153,7 @@ public sealed class CerebroConsultaService(IApplicationDbContextFactory dbFactor
                 recortada = true;
             }
             sb.Append(completo);
-            restante[v.CerebroId] = recortada ? 0 : disponible - tokens;
+            restante[v.CerebroId] = libre - tokens;
             hayDerogadas |= r.Nota.Derogada;
             usadas.Add(new CerebroNotaUsada(v.Slug, v.Nombre, r.Nota.Titulo, tokens, recortada));
         }
@@ -200,6 +209,19 @@ public sealed class CerebroConsultaService(IApplicationDbContextFactory dbFactor
             enlaces.Where(e => e.Tipo == CerebroEnlaceTipos.Nota).Select(e => e.Etiqueta).ToList(),
             enlaces.Where(e => e.Tipo == CerebroEnlaceTipos.Etiqueta).Select(e => e.Etiqueta).ToList(),
             nota.UpdatedAt ?? nota.CreatedAt, nota.Carpeta, CerebroCarpetas.EsDerogada(nota.Carpeta, nota.Cuerpo));
+    }
+
+    public async Task<IReadOnlyList<(string Titulo, string Cuerpo)>> PartesAsync(Guid? agentId, string cerebroSlug, string titulo, CancellationToken ct = default)
+    {
+        var clave = CerebroEnlaces.NormalizarTitulo(titulo);
+        if (clave.Length == 0 || CerebroSlug.Limpiar(cerebroSlug) is null) { return Array.Empty<(string, string)>(); }
+        using var db = dbFactory.Create();
+        var v = (await AlcanceAsync(db, agentId, cerebroSlug, ct)).FirstOrDefault();
+        if (v is null) { return Array.Empty<(string, string)>(); }
+        var prefijo = clave + " - parte ";
+        var partes = await NotasActivas(db, v.CerebroId).Where(n => n.TituloClave.StartsWith(prefijo))
+            .Select(n => new { n.Titulo, n.Cuerpo }).ToListAsync(ct);
+        return partes.Select(p => (p.Titulo, p.Cuerpo)).ToList();
     }
 
     // ------------------------------------------------------------------ helpers

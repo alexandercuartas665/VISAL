@@ -1,3 +1,5 @@
+using System.IO.Compression;
+using System.Text;
 using Visal.Application.Cerebros;
 
 namespace Visal.SuperAdmin.Cerebros;
@@ -15,6 +17,7 @@ public static class CerebroEndpoints
 {
     public const string RutaAdjunto = "/cerebros/{slug}/adjuntos/{id:guid}";
     public const string RutaExportar = "/cerebros/{slug}/exportar";
+    public const string RutaMapa = "/cerebros/{slug}/mapa";
 
     /// <summary>Tipos que se sirven inline (rasterizados, sin contenido activo). SVG/HTML nunca.</summary>
     private static readonly HashSet<string> ImagenesInline = new(StringComparer.OrdinalIgnoreCase)
@@ -25,6 +28,8 @@ public static class CerebroEndpoints
     public static string UrlAdjunto(string slug, Guid id) => $"/cerebros/{Uri.EscapeDataString(slug)}/adjuntos/{id:D}";
 
     public static string UrlExportar(string slug) => $"/cerebros/{Uri.EscapeDataString(slug)}/exportar";
+
+    public static string UrlMapa(string slug) => $"/cerebros/{Uri.EscapeDataString(slug)}/mapa";
 
     /// <summary>true si el tipo se puede mostrar inline; el resto se fuerza como descarga.</summary>
     public static bool SeSirveInline(string? tipoMime) => tipoMime is not null && ImagenesInline.Contains(tipoMime);
@@ -71,6 +76,35 @@ public static class CerebroEndpoints
                 logs.CreateLogger("Visal.Cerebros").LogError(ex, "Fallo al exportar el cerebro {Slug} del tenant {TenantId}", slug, actor.TenantId);
                 return Results.Problem("No se pudo exportar el cerebro.");
             }
+        }).RequireAuthorization();
+
+        // Mapa por partes (NDJSON): cada linea se envia apenas sale para que el navegador pinte sin esperar el resto.
+        app.MapGet(RutaMapa, async (string slug, HttpContext http, ICerebroNotasService notas, CancellationToken ct) =>
+        {
+            if (!CerebroSesion.PuedeVer(http.User)) { return SinPermiso(); }
+            var grafo = await notas.ObtenerGrafoAsync(slug, ct);
+            if (grafo is null) { return Results.NotFound(); }
+            EncabezadosSeguros(http);
+            http.Response.Headers.CacheControl = "no-store";
+            http.Response.Headers["X-Accel-Buffering"] = "no";
+            http.Response.Headers.Vary = "Accept-Encoding";
+            http.Response.ContentType = "application/x-ndjson; charset=utf-8";
+            var comprimir = http.Request.Headers.AcceptEncoding.ToString().Contains("gzip", StringComparison.OrdinalIgnoreCase);
+            if (comprimir) { http.Response.Headers.ContentEncoding = "gzip"; }
+            var salida = comprimir ? new GZipStream(http.Response.Body, CompressionLevel.Fastest, leaveOpen: true) : http.Response.Body;
+            try
+            {
+                foreach (var linea in CerebroMapa.Lineas(grafo))
+                {
+                    await salida.WriteAsync(Encoding.UTF8.GetBytes(linea + "\n"), ct);
+                    await salida.FlushAsync(ct);
+                }
+            }
+            finally
+            {
+                if (comprimir) { await salida.DisposeAsync(); }
+            }
+            return Results.Empty;
         }).RequireAuthorization();
     }
 

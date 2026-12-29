@@ -89,8 +89,13 @@ public sealed class CerebroNotasService(IApplicationDbContextFactory dbFactory, 
     public const int MaxNotasPorCerebro = CerebroComun.MaxNotasPorCerebro;
     public const int MaxEnlacesPorNota = CerebroComun.MaxEnlacesPorNota;
 
+    /// <summary>Caracteres del comienzo de cada nota que lee la lista: de ahi sale el resumen (160 caracteres).</summary>
+    private const int InicioResumen = 1000;
+
     /// <summary>Versiones que muestra el historial (las mas viejas se conservan en la base).</summary>
     public const int MaxVersionesListadas = 200;
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, (string Sello, HashSet<Guid> Ids)> DerogadasPorCerebro = new();
 
     private const string MensajeConflictoNota = "Otra persona modifico la nota mientras la editabas. Recargala para ver sus cambios.";
 
@@ -111,15 +116,44 @@ public sealed class CerebroNotasService(IApplicationDbContextFactory dbFactory, 
         var notas = await query
             .OrderByDescending(n => n.UpdatedAt ?? n.CreatedAt)
             .Take(MaxNotasPorCerebro)
-            .Select(n => new { n.Id, n.Titulo, n.TituloClave, n.Cuerpo, n.CreatedAt, n.UpdatedAt, n.ActualizadoPorNombre, n.AutorNombre, n.Carpeta })
+            .Select(n => new
+            {
+                n.Id, n.Titulo, n.TituloClave, n.CreatedAt, n.UpdatedAt, n.ActualizadoPorNombre, n.AutorNombre, n.Carpeta,
+                // La lista no trae el texto completo (un cerebro grande son decenas de MB): solo lo que usa.
+                Comienzo = n.Cuerpo.Substring(0, InicioResumen),
+            })
             .ToListAsync(ct);
 
         var conteos = await ConteoEnlacesAsync(db, cerebro.Id, ct);
+        var derogadas = await DerogadasPorEncabezadoAsync(db, cerebro.Id, ct);
         return notas.Select(n => new CerebroNotaResumenDto(
-                n.Id, n.Titulo, CerebroEnlaces.Resumen(n.Cuerpo), n.UpdatedAt ?? n.CreatedAt, n.ActualizadoPorNombre ?? n.AutorNombre,
+                n.Id, n.Titulo, CerebroEnlaces.Resumen(n.Comienzo), n.UpdatedAt ?? n.CreatedAt, n.ActualizadoPorNombre ?? n.AutorNombre,
                 conteos.Salientes.GetValueOrDefault(n.Id), conteos.Entrantes.GetValueOrDefault(n.TituloClave),
-                n.Carpeta, CerebroCarpetas.EsDerogada(n.Carpeta, n.Cuerpo)))
+                n.Carpeta, derogadas.Contains(n.Id) || CerebroCarpetas.EsDerogada(n.Carpeta, null)))
             .ToList();
+    }
+
+    /// <summary>
+    /// Notas cuyo ENCABEZADO dice que estan derogadas (la carpeta se mira aparte). Obliga a abrir el texto de todas las
+    /// notas (segundos en un cerebro grande): se recuerda hasta que se crea, edita, archiva o restaura alguna.
+    /// </summary>
+    private static async Task<HashSet<Guid>> DerogadasPorEncabezadoAsync(IApplicationDbContext db, Guid cerebroId, CancellationToken ct)
+    {
+        var activas = NotasActivas(db, cerebroId);
+        var total = await activas.CountAsync(ct);
+        var creada = await activas.MaxAsync(n => (DateTimeOffset?)n.CreatedAt, ct);
+        var editada = await activas.MaxAsync(n => n.UpdatedAt, ct);
+        var sello = $"{total}|{creada?.UtcTicks}|{editada?.UtcTicks}";
+        if (DerogadasPorCerebro.TryGetValue(cerebroId, out var guardado) && guardado.Sello == sello) { return guardado.Ids; }
+
+        var candidatas = await activas
+            .Where(n => n.Cuerpo.Substring(0, CerebroCarpetas.MaxEncabezado).ToLower().Contains("derogad"))
+            .Select(n => new { n.Id, Encabezado = n.Cuerpo.Substring(0, CerebroCarpetas.MaxEncabezado) })
+            .ToListAsync(ct);
+        var ids = candidatas.Where(n => CerebroCarpetas.EsDerogada(null, n.Encabezado)).Select(n => n.Id).ToHashSet();
+        if (DerogadasPorCerebro.Count >= 500) { DerogadasPorCerebro.Clear(); }
+        DerogadasPorCerebro[cerebroId] = (sello, ids);
+        return ids;
     }
 
     public async Task<CerebroNotaDto?> ObtenerNotaAsync(string slug, Guid? id, string? titulo = null, CancellationToken ct = default)
@@ -147,11 +181,13 @@ public sealed class CerebroNotasService(IApplicationDbContextFactory dbFactory, 
         var cerebro = await BuscarCerebroAsync(db, slug, ct);
         if (cerebro is null) { return null; }
         var notas = await NotasActivas(db, cerebro.Id)
-            .Select(n => new { n.Id, n.Titulo, n.TituloClave, n.Carpeta, Inicio = n.Cuerpo.Substring(0, CerebroCarpetas.MaxEncabezado) })
+            .Select(n => new { n.Id, n.Titulo, n.TituloClave, n.Carpeta })
             .ToListAsync(ct);
         var enlaces = await EnlacesActivos(db, cerebro.Id)
             .Select(l => new { l.NotaOrigenId, l.TipoDestino, l.ClaveDestino, l.Etiqueta })
             .ToListAsync(ct);
+
+        var derogadas = await DerogadasPorEncabezadoAsync(db, cerebro.Id, ct);
 
         var porClave = notas.GroupBy(n => n.TituloClave).ToDictionary(g => g.Key, g => g.First().Id);
         var nodos = new Dictionary<string, CerebroNodoDto>(StringComparer.Ordinal);
@@ -159,7 +195,7 @@ public sealed class CerebroNotasService(IApplicationDbContextFactory dbFactory, 
         {
             var nid = IdNodoNota(n.Id);
             nodos[nid] = new CerebroNodoDto(nid, CerebroEnlaceTipos.Nota, n.Titulo, 0, n.Id, n.TituloClave,
-                n.Carpeta, CerebroCarpetas.EsDerogada(n.Carpeta, n.Inicio));
+                n.Carpeta, derogadas.Contains(n.Id) || CerebroCarpetas.EsDerogada(n.Carpeta, null));
         }
 
         var aristas = new HashSet<(string, string)>();

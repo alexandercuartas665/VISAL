@@ -224,6 +224,12 @@ public sealed class AiProviderClientToolsTests
         Assert.Equal(new[] { 1, 2 }, r.ToolCalls.Select(c => c.Round));
         var ultimo = JsonDocument.Parse(http.Bodies[2]).RootElement;
         var segundo = JsonDocument.Parse(http.Bodies[1]).RootElement;
+        // Solo la ultima llamada avisa que hay que cerrar, y va al final de la conversacion.
+        Assert.DoesNotContain("Ya no hay mas consultas", http.Bodies[1]);
+        var turnos = ultimo.GetProperty(p == AiProvider.Gemini ? "contents" : "messages").EnumerateArray().ToList();
+        Assert.Contains("Ya no hay mas consultas", turnos[^1].GetRawText());
+        Assert.Equal("user", turnos[^1].GetProperty("role").GetString());
+        if (p == AiProvider.Claude) { Assert.Equal("tool_result", turnos[^1].GetProperty("content")[0].GetProperty("type").GetString()); }
         switch (p)
         {
             case AiProvider.Claude:

@@ -306,6 +306,17 @@ public sealed class PreRevisionIaHerramientasTests
             "{\"cerebro\":\"" + cerebro.Slug + "\",\"titulo\":\"Criterios de terapia fisica\"}")).RootElement;
         Assert.True(larga.GetProperty("recortada").GetBoolean());
         Assert.True(larga.GetProperty("cuerpo").GetString()!.Length <= CerebroHerramientasIa.MaxCaracteresNota);
+        // Con "sigue" se lee el resto, sin perder ni repetir texto; pasado el final avisa.
+        var leido = larga.GetProperty("cuerpo").GetString()!.Count(ch => ch == 'a') - "nota recortada: supera el limite de lectura".Count(ch => ch == 'a');
+        var sigue = larga.GetProperty("sigue").GetInt32();
+        Assert.Equal(leido, sigue);
+        var tituloLarga = larga.GetProperty("titulo").GetString();
+        var resto = JsonDocument.Parse(await CerebroHerramientasIa.EjecutarAsync(consulta, e.AgenteId, CerebroHerramientasIa.ToolVer,
+            JsonSerializer.Serialize(new { cerebro = larga.GetProperty("cerebro").GetString(), titulo = tituloLarga, desde = CerebroHerramientasIa.MaxCaracteresNota * 2 - 10 }))).RootElement;
+        Assert.Equal(new string('a', 10), resto.GetProperty("cuerpo").GetString());
+        Assert.False(resto.TryGetProperty("sigue", out _));
+        await Assert.ThrowsAsync<AiToolException>(() => CerebroHerramientasIa.EjecutarAsync(consulta, e.AgenteId, CerebroHerramientasIa.ToolVer,
+            JsonSerializer.Serialize(new { cerebro = larga.GetProperty("cerebro").GetString(), titulo = tituloLarga, desde = 999999 })));
 
         Assert.Equal("{\"consulta\":\"x\"}", CerebroHerramientasIa.ResumenArgs(" { \"consulta\" : \"x\" } "));
         Assert.EndsWith("...", CerebroHerramientasIa.ResumenArgs("{\"consulta\":\"" + new string('z', 500) + "\"}"));

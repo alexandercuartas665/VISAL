@@ -48,8 +48,15 @@ public static class AiToolCalling
     /// <summary>Rondas de herramientas por defecto antes de forzar la respuesta final.</summary>
     public const int DefaultMaxRounds = 4;
 
+    /// <summary>Rondas de un agente que conversa: una pregunta compleja cruza varias notas antes de poder responder.</summary>
+    public const int RondasAgente = 10;
+
     /// <summary>Tope duro de rondas (aunque el llamador pida mas).</summary>
-    public const int MaxRoundsCap = 8;
+    public const int MaxRoundsCap = 12;
+
+    /// <summary>Se agrega a la ultima llamada (sin herramientas): sin este aviso el modelo puede seguir pidiendolas y no responder.</summary>
+    public const string AvisoCierre = "Ya no hay mas consultas disponibles. Responde ahora con lo que ya leiste, sin pedir herramientas; "
+        + "si algo quedo sin revisar, dilo.";
 
     /// <summary>Tope de llamadas a herramientas atendidas en un mismo turno del modelo (las demas reciben error).</summary>
     public const int MaxCallsPerRound = 8;

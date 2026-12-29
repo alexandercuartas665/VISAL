@@ -82,6 +82,12 @@ public static class CerebroRelevancia
     /// </summary>
     public static string Raiz(string palabra)
     {
+        var r = Raiz(palabra.AsSpan());
+        return r.Length == palabra.Length ? palabra : r.ToString();
+    }
+
+    internal static ReadOnlySpan<char> Raiz(ReadOnlySpan<char> palabra)
+    {
         var r = palabra;
         if (r.Length >= 4 && r[^1] == 's') { r = r[..^1]; }
         if (r.Length >= 5 && r[^1] is 'a' or 'e' or 'o') { r = r[..^1]; }
@@ -115,32 +121,47 @@ public static class CerebroRelevancia
 
     /// <summary>Puntaje (cuartos de punto) de una nota para los terminos dados.</summary>
     public static int Puntuar(IReadOnlyList<string> terminos, string titulo, string cuerpo)
+        => Puntuar(new CerebroContador(terminos), titulo, cuerpo);
+
+    private static int Puntuar(CerebroContador contador, string titulo, string cuerpo)
     {
-        if (terminos.Count == 0) { return 0; }
-        var enTitulo = Palabras(titulo).Select(Raiz).ToHashSet(StringComparer.Ordinal);
-        var enCuerpo = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (var p in Palabras(cuerpo))
+        if (contador.Terminos == 0) { return 0; }
+        var enTitulo = new int[contador.Terminos];
+        var enCuerpo = new int[contador.Terminos];
+        var enEtiquetas = new int[contador.Terminos];
+        contador.Contar(titulo, enTitulo);
+        contador.Contar(cuerpo, enCuerpo);
+        if (PuedeTenerEtiquetas(cuerpo))
         {
-            var r = Raiz(p);
-            enCuerpo[r] = enCuerpo.GetValueOrDefault(r) + 1;
-        }
-        var etiquetas = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var e in CerebroEnlaces.Analizar(cuerpo).Where(e => e.Tipo == CerebroEnlaceTipos.Etiqueta))
-        {
-            foreach (var p in Palabras(e.Clave)) { etiquetas.Add(Raiz(p)); }
+            foreach (var e in CerebroEnlaces.Analizar(cuerpo).Where(e => e.Tipo == CerebroEnlaceTipos.Etiqueta))
+            {
+                contador.Contar(e.Clave, enEtiquetas);
+            }
         }
 
         var total = 0;
-        foreach (var t in terminos)
+        for (var i = 0; i < contador.Terminos; i++)
         {
-            if (enTitulo.Contains(t)) { total += PesoTitulo; }
-            if (etiquetas.Contains(t)) { total += PesoEtiqueta; }
-            if (enCuerpo.TryGetValue(t, out var n) && n > 0)
-            {
-                total += PesoCuerpo + Math.Min(n - 1, TopeCuerpoExtra) * PesoCuerpoExtra;
-            }
+            if (enTitulo[i] > 0) { total += PesoTitulo; }
+            if (enEtiquetas[i] > 0) { total += PesoEtiqueta; }
+            if (enCuerpo[i] > 0) { total += PesoCuerpo + Math.Min(enCuerpo[i] - 1, TopeCuerpoExtra) * PesoCuerpoExtra; }
         }
         return total;
+    }
+
+    /// <summary>
+    /// Filtro barato antes de analizar los enlaces: una etiqueta es "#" pegado a una letra, un numero o "_". Los titulos
+    /// de markdown ("# Titulo", "## Titulo") no obligan a recorrer la nota con las expresiones regulares.
+    /// </summary>
+    private static bool PuedeTenerEtiquetas(string? cuerpo)
+    {
+        if (string.IsNullOrEmpty(cuerpo)) { return false; }
+        for (var i = cuerpo.IndexOf('#'); i >= 0 && i + 1 < cuerpo.Length; i = cuerpo.IndexOf('#', i + 1))
+        {
+            var sigue = cuerpo[i + 1];
+            if (sigue == '_' || char.IsLetter(sigue) || char.IsNumber(sigue)) { return true; }
+        }
+        return false;
     }
 
     /// <summary>
@@ -152,7 +173,8 @@ public static class CerebroRelevancia
     {
         var todas = notas.ToList();
         if (terminos.Count == 0 || todas.Count == 0) { return Array.Empty<CerebroNotaPuntuada>(); }
-        var puntajes = todas.ToDictionary(n => n.Id, n => Puntuar(terminos, n.Titulo, n.Cuerpo));
+        var contador = new CerebroContador(terminos);
+        var puntajes = todas.ToDictionary(n => n.Id, n => Puntuar(contador, n.Titulo, n.Cuerpo));
 
         var top = todas.Where(n => puntajes[n.Id] > 0)
             .OrderByDescending(n => puntajes[n.Id]).ThenBy(n => n.Orden).ThenBy(n => n.TituloClave, StringComparer.Ordinal).ThenBy(n => n.Id)

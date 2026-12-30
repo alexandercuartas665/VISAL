@@ -64,7 +64,7 @@
                         <td>@if (x.Nivel is { } n) { <span class="urg-chip" style="@UrgenciasUi.EstiloChip(n.Color, n.Abreviado)">@UrgenciasUi.TextoChip(n.NivelFinal, n.Nombre, n.Abreviado)</span> }</td>
                         <td>@UrgenciasUi.FechaHora(x.Ingreso.LlegadaEn ?? x.Ingreso.PrealertaEn)</td>
                         <td>@x.BoxCodigo</td>
-                        <td>@x.Ingreso.MotivoConsulta</td>
+                        <td data-testid="urg-lista-motivo">@UrgenciasUi.MotivoConsulta(x.Ingreso.MotivoConsulta, x.Ingreso.MotivoReservado)</td>
                         <td>@UrgenciasUi.Duracion(x.Duracion)</td>
                     </tr>
                 }
@@ -84,6 +84,8 @@
 @code {
     [Parameter, EditorRequired] public Guid SucursalId { get; set; }
     [Parameter, EditorRequired] public Guid UnidadId { get; set; }
+    /// <summary>IMP-159: sin permisos, el motivo de los casos sensibles sale "Reservado".</summary>
+    [Parameter] public UrgenciasPermisos? Permisos { get; set; }
     [Parameter] public EventCallback<Guid> OnAbrir { get; set; }
 
     private const int Tamano = 50;
@@ -146,7 +148,7 @@
             var filtro = new UrgenciasFiltro(SucursalId, _alcance == "unidad" ? UnidadId : null, estados, _nivelMin, _nivelMax,
                 new DateTimeOffset(_desde.ToDateTime(TimeOnly.MinValue), bog), new DateTimeOffset(_hasta.ToDateTime(TimeOnly.MaxValue), bog),
                 UrgenciasUi.Vacio(_texto), _soloAbiertos, pagina, Tamano, _soloDesastre);
-            _pagina = await Urg.ListarAsync(filtro);
+            _pagina = await Urg.ListarAsync(filtro, Permisos);
             _numPagina = pagina;
         }
         catch (InvalidOperationException ex) { _error = ex.Message; }

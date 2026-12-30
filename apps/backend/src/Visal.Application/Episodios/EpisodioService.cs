@@ -547,14 +547,22 @@ public sealed class EpisodioService(
 
     // ---------- linea de tiempo ----------
 
-    public async Task<IReadOnlyList<EpisodioTimelineItemDto>> GetTimelineAsync(Guid episodioId, CancellationToken ct = default)
+    /// <summary>IMP-159: detalle del inicio cuando el motivo es de un caso sensible y quien consulta no puede verlo.</summary>
+    public const string MotivoReservado = "Motivo de consulta reservado";
+
+    public Task<IReadOnlyList<EpisodioTimelineItemDto>> GetTimelineAsync(Guid episodioId, CancellationToken ct = default) =>
+        GetTimelineAsync(episodioId, false, ct);
+
+    public async Task<IReadOnlyList<EpisodioTimelineItemDto>> GetTimelineAsync(Guid episodioId, bool verMotivoReservado, CancellationToken ct = default)
     {
         using var db = dbFactory.Create();
         var e = await db.Episodios.AsNoTracking().FirstOrDefaultAsync(x => x.Id == episodioId, ct);
         if (e is null) return Array.Empty<EpisodioTimelineItemDto>();
+        var reservado = !verMotivoReservado && e.MotivoConsulta is not null
+            && await db.UrgenciasIngresos.AsNoTracking().AnyAsync(i => i.EpisodioId == e.Id && (i.SospechaViolencia || i.ConductaSuicida), ct);
         var items = new List<EpisodioTimelineItemDto>
         {
-            new(e.FechaInicio, "estado", $"Inicio del episodio {e.Numero}", e.MotivoConsulta, e.CreatedBy),
+            new(e.FechaInicio, "estado", $"Inicio del episodio {e.Numero}", reservado ? MotivoReservado : e.MotivoConsulta, e.CreatedBy),
         };
 
         var ubic = await db.EpisodioUbicaciones.AsNoTracking().Where(u => u.EpisodioId == e.Id).ToListAsync(ct);

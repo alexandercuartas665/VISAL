@@ -212,7 +212,15 @@
                 @if (_editando)
                 {
                     <div class="urg-grid">
-                        <label style="grid-column: 1 / -1">Motivo de consulta<textarea class="form-control form-control-sm" rows="2" @bind="_f.Motivo" maxlength="1000"></textarea></label>
+                        @if (_d.Ingreso.MotivoReservado)
+                        {
+                            @* IMP-159: no se muestra ni se edita; al guardar va null y el servicio conserva el que hay. *@
+                            <div style="grid-column: 1 / -1" data-testid="urg-ep-f-motivo-reservado">Motivo de consulta: <b>Reservado</b> <small class="text-muted">(caso sensible; lo corrige quien atiende o tiene el permiso de casos sensibles)</small></div>
+                        }
+                        else
+                        {
+                            <label style="grid-column: 1 / -1">Motivo de consulta<textarea class="form-control form-control-sm" rows="2" @bind="_f.Motivo" maxlength="1000"></textarea></label>
+                        }
                         <label>Mecanismo
                             <select class="form-select form-select-sm" @bind="_f.Mecanismo">
                                 @foreach (var m in UrgenciasUi.Mecanismos) { <option value="@m">@UrgenciasUi.Mecanismo(m)</option> }
@@ -265,7 +273,7 @@
                             <dt>Prealerta</dt><dd>@UrgenciasUi.FechaHora(_d.Ingreso.PrealertaEn) @(_d.Ingreso.EtaMinutos is int eta ? "- llega en " + eta + " min" : "") - @_d.Ingreso.PrealertaResumen</dd>
                         }
                         <dt>Llegada</dt><dd data-testid="urg-ep-llegada">@UrgenciasUi.FechaHora(_d.Ingreso.LlegadaEn)</dd>
-                        <dt>Motivo de consulta</dt><dd>@(_d.Ingreso.MotivoConsulta ?? "-")</dd>
+                        <dt>Motivo de consulta</dt><dd data-testid="urg-ep-motivo">@UrgenciasUi.MotivoConsulta(_d.Ingreso.MotivoConsulta, _d.Ingreso.MotivoReservado)</dd>
                         <dt>Mecanismo</dt><dd>@UrgenciasUi.Mecanismo(_d.Ingreso.MecanismoLlegada) @Extra()</dd>
                         <dt>Acompanante</dt><dd data-testid="urg-ep-acomp">@(_d.Ingreso.AcompananteNombre ?? "-") @(_d.Ingreso.AcompananteParentesco is null ? "" : "(" + _d.Ingreso.AcompananteParentesco + ")") @_d.Ingreso.AcompananteTelefono</dd>
                         @if (_d.Ingreso.MenorSinAcompanante || _d.Ingreso.PacientePrivadoLibertad || Notificacion)

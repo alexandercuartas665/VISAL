@@ -32,6 +32,12 @@ public sealed record UrgenciasPermisos(bool EsAdmin, bool CfgUrgencias, bool Cfg
     bool AutorizarSaturacionNegra = false, bool HabilitarProduccion = false,
     bool Kappa = false)
 {
+    /// <summary>
+    /// IMP-159 (USUARIO 2026-12-30): el motivo de consulta de un episodio con violencia o conducta suicida lo ven quien tiene
+    /// ver_casos_sensibles y quien atiende (triaje o atencion); los demas ven "Reservado".
+    /// </summary>
+    public bool VerMotivoReservado => VerCasosSensibles || Triaje || Atender;
+
     public const string PermCfgUrgencias = "cfg-urgencias";
     public const string PermCfgAprobadoresClinicos = "cfg-aprobadores-clinicos";
     public const string PermProtocoloAprobar = "urgencias.protocolo_aprobar";

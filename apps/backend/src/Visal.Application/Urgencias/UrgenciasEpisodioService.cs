@@ -691,10 +691,13 @@ public sealed partial class UrgenciasEpisodioService(
     {
         using var db = dbFactory.Create();
         var e = await db.Episodios.AsNoTracking().FirstOrDefaultAsync(x => x.Id == episodioId && x.Tipo == EpisodioTipo.Urgencias, ct);
-        return e is null ? null : (await DtosAsync(db, [e], ct, permisos?.VerCasosSensibles == true, permisos?.Atender == true, conResumen: true))[0];
+        return e is null ? null : (await DtosAsync(db, [e], ct, permisos?.VerCasosSensibles == true, permisos?.Atender == true, conResumen: true,
+            verMotivo: permisos?.VerMotivoReservado == true))[0];
     }
 
-    public async Task<PaginaDto<UrgenciasEpisodioDto>> ListarAsync(UrgenciasFiltro filtro, CancellationToken ct = default)
+    public Task<PaginaDto<UrgenciasEpisodioDto>> ListarAsync(UrgenciasFiltro filtro, CancellationToken ct = default) => ListarAsync(filtro, null, ct);
+
+    public async Task<PaginaDto<UrgenciasEpisodioDto>> ListarAsync(UrgenciasFiltro filtro, UrgenciasPermisos? permisos, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(filtro);
         var pagina = Math.Max(1, filtro.Pagina);
@@ -732,12 +735,12 @@ public sealed partial class UrgenciasEpisodioService(
         var total = await q.LongCountAsync(ct);
         var filas = await q.OrderByDescending(e => e.FechaInicio).ThenBy(e => e.Numero)
             .Skip((pagina - 1) * tamano).Take(tamano).ToListAsync(ct);
-        return new PaginaDto<UrgenciasEpisodioDto>(await DtosAsync(db, filas, ct), pagina, tamano, total);
+        return new PaginaDto<UrgenciasEpisodioDto>(await DtosAsync(db, filas, ct, verMotivo: permisos?.VerMotivoReservado == true), pagina, tamano, total);
     }
 
     /// <summary>DTOs por lote con un numero fijo de consultas (sin N+1, patron 8.1 Ola 5).</summary>
     private async Task<IReadOnlyList<UrgenciasEpisodioDto>> DtosAsync(IApplicationDbContext db, IReadOnlyList<Episodio> lista, CancellationToken ct,
-        bool verCasosSensibles = false, bool verReceptores = false, bool conResumen = false)
+        bool verCasosSensibles = false, bool verReceptores = false, bool conResumen = false, bool verMotivo = false)
     {
         if (lista.Count == 0) return Array.Empty<UrgenciasEpisodioDto>();
         var basicos = await EpisodiosDb.EpisodioDtosAsync(db, lista, ct);
@@ -780,13 +783,14 @@ public sealed partial class UrgenciasEpisodioService(
         var anteriores = conResumen
             ? lista.Select(e => UrgenciasDatosExtra.Reconsulta(UrgenciasDatosExtra.Leer(e.DatosExtraJson))?.EpisodioId).OfType<Guid>().Distinct().ToList()
             : [];
-        var resumenes = await ResumenesAnterioresAsync(db, anteriores, ct);
+        var resumenes = await ResumenesAnterioresAsync(db, anteriores, ct, verMotivo);
         var ahora = clock.GetUtcNow();
         return lista.Select((e, idx) =>
         {
             var b = basicos[idx];
             var p = pacs.GetValueOrDefault(e.PacienteId);
             var i = ingresos.GetValueOrDefault(e.Id);
+            if (!verMotivo && EsMotivoSensible(i)) b = b with { MotivoConsulta = null };   // IMP-159
             var box = enBoxPor.GetValueOrDefault(e.Id);
             UrgenciasReconciliacionPendienteDto? pendiente = null;
             if (e.EsNn && e.NnReconciliadoEn is null && !EpisodioTransicionValidator.EsTerminal(e.Estado) && LeerSolicitud(e.DatosExtraJson) is { } s)
@@ -797,7 +801,7 @@ public sealed partial class UrgenciasEpisodioService(
             }
             return new UrgenciasEpisodioDto(b, e.PacienteId, p?.NombreCompleto ?? "", p?.TipoDocumento, p?.NumeroDocumento,
                 Edad(p?.FechaNacimiento, ahora), p?.Sexo, p?.Aseguradora,
-                IngresoDto(i, e.MotivoConsulta, verCasosSensibles),
+                IngresoDto(i, e.MotivoConsulta, verCasosSensibles, verMotivo),
                 box is null ? null : b.UbicacionActualCodigo, box?.LocationId, box?.Desde,
                 pendiente,
                 (e.FechaFin ?? ahora) - e.FechaInicio,
@@ -827,13 +831,13 @@ public sealed partial class UrgenciasEpisodioService(
     public const string SufijoCodigoCancelado = " (cancelado)";
 
     internal static async Task<IReadOnlyDictionary<Guid, UrgenciasResumenAnteriorDto>> ResumenesAnterioresAsync(IApplicationDbContext db,
-        IReadOnlyCollection<Guid> ids, CancellationToken ct)
+        IReadOnlyCollection<Guid> ids, CancellationToken ct, bool verMotivo = false)
     {
         if (ids.Count == 0) return new Dictionary<Guid, UrgenciasResumenAnteriorDto>();
         var eps = await db.Episodios.AsNoTracking().Where(e => ids.Contains(e.Id) && e.Tipo == EpisodioTipo.Urgencias)
             .Select(e => new { e.Id, e.FechaFin, e.MotivoConsulta, e.TipoEgreso, e.DestinoEgreso, e.SucursalId }).ToListAsync(ct);
         var llegadas = await db.UrgenciasIngresos.AsNoTracking().Where(i => ids.Contains(i.EpisodioId))
-            .Select(i => new { i.EpisodioId, i.LlegadaEn }).ToDictionaryAsync(i => i.EpisodioId, i => i.LlegadaEn, ct);
+            .Select(i => new { i.EpisodioId, i.LlegadaEn, Sensible = i.SospechaViolencia || i.ConductaSuicida }).ToDictionaryAsync(i => i.EpisodioId, ct);
         var niveles = await NivelesVigentesAsync(db, ids, ct);
         var tratantes = await UltimoTratanteAsync(db, ids, ct);
         var codigos = await db.CodigosActivacion.AsNoTracking().Where(c => c.EpisodioId != null && ids.Contains(c.EpisodioId.Value))
@@ -845,12 +849,14 @@ public sealed partial class UrgenciasEpisodioService(
         return eps.ToDictionary(e => e.Id, e =>
         {
             var n = niveles.GetValueOrDefault(e.Id);
-            return new UrgenciasResumenAnteriorDto(llegadas.GetValueOrDefault(e.Id), e.FechaFin, n?.NivelFinal, n?.Nombre, n?.Color, e.MotivoConsulta,
+            var ing = llegadas.GetValueOrDefault(e.Id);
+            var reservado = !verMotivo && ing?.Sensible == true && e.MotivoConsulta is not null;   // IMP-159
+            return new UrgenciasResumenAnteriorDto(ing?.LlegadaEn, e.FechaFin, n?.NivelFinal, n?.Nombre, n?.Color, reservado ? null : e.MotivoConsulta,
                 e.TipoEgreso, e.DestinoEgreso, tratantes.GetValueOrDefault(e.Id),
                 // S1-fix (menor, Q-S1F-3): el cancelado se lista marcado, no se omite (trazabilidad).
                 codigos.Where(c => c.EpisodioId == e.Id).OrderBy(c => c.ActivadoEn)
                     .Select(c => (nombresCodigo.GetValueOrDefault(c.Tipo) ?? c.Tipo) + (c.CanceladoEn is null ? "" : SufijoCodigoCancelado)).ToList(),
-                sedes.GetValueOrDefault(e.SucursalId));
+                sedes.GetValueOrDefault(e.SucursalId), reservado);
         });
     }
 
@@ -921,14 +927,17 @@ public sealed partial class UrgenciasEpisodioService(
         });
     }
 
-    internal static UrgenciasIngresoDto IngresoDto(UrgenciasIngreso? i, string? motivoConsulta, bool verCasosSensibles = false) => i is null
+    /// <summary>IMP-159: marcas que reservan el motivo de consulta (las mismas de la notificacion obligatoria, D33).</summary>
+    internal static bool EsMotivoSensible(UrgenciasIngreso? i) => i is not null && (i.SospechaViolencia || i.ConductaSuicida);
+
+    internal static UrgenciasIngresoDto IngresoDto(UrgenciasIngreso? i, string? motivoConsulta, bool verCasosSensibles = false, bool verMotivo = false) => i is null
         ? new UrgenciasIngresoDto(MecanismoLlegada.Espontaneo, null, null, null, null, null, null, null, null, motivoConsulta,
             null, null, null, false, false, null, false, null, false, null, null)
         : new UrgenciasIngresoDto(i.MecanismoLlegada, i.AmbulanciaEmpresa, i.AmbulanciaPlaca, i.InstitucionRemitente, i.NumeroRemision,
-            i.PrealertaEn, i.EtaMinutos, i.PrealertaResumen, i.LlegadaEn, motivoConsulta, i.AcompananteNombre, i.AcompananteParentesco,
+            i.PrealertaEn, i.EtaMinutos, i.PrealertaResumen, i.LlegadaEn, !verMotivo && EsMotivoSensible(i) ? null : motivoConsulta, i.AcompananteNombre, i.AcompananteParentesco,
             i.AcompananteTelefono, i.MenorSinAcompanante, i.PacientePrivadoLibertad, i.CustodiaEntidad, i.SospechaViolencia,
             verCasosSensibles ? i.ViolenciaTipo : null,
-            i.ConductaSuicida, i.Circuito, i.Observaciones);
+            i.ConductaSuicida, i.Circuito, i.Observaciones, !verMotivo && EsMotivoSensible(i) && motivoConsulta is not null);
 
     /// <summary>IMP-133: solicitudes de cama abiertas por episodio de urgencias.</summary>
     internal static async Task<Dictionary<Guid, UrgenciasEsperaCamaDto>> EsperaCamaAsync(IApplicationDbContext db, IReadOnlyCollection<Guid> ids, CancellationToken ct)

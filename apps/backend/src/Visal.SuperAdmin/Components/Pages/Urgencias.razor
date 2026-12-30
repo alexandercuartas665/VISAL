@@ -128,7 +128,7 @@ else
     @switch (_tab)
     {
         case "lista":
-            <UrgenciasLista SucursalId="_sedeId!.Value" UnidadId="_unidadId.Value" OnAbrir="AbrirEpisodio" />
+            <UrgenciasLista SucursalId="_sedeId!.Value" UnidadId="_unidadId.Value" Permisos="_perm" OnAbrir="AbrirEpisodio" />
             break;
         case "prealertas":
             <UrgenciasPrealertas Tablero="_tablero" Ahora="_ahora" Permisos="_perm" OnAbrir="AbrirEpisodio" SucursalId="_sedeId"

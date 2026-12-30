@@ -138,4 +138,6 @@ public sealed record UrgenciasReconsultaDto(Guid EpisodioId, string Numero, Date
 /// <summary>R-fix H-R-13 (USUARIO 2026-12-07): resumen del episodio anterior para la reconsulta. Solo lectura.</summary>
 public sealed record UrgenciasResumenAnteriorDto(DateTimeOffset? LlegadaEn, DateTimeOffset? EgresoEn, int? NivelFinal, string? NivelNombre,
     string? NivelColor, string? MotivoConsulta, EpisodioTipoEgreso? TipoEgreso, string? DestinoEgreso, string? MedicoTratanteAlEgreso,
-    IReadOnlyList<string> CodigosActivados, string? SedeNombre);
+    IReadOnlyList<string> CodigosActivados, string? SedeNombre,
+    // IMP-159 (opcional al final): el motivo del episodio anterior es de un caso sensible y no viaja.
+    bool MotivoReservado = false);

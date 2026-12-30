@@ -53,4 +53,13 @@ public sealed class UrgenciasUiS1FixTests
         Assert.Equal((true, true), UrgenciasUi.RecargaSaturacion((unidad, null), (unidad, nivel), 1, 1));
         Assert.Equal((true, true), UrgenciasUi.RecargaSaturacion((unidad, nivel), (Guid.NewGuid(), nivel), 1, 1));
     }
+
+    [Fact]
+    public void Motivo_de_consulta_reservado_no_muestra_el_texto()   // IMP-159
+    {
+        Assert.Equal("Reservado", UrgenciasUi.MotivoConsulta(null, true));
+        Assert.Equal("Reservado", UrgenciasUi.MotivoConsulta("Texto que revela el caso", true));
+        Assert.Equal("Dolor", UrgenciasUi.MotivoConsulta(" Dolor ", false));
+        Assert.Equal("-", UrgenciasUi.MotivoConsulta(null, false));
+    }
 }

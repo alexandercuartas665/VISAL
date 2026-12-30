@@ -14,7 +14,9 @@ public sealed record UrgenciasIngresoDto(MecanismoLlegada MecanismoLlegada, stri
     string? InstitucionRemitente, string? NumeroRemision, DateTimeOffset? PrealertaEn, int? EtaMinutos, string? PrealertaResumen,
     DateTimeOffset? LlegadaEn, string? MotivoConsulta, string? AcompananteNombre, string? AcompananteParentesco, string? AcompananteTelefono,
     bool MenorSinAcompanante, bool PacientePrivadoLibertad, string? CustodiaEntidad, bool SospechaViolencia, ViolenciaTipo? ViolenciaTipo,
-    bool ConductaSuicida, string? Circuito, string? Observaciones);
+    bool ConductaSuicida, string? Circuito, string? Observaciones,
+    // IMP-159 (opcional al final): hay motivo pero no viaja (caso sensible y sin permiso); MotivoConsulta llega null.
+    bool MotivoReservado = false);
 
 /// <summary>P4: solicitud de reconciliacion pendiente de confirmacion por un segundo usuario (Episodio.DatosExtraJson).</summary>
 public sealed record UrgenciasReconciliacionPendienteDto(Guid PacienteRealId, string PacienteRealNombre, string? PacienteRealDocumento,

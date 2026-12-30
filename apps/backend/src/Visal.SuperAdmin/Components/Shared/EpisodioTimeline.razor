@@ -1,5 +1,6 @@
 @using Visal.Application.Episodios
 @using Visal.Application.Tenancy
+@using Visal.Application.Urgencias
 @using Visal.Domain.Episodios
 @inject IEpisodioService Episodios
 @inject IUsuarioAdminService Usuarios
@@ -8,7 +9,7 @@
     Fase 8.1 (doc 4 seccion 4.2, wireframe C1): linea de tiempo de solo lectura de un episodio. Una llamada a
     IEpisodioService.GetTimelineAsync; orden ascendente; maximo 500 items con "Ver mas". La embeben Admision
     (tab Episodios) y, mas adelante, Urgencias (Capa 8) y Hospitalizacion (Capa 9). El permiso lo exige la
-    pantalla que la embebe.
+    pantalla que la embebe. IMP-159: el motivo de un caso sensible de urgencias sale "reservado" para quien no puede verlo.
 *@
 
 @if (_cargando)
@@ -90,6 +91,8 @@ else
     /// </summary>
     [Parameter] public IReadOnlyDictionary<string, string>? Etiquetas { get; set; }
 
+    [CascadingParameter] private Task<AuthenticationState>? AuthState { get; set; }
+
     private const int Pagina = 500;
     /// <summary>Colombia no tiene horario de verano: las horas se muestran en UTC-5 fijo.</summary>
     private static readonly TimeSpan Bogota = TimeSpan.FromHours(-5);
@@ -110,12 +113,15 @@ else
         try
         {
             _ep = await Episodios.GetAsync(EpisodioId);
-            _items = _ep is null ? new() : (await Episodios.GetTimelineAsync(EpisodioId)).ToList();
+            _items = _ep is null ? new() : (await Episodios.GetTimelineAsync(EpisodioId, await VeMotivoReservadoAsync())).ToList();
             await CargarActoresAsync();
         }
         catch (Exception ex) { _error = ex.Message; }
         finally { _cargando = false; }
     }
+
+    private async Task<bool> VeMotivoReservadoAsync() =>
+        AuthState is not null && UrgenciasPermisos.Desde((await AuthState).User).VerMotivoReservado;
 
     /// <summary>Nombres de los usuarios que aparecen como actores (usuarios del tenant). Si no se pueden leer, la
     /// linea de tiempo se muestra sin actor.</summary>

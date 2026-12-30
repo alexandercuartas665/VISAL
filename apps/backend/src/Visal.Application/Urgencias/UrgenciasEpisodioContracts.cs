@@ -52,6 +52,8 @@ public interface IUrgenciasEpisodioService
     /// </summary>
     Task<UrgenciasEpisodioDto?> GetAsync(Guid episodioId, UrgenciasPermisos? permisos, CancellationToken ct = default);
     Task<PaginaDto<UrgenciasEpisodioDto>> ListarAsync(UrgenciasFiltro filtro, CancellationToken ct = default);
+    /// <summary>IMP-159: con permisos, el motivo de un caso sensible viaja a quien puede verlo; sin permisos no viaja.</summary>
+    Task<PaginaDto<UrgenciasEpisodioDto>> ListarAsync(UrgenciasFiltro filtro, UrgenciasPermisos? permisos, CancellationToken ct = default);
 
     // ---------- Ola 6A (alcance aprobado por nivel4 con G1-G18) ----------
 

@@ -62,6 +62,7 @@ internal static class HospitalizacionLectura
         var usuarios = await UrgenciasNombres.UsuariosAsync(db, ingresos.Values.Select(i => i.BrazaleteVerificadoPorUsuarioId), ct);
 
         var ver = permisos.VerNombre;
+        var reservados = permisos.VerMotivoReservado ? [] : await UrgenciasEpisodioService.SensiblesAsync(db, lista.Select(e => e.EpisodioPadreId), ct);   // IMP-159
         return lista.Select((e, i) =>
         {
             var pac = pacs.GetValueOrDefault(e.PacienteId);
@@ -80,7 +81,8 @@ internal static class HospitalizacionLectura
             var padre = e.EpisodioPadreId is Guid p ? padres.GetValueOrDefault(p) : null;
             var tratante = responsables.GetValueOrDefault((e.Id, ParticipanteRol.MedicoTratante));
             var enfermera = responsables.GetValueOrDefault((e.Id, ParticipanteRol.EnfermeraJefe));
-            var dto = episodios[i] with { PacienteNombre = nombre, PacienteDocumento = ver ? episodios[i].PacienteDocumento : "", MotivoConsulta = ver ? episodios[i].MotivoConsulta : null };
+            var dto = episodios[i] with { PacienteNombre = nombre, PacienteDocumento = ver ? episodios[i].PacienteDocumento : "",
+                MotivoConsulta = ver && !(e.EpisodioPadreId is Guid pm && reservados.Contains(pm)) ? episodios[i].MotivoConsulta : null };
             return new HospitalizacionEpisodioDto(dto, e.PacienteId, nombre, iniciales, UrgenciasEpisodioService.Edad(pac?.FechaNacimiento, ahora), pac?.Sexo,
                 ver ? pac?.TipoDocumento : null, ver ? pac?.NumeroDocumento : null, ver ? pac?.Aseguradora : null,
                 s?.Id, s?.Origen, s?.Estado, s?.SolicitadaEn, e.EpisodioPadreId, padre?.Numero, padre?.Tipo, ver ? s?.ReferenciaExterna : null,

@@ -64,7 +64,7 @@
                         <td>@if (x.Nivel is { } n) { <span class="urg-chip" style="@UrgenciasUi.EstiloChip(n.Color, n.Abreviado)">@UrgenciasUi.TextoChip(n.NivelFinal, n.Nombre, n.Abreviado)</span> }</td>
                         <td>@UrgenciasUi.FechaHora(x.Ingreso.LlegadaEn ?? x.Ingreso.PrealertaEn)</td>
                         <td>@x.BoxCodigo</td>
-                        <td data-testid="urg-lista-motivo">@UrgenciasUi.MotivoConsulta(x.Ingreso.MotivoConsulta, x.Ingreso.MotivoReservado)</td>
+                        <td data-testid="urg-lista-motivo">@UrgenciasUi.TextoReservable(x.Ingreso.MotivoConsulta, x.Ingreso.MotivoReservado)</td>
                         <td>@UrgenciasUi.Duracion(x.Duracion)</td>
                     </tr>
                 }

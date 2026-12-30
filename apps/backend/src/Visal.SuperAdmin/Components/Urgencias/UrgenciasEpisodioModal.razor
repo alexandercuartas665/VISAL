@@ -251,7 +251,14 @@
                             }
                         }
                         <label>Entidad de custodia<input class="form-control form-control-sm" @bind="_f.Custodia" maxlength="100" /></label>
-                        <label style="grid-column: 1 / -1">Observaciones<textarea class="form-control form-control-sm" rows="2" @bind="_f.Observaciones" maxlength="2000"></textarea></label>
+                        @if (_d.Ingreso.ObservacionesReservadas)
+                        {
+                            <div style="grid-column: 1 / -1" data-testid="urg-ep-f-obs-reservadas">Observaciones: <b>Reservado</b></div>
+                        }
+                        else
+                        {
+                            <label style="grid-column: 1 / -1">Observaciones<textarea class="form-control form-control-sm" rows="2" @bind="_f.Observaciones" maxlength="2000"></textarea></label>
+                        }
                         <label style="grid-column: 1 / -1"><span class="urg-req">Nota del cambio</span>
                             <input class="form-control form-control-sm" @bind="_f.Nota" maxlength="500" placeholder="Por que se corrige (queda en la auditoria)" data-testid="urg-ep-f-nota" />
                         </label>
@@ -270,10 +277,10 @@
                         <dt>Aseguradora</dt><dd>@(_d.AseguradoraNombre ?? "-")</dd>
                         @if (_d.Ingreso.PrealertaEn is not null)
                         {
-                            <dt>Prealerta</dt><dd>@UrgenciasUi.FechaHora(_d.Ingreso.PrealertaEn) @(_d.Ingreso.EtaMinutos is int eta ? "- llega en " + eta + " min" : "") - @_d.Ingreso.PrealertaResumen</dd>
+                            <dt>Prealerta</dt><dd>@UrgenciasUi.FechaHora(_d.Ingreso.PrealertaEn) @(_d.Ingreso.EtaMinutos is int eta ? "- llega en " + eta + " min" : "") - @UrgenciasUi.TextoReservable(_d.Ingreso.PrealertaResumen, _d.Ingreso.PrealertaReservada)</dd>
                         }
                         <dt>Llegada</dt><dd data-testid="urg-ep-llegada">@UrgenciasUi.FechaHora(_d.Ingreso.LlegadaEn)</dd>
-                        <dt>Motivo de consulta</dt><dd data-testid="urg-ep-motivo">@UrgenciasUi.MotivoConsulta(_d.Ingreso.MotivoConsulta, _d.Ingreso.MotivoReservado)</dd>
+                        <dt>Motivo de consulta</dt><dd data-testid="urg-ep-motivo">@UrgenciasUi.TextoReservable(_d.Ingreso.MotivoConsulta, _d.Ingreso.MotivoReservado)</dd>
                         <dt>Mecanismo</dt><dd>@UrgenciasUi.Mecanismo(_d.Ingreso.MecanismoLlegada) @Extra()</dd>
                         <dt>Acompanante</dt><dd data-testid="urg-ep-acomp">@(_d.Ingreso.AcompananteNombre ?? "-") @(_d.Ingreso.AcompananteParentesco is null ? "" : "(" + _d.Ingreso.AcompananteParentesco + ")") @_d.Ingreso.AcompananteTelefono</dd>
                         @if (_d.Ingreso.MenorSinAcompanante || _d.Ingreso.PacientePrivadoLibertad || Notificacion)
@@ -293,7 +300,7 @@
                                 }
                             </dd>
                         }
-                        @if (!string.IsNullOrWhiteSpace(_d.Ingreso.Observaciones)) { <dt>Observaciones</dt><dd>@_d.Ingreso.Observaciones</dd> }
+                        @if (_d.Ingreso.ObservacionesReservadas || !string.IsNullOrWhiteSpace(_d.Ingreso.Observaciones)) { <dt>Observaciones</dt><dd data-testid="urg-ep-observaciones">@UrgenciasUi.TextoReservable(_d.Ingreso.Observaciones, _d.Ingreso.ObservacionesReservadas)</dd> }
                     </dl>
                 }
             </div>
@@ -575,7 +582,8 @@
             // O3/Q1: sin ver_casos_sensibles se manda null (no se pisan); el servicio exige el permiso si vienen con valor.
             PuedeCasosSensibles ? _f.Violencia : null, PuedeCasosSensibles ? _f.Suicida : null, PuedeCasosSensibles,
             // R-fix H-R-12: el tipo solo viaja con la sospecha marcada (desmarcarla lo limpia en el servicio).
-            PuedeCasosSensibles && _f.Violencia ? UrgenciasUi.TipoViolenciaDe(_f.ViolenciaTipo) : null)), "Datos actualizados.");
+            PuedeCasosSensibles && _f.Violencia ? UrgenciasUi.TipoViolenciaDe(_f.ViolenciaTipo) : null,
+            ConservarObservaciones: _d.Ingreso.ObservacionesReservadas)), "Datos actualizados.");
         if (_error is null) { _editando = false; }
     }
 

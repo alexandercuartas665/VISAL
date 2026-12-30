@@ -48,7 +48,8 @@ public interface IEpisodioService
     Task<EpisodioDto> ActualizarDatosExtraAsync(IApplicationDbContext db, ActualizarDatosExtraCmd cmd, CancellationToken ct = default);
     Task<IReadOnlyList<EpisodioTimelineItemDto>> GetTimelineAsync(Guid episodioId, CancellationToken ct = default);
     /// <summary>
-    /// IMP-159: el motivo de un caso sensible de urgencias solo sale con verMotivoReservado (UrgenciasPermisos.VerMotivoReservado);
+    /// IMP-159: el motivo de un caso sensible de urgencias, o de la hospitalizacion que viene de el, solo sale con
+    /// verMotivoReservado (VerMotivoReservado de UrgenciasPermisos o de HospitalizacionPermisos, segun el tipo de episodio);
     /// sin el, el inicio del episodio dice que esta reservado.
     /// </summary>
     Task<IReadOnlyList<EpisodioTimelineItemDto>> GetTimelineAsync(Guid episodioId, bool verMotivoReservado, CancellationToken ct = default);

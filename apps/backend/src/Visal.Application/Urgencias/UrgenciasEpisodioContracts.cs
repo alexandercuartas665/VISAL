@@ -144,7 +144,9 @@ public sealed record DatosIngresoCmd(Guid EpisodioId, string? MotivoConsulta, Me
     string? AmbulanciaPlaca, string? InstitucionRemitente, string? NumeroRemision, string? AcompananteNombre, string? AcompananteParentesco,
     string? AcompananteTelefono, bool MenorSinAcompanante, bool PacientePrivadoLibertad, string? CustodiaEntidad, string? Observaciones,
     string Nota, bool? SospechaViolencia = null, bool? ConductaSuicida = null, bool PermisoCasosSensibles = false,
-    ViolenciaTipo? ViolenciaTipo = null);
+    ViolenciaTipo? ViolenciaTipo = null,
+    // IMP-159: quien corrige no ve las observaciones reservadas; se conservan las guardadas y se ignora el campo.
+    bool ConservarObservaciones = false);
 
 public sealed record UbicarCmd(Guid EpisodioId, Guid BoxLocationId, string? Nota);
 public sealed record MoverBoxCmd(Guid EpisodioId, Guid BoxDestinoId, UbicacionMotivo Motivo, string? Nota);
@@ -165,4 +167,6 @@ public interface IUrgenciasTableroService
     /// Numero fijo de consultas (sin N+1). Alertas, saturacion y KPIs llegan en las Olas 4, 5 y 7.
     /// </summary>
     Task<UrgenciasTableroDto> GetTableroAsync(Guid unidadLocationId, CancellationToken ct = default);
+    /// <summary>IMP-159: con permisos, el resumen de la prealerta de un caso sensible viaja a quien puede verlo; sin permisos no viaja.</summary>
+    Task<UrgenciasTableroDto> GetTableroAsync(Guid unidadLocationId, UrgenciasPermisos? permisos, CancellationToken ct = default);
 }

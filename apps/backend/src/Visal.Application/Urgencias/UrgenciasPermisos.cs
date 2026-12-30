@@ -34,7 +34,8 @@ public sealed record UrgenciasPermisos(bool EsAdmin, bool CfgUrgencias, bool Cfg
 {
     /// <summary>
     /// IMP-159 (USUARIO 2026-12-30): el motivo de consulta de un episodio con violencia o conducta suicida lo ven quien tiene
-    /// ver_casos_sensibles y quien atiende (triaje o atencion); los demas ven "Reservado".
+    /// ver_casos_sensibles y quien atiende (triaje o atencion); los demas ven "Reservado". Igual con las observaciones del
+    /// ingreso y el resumen de la prealerta.
     /// </summary>
     public bool VerMotivoReservado => VerCasosSensibles || Triaje || Atender;
 

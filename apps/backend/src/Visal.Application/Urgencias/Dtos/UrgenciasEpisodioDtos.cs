@@ -16,7 +16,7 @@ public sealed record UrgenciasIngresoDto(MecanismoLlegada MecanismoLlegada, stri
     bool MenorSinAcompanante, bool PacientePrivadoLibertad, string? CustodiaEntidad, bool SospechaViolencia, ViolenciaTipo? ViolenciaTipo,
     bool ConductaSuicida, string? Circuito, string? Observaciones,
     // IMP-159 (opcional al final): hay motivo pero no viaja (caso sensible y sin permiso); MotivoConsulta llega null.
-    bool MotivoReservado = false);
+    bool MotivoReservado = false, bool ObservacionesReservadas = false, bool PrealertaReservada = false);
 
 /// <summary>P4: solicitud de reconciliacion pendiente de confirmacion por un segundo usuario (Episodio.DatosExtraJson).</summary>
 public sealed record UrgenciasReconciliacionPendienteDto(Guid PacienteRealId, string PacienteRealNombre, string? PacienteRealDocumento,
@@ -78,7 +78,9 @@ public sealed record UrgenciasTableroCardDto(Guid EpisodioId, string Numero, Epi
     DateTimeOffset? NnReconciliadoEn = null,
     // R-fix H-R-4 (opcional al final): hora de activacion de cada codigo activo, en el orden de CodigosActivos (cronometro).
     IReadOnlyList<DateTimeOffset>? CodigosActivosDesde = null,
-    UrgenciasEsperaCamaDto? EsperaCama = null);
+    UrgenciasEsperaCamaDto? EsperaCama = null,
+    // IMP-159 (opcional al final): hay resumen de prealerta pero no viaja (caso sensible y sin permiso).
+    bool PrealertaReservada = false);
 
 public sealed record UrgenciasTableroNivelDto(int Nivel, string Nombre, string Color, int TiempoObjetivoMin, IReadOnlyList<UrgenciasTableroCardDto> Episodios);
 

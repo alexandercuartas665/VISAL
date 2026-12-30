@@ -25,7 +25,7 @@
                 <dt>Llegada</dt><dd>@UrgenciasUi.FechaHora(res.LlegadaEn)</dd>
                 <dt>Egreso</dt><dd>@UrgenciasUi.FechaHora(res.EgresoEn) - @UrgenciasUi.TipoEgreso(res.TipoEgreso)@(string.IsNullOrWhiteSpace(res.DestinoEgreso) ? "" : " - " + res.DestinoEgreso)</dd>
                 <dt>Triaje final</dt><dd>@(res.NivelFinal is null ? "Sin triaje" : UrgenciasUi.Nivel(res.NivelFinal, res.NivelNombre))</dd>
-                <dt>Motivo de consulta</dt><dd data-testid="urg-ep-reconsulta-motivo">@UrgenciasUi.MotivoConsulta(res.MotivoConsulta, res.MotivoReservado)</dd>
+                <dt>Motivo de consulta</dt><dd data-testid="urg-ep-reconsulta-motivo">@UrgenciasUi.TextoReservable(res.MotivoConsulta, res.MotivoReservado)</dd>
                 <dt>Medico tratante (al egreso)</dt><dd>@(res.MedicoTratanteAlEgreso ?? "Sin asignar")</dd>
                 <dt>Codigos activados</dt><dd>@(res.CodigosActivados.Count == 0 ? "Ninguno" : string.Join(", ", res.CodigosActivados))</dd>
                 <dt>Sede</dt><dd>@(res.SedeNombre ?? "-")</dd>

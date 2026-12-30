@@ -1,4 +1,5 @@
 @using Visal.Application.Episodios
+@using Visal.Application.Hospitalizacion
 @using Visal.Application.Tenancy
 @using Visal.Application.Urgencias
 @using Visal.Domain.Episodios
@@ -120,8 +121,14 @@ else
         finally { _cargando = false; }
     }
 
-    private async Task<bool> VeMotivoReservadoAsync() =>
-        AuthState is not null && UrgenciasPermisos.Desde((await AuthState).User).VerMotivoReservado;
+    /// <summary>IMP-159: cada modulo tiene su permiso de casos sensibles; el de la hospitalizacion aplica al motivo que llega de urgencias.</summary>
+    private async Task<bool> VeMotivoReservadoAsync()
+    {
+        if (AuthState is null) return false;
+        var user = (await AuthState).User;
+        return _ep?.Tipo == Visal.Domain.Entities.EpisodioTipo.Hospitalizacion
+            ? HospitalizacionPermisos.Desde(user).VerMotivoReservado : UrgenciasPermisos.Desde(user).VerMotivoReservado;
+    }
 
     /// <summary>Nombres de los usuarios que aparecen como actores (usuarios del tenant). Si no se pueden leer, la
     /// linea de tiempo se muestra sin actor.</summary>

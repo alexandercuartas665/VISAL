@@ -20,8 +20,11 @@ public sealed class UrgenciasTableroService(
     TimeProvider clock,
     IUrgenciasPolicyService politicas) : IUrgenciasTableroService
 {
-    public async Task<UrgenciasTableroDto> GetTableroAsync(Guid unidadLocationId, CancellationToken ct = default)
+    public Task<UrgenciasTableroDto> GetTableroAsync(Guid unidadLocationId, CancellationToken ct = default) => GetTableroAsync(unidadLocationId, null, ct);
+
+    public async Task<UrgenciasTableroDto> GetTableroAsync(Guid unidadLocationId, UrgenciasPermisos? permisos, CancellationToken ct = default)
     {
+        var verTextos = permisos?.VerMotivoReservado == true;   // IMP-159
         using var db = dbFactory.Create();
         var unidad = await db.Locations.AsNoTracking().FirstOrDefaultAsync(l => l.Id == unidadLocationId, ct)
             ?? throw new InvalidOperationException("La unidad de urgencias no existe.");
@@ -96,14 +99,15 @@ public sealed class UrgenciasTableroService(
                 && (ahora - n.OcurridoEn).TotalMinutes > n.TiempoObjetivoMin;
             return new UrgenciasTableroCardDto(e.Id, e.Numero, e.Estado, e.PacienteId, p?.NombreCompleto ?? "", e.EsNn, e.NnTemporalId,
                 UrgenciasEpisodioService.Edad(p?.FechaNacimiento, ahora), p?.Sexo, i?.LlegadaEn, i?.MecanismoLlegada,
-                i?.PrealertaEn, i?.EtaMinutos, i?.PrealertaResumen, i?.AmbulanciaPlaca,
+                i?.PrealertaEn, i?.EtaMinutos, UrgenciasEpisodioService.Visible(i, i?.PrealertaResumen, verTextos), i?.AmbulanciaPlaca,
                 n?.NivelFinal, n?.Nombre, n?.Color, n?.OcurridoEn, n?.TiempoObjetivoMin, i?.Circuito, excede, vencida, proxima,
                 e.UbicacionActualId is Guid b ? codigos.GetValueOrDefault(b) : null,
                 atencion.GetValueOrDefault(e.Id)?.MedicoTratanteNombre, atencion.GetValueOrDefault(e.Id)?.HistoriaAbiertaId is not null, 0,
                 atencion.GetValueOrDefault(e.Id)?.CodigosActivos ?? Array.Empty<string>(),
                 i?.MenorSinAcompanante ?? false, i?.PacientePrivadoLibertad ?? false, (i?.SospechaViolencia ?? false) || (i?.ConductaSuicida ?? false),
                 UrgenciasDatosExtra.DesastreCodigoId(UrgenciasDatosExtra.Leer(e.DatosExtraJson)) is not null, n?.Abreviado,
-                e.NnReconciliadoEn, atencion.GetValueOrDefault(e.Id)?.CodigosActivosDesde, esperaCama.GetValueOrDefault(e.Id));
+                e.NnReconciliadoEn, atencion.GetValueOrDefault(e.Id)?.CodigosActivosDesde, esperaCama.GetValueOrDefault(e.Id),
+                UrgenciasEpisodioService.Reservado(i, i?.PrealertaResumen, verTextos));
         }
 
         var prealertas = episodios.Where(e => e.Estado == EpisodioEstado.Planned)

@@ -37,6 +37,7 @@ internal static class SolicitudesLectura
 
         string? Codigo(Guid? id) => id is Guid g && locs.TryGetValue(g, out var l) ? l.Codigo ?? l.Nombre : null;
         var ver = permisos.VerNombre;
+        var reservados = permisos.VerMotivoReservado ? [] : await UrgenciasEpisodioService.SensiblesAsync(db, lista.Select(s => s.EpisodioOrigenId), ct);   // IMP-159
         return lista.Select(s =>
         {
             var pac = pacs.GetValueOrDefault(s.PacienteId);
@@ -50,7 +51,7 @@ internal static class SolicitudesLectura
                 Codigo(origen?.UbicacionActualId), s.EpisodioOrigenId is Guid og ? codigos[og].Distinct().ToList() : [],
                 ver ? s.ReferenciaExterna : null, s.Prioridad, s.ServicioSolicitado, s.UnidadSolicitadaId,
                 s.UnidadSolicitadaId is Guid u && locs.TryGetValue(u, out var unidad) ? unidad.Nombre : null,
-                s.AislamientoRequerido, s.RequiereMonitoreo, ver ? s.MotivoIngreso : null, ver ? s.DiagnosticoCodigo : null, ver ? s.DiagnosticoNombre : null,
+                s.AislamientoRequerido, s.RequiereMonitoreo, ver && !(s.EpisodioOrigenId is Guid om && reservados.Contains(om)) ? s.MotivoIngreso : null, ver ? s.DiagnosticoCodigo : null, ver ? s.DiagnosticoNombre : null,
                 s.SolicitadaPorProfesionalId, profs.GetValueOrDefault(s.SolicitadaPorProfesionalId), s.SolicitadaEn, s.ProgramadaPara,
                 s.Estado, s.CamaAsignadaId, Codigo(s.CamaAsignadaId), s.CamaAsignadaEn,
                 s.CamaAsignadaPorUsuarioId is Guid us ? usuarios.GetValueOrDefault(us) : null,

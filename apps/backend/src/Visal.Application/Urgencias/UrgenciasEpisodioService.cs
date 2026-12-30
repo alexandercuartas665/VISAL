@@ -254,7 +254,7 @@ public sealed partial class UrgenciasEpisodioService(
             i.MenorSinAcompanante = cmd.MenorSinAcompanante;
             i.PacientePrivadoLibertad = cmd.PacientePrivadoLibertad;
             i.CustodiaEntidad = Txt(cmd.CustodiaEntidad);
-            i.Observaciones = Txt(cmd.Observaciones);
+            if (!cmd.ConservarObservaciones) i.Observaciones = Txt(cmd.Observaciones);
             var sensiblesAntes = Sensibles(i);
             AplicarCasosSensibles(i, cmd.SospechaViolencia, cmd.ConductaSuicida, cmd.PermisoCasosSensibles, cmd.ViolenciaTipo);
             var despues = Datos(e, i);
@@ -930,14 +930,26 @@ public sealed partial class UrgenciasEpisodioService(
     /// <summary>IMP-159: marcas que reservan el motivo de consulta (las mismas de la notificacion obligatoria, D33).</summary>
     internal static bool EsMotivoSensible(UrgenciasIngreso? i) => i is not null && (i.SospechaViolencia || i.ConductaSuicida);
 
+    internal static bool Reservado(UrgenciasIngreso? i, string? texto, bool ver) => !ver && texto is not null && EsMotivoSensible(i);
+    internal static string? Visible(UrgenciasIngreso? i, string? texto, bool ver) => Reservado(i, texto, ver) ? null : texto;
+
+    /// <summary>IMP-159: de estos episodios, los de urgencias marcados (el motivo de la hospitalizacion se copia de alli).</summary>
+    internal static async Task<HashSet<Guid>> SensiblesAsync(IApplicationDbContext db, IEnumerable<Guid?> episodios, CancellationToken ct)
+    {
+        var ids = episodios.OfType<Guid>().Distinct().ToList();
+        return ids.Count == 0 ? [] : (await db.UrgenciasIngresos.AsNoTracking()
+            .Where(i => ids.Contains(i.EpisodioId) && (i.SospechaViolencia || i.ConductaSuicida)).Select(i => i.EpisodioId).ToListAsync(ct)).ToHashSet();
+    }
+
     internal static UrgenciasIngresoDto IngresoDto(UrgenciasIngreso? i, string? motivoConsulta, bool verCasosSensibles = false, bool verMotivo = false) => i is null
         ? new UrgenciasIngresoDto(MecanismoLlegada.Espontaneo, null, null, null, null, null, null, null, null, motivoConsulta,
             null, null, null, false, false, null, false, null, false, null, null)
         : new UrgenciasIngresoDto(i.MecanismoLlegada, i.AmbulanciaEmpresa, i.AmbulanciaPlaca, i.InstitucionRemitente, i.NumeroRemision,
-            i.PrealertaEn, i.EtaMinutos, i.PrealertaResumen, i.LlegadaEn, !verMotivo && EsMotivoSensible(i) ? null : motivoConsulta, i.AcompananteNombre, i.AcompananteParentesco,
+            i.PrealertaEn, i.EtaMinutos, Visible(i, i.PrealertaResumen, verMotivo), i.LlegadaEn, Visible(i, motivoConsulta, verMotivo), i.AcompananteNombre, i.AcompananteParentesco,
             i.AcompananteTelefono, i.MenorSinAcompanante, i.PacientePrivadoLibertad, i.CustodiaEntidad, i.SospechaViolencia,
             verCasosSensibles ? i.ViolenciaTipo : null,
-            i.ConductaSuicida, i.Circuito, i.Observaciones, !verMotivo && EsMotivoSensible(i) && motivoConsulta is not null);
+            i.ConductaSuicida, i.Circuito, Visible(i, i.Observaciones, verMotivo), Reservado(i, motivoConsulta, verMotivo),
+            Reservado(i, i.Observaciones, verMotivo), Reservado(i, i.PrealertaResumen, verMotivo));
 
     /// <summary>IMP-133: solicitudes de cama abiertas por episodio de urgencias.</summary>
     internal static async Task<Dictionary<Guid, UrgenciasEsperaCamaDto>> EsperaCamaAsync(IApplicationDbContext db, IReadOnlyCollection<Guid> ids, CancellationToken ct)

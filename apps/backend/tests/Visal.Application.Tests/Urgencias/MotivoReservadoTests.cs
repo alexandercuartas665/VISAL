@@ -116,4 +116,46 @@ public sealed class MotivoReservadoTests
         Assert.Equal(!ve, d.ReconsultaDe.Resumen.MotivoReservado);
         Assert.Equal("Dolor toracico", d.Ingreso.MotivoConsulta);   // el episodio nuevo no esta marcado
     }
+
+    [Theory]
+    [MemberData(nameof(Permisos))]
+    public async Task Observaciones_y_prealerta_se_reservan_igual_y_el_tablero_tambien(string clave, bool ve)
+    {
+        var k = new Kit(Kit.TenantA, Guid.NewGuid().ToString());
+        var s = k.Sucursal();
+        var (u, _) = await k.UnidadAsync(s);
+        var ep = (await k.PrealertaAsync(s.Id, u, k.Paciente().Id)).Episodio.Id;
+        var p = De(clave);
+        Assert.Equal("Politraumatizado en moto", Assert.Single((await k.Tablero.GetTableroAsync(u, SoloVer)).Prealertas).PrealertaResumen);   // sin marca
+        using (var db = k.Nuevo())
+        {
+            var fila = db.UrgenciasIngresos.Single(x => x.EpisodioId == ep);
+            (fila.ConductaSuicida, fila.Observaciones) = (true, "Observacion que revela el caso");
+            db.SaveChanges();
+        }
+
+        var i = (await k.Urgencias.GetAsync(ep, p))!.Ingreso;
+        Assert.Equal(ve ? "Observacion que revela el caso" : null, i.Observaciones);
+        Assert.Equal(ve ? "Politraumatizado en moto" : null, i.PrealertaResumen);
+        Assert.Equal((!ve, !ve), (i.ObservacionesReservadas, i.PrealertaReservada));
+        var card = Assert.Single((await k.Tablero.GetTableroAsync(u, p)).Prealertas);
+        Assert.Equal(ve ? "Politraumatizado en moto" : null, card.PrealertaResumen);
+        Assert.Equal(!ve, card.PrealertaReservada);
+        Assert.Null(Assert.Single((await k.Tablero.GetTableroAsync(u)).Prealertas).PrealertaResumen);   // sin permisos en la llamada
+    }
+
+    [Fact]
+    public async Task Corregir_datos_sin_ver_las_observaciones_las_conserva_y_viendolas_se_pueden_vaciar()
+    {
+        var (k, _, _, ep) = await MontarAsync(true, false);
+        Task Corregir(string? obs, bool conservar) => k.Urgencias.ActualizarDatosIngresoAsync(new DatosIngresoCmd(ep, null, MecanismoLlegada.Espontaneo,
+            null, null, null, null, "MARIA PEREZ", "Hija", "3001234567", false, false, null, obs, "Corrige los datos", ConservarObservaciones: conservar));
+        string? Guardadas() { using var db = k.Nuevo(); return db.UrgenciasIngresos.Single(x => x.EpisodioId == ep).Observaciones; }
+
+        await Corregir("Observacion original", false);
+        await Corregir(null, true);
+        Assert.Equal("Observacion original", Guardadas());
+        await Corregir(null, false);
+        Assert.Null(Guardadas());
+    }
 }

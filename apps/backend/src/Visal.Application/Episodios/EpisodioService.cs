@@ -559,7 +559,7 @@ public sealed class EpisodioService(
         var e = await db.Episodios.AsNoTracking().FirstOrDefaultAsync(x => x.Id == episodioId, ct);
         if (e is null) return Array.Empty<EpisodioTimelineItemDto>();
         var reservado = !verMotivoReservado && e.MotivoConsulta is not null
-            && await db.UrgenciasIngresos.AsNoTracking().AnyAsync(i => i.EpisodioId == e.Id && (i.SospechaViolencia || i.ConductaSuicida), ct);
+            && (await Urgencias.UrgenciasEpisodioService.SensiblesAsync(db, [e.Id, e.EpisodioPadreId], ct)).Count > 0;
         var items = new List<EpisodioTimelineItemDto>
         {
             new(e.FechaInicio, "estado", $"Inicio del episodio {e.Numero}", reservado ? MotivoReservado : e.MotivoConsulta, e.CreatedBy),

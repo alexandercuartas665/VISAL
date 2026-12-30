@@ -17,8 +17,16 @@ public sealed record HospitalizacionPermisos(bool EsAdmin, bool Configurar, bool
     bool Trasladar = false, bool CambiarTratante = false, bool PlanCuidado = false, bool Interconsulta = false, bool ResponderInterconsulta = false,
     bool PermisoSalida = false, bool Alertas = false, bool LevantarAislamiento = false, bool Historias = false,
     bool Limpieza = false, bool ConteoFisico = false, bool Codigos = false,
-    bool AltaMedica = false, bool Egresar = false, bool EgresoNoRetorno = false, bool CierreAdministrativo = false, bool Kpis = false)
+    bool AltaMedica = false, bool Egresar = false, bool EgresoNoRetorno = false, bool CierreAdministrativo = false, bool Kpis = false,
+    bool VerCasosSensibles = false)
 {
+    /// <summary>
+    /// IMP-159 (USUARIO 2026-12-30): el motivo que viene de un caso sensible de urgencias lo ven quien tiene
+    /// ver_casos_sensibles y quien atiende (plan de cuidados, interconsultas, alta medica o atencion de urgencias, que lo escribe).
+    /// </summary>
+    public bool VerMotivoReservado => VerCasosSensibles || PlanCuidado || Interconsulta || ResponderInterconsulta || AltaMedica || AtenderUrgencias;
+
+    public const string PermVerCasosSensibles = "hospitalizacion.ver_casos_sensibles";
     public const string PermConfigurar = "cfg-hospitalizacion";
     public const string PermPolicyAprobar = "hospitalizacion.policy_aprobar";
     public const string PermVer = "hospitalizacion";
@@ -63,7 +71,8 @@ public sealed record HospitalizacionPermisos(bool EsAdmin, bool Configurar, bool
             PermisoSalida: Tiene(PermPermisoSalida), Alertas: Tiene(PermAlertas), LevantarAislamiento: Tiene(PermLevantarAislamiento), Historias: Tiene("historias"),
             Limpieza: Tiene(PermLimpieza), ConteoFisico: Tiene(PermConteoFisico), Codigos: Tiene(PermCodigos),
             AltaMedica: Tiene(PermAltaMedica), Egresar: Tiene(PermEgresar), EgresoNoRetorno: Tiene(PermEgresoNoRetorno),
-            CierreAdministrativo: Tiene(PermCierreAdministrativo), Kpis: Tiene(PermKpis));
+            CierreAdministrativo: Tiene(PermCierreAdministrativo), Kpis: Tiene(PermKpis),
+            VerCasosSensibles: Tiene(PermVerCasosSensibles));
     }
 
     /// <summary>Verifica la limpieza terminada (enfermeria): quien recibe pacientes u opera las ubicaciones.</summary>

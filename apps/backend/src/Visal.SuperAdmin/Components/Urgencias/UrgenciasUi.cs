@@ -412,8 +412,8 @@ internal static class UrgenciasUi
         return (historial, historial || acusesCargados != acuses);
     }
 
-    /// <summary>IMP-159: texto del motivo de consulta; "Reservado" si es de un caso sensible y quien consulta no puede verlo.</summary>
-    public static string MotivoConsulta(string? motivo, bool reservado) => reservado ? "Reservado" : Vacio(motivo) ?? "-";
+    /// <summary>IMP-159: motivo, observaciones o resumen de prealerta; "Reservado" si es de un caso sensible y quien consulta no puede verlo.</summary>
+    public static string TextoReservable(string? motivo, bool reservado) => reservado ? "Reservado" : Vacio(motivo) ?? "-";
 
     /// <summary>R-fix H-R-12: nombre del tipo de violencia (solo se pinta con urgencias.ver_casos_sensibles).</summary>
     public static string TipoViolencia(ViolenciaTipo t) => t switch

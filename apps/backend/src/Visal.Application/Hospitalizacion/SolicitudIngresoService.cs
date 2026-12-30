@@ -309,6 +309,11 @@ public sealed partial class SolicitudIngresoService(
                 && (filtro.Desde == null || e.FechaInicio >= filtro.Desde) && !db.SolicitudesIngreso.Any(s => s.EpisodioId == e.Id))
             .OrderBy(e => e.FechaInicio).Take(Math.Clamp(filtro.Max, 1, 500)).ToListAsync(ct);
         var dtos = await EpisodiosDb.EpisodioDtosAsync(db, lista, ct);
+        if (!permisos.VerMotivoReservado)   // IMP-159
+        {
+            var reservados = await UrgenciasEpisodioService.SensiblesAsync(db, lista.Select(e => e.EpisodioPadreId), ct);
+            dtos = dtos.Select(d => d.EpisodioPadreId is Guid p && reservados.Contains(p) ? d with { MotivoConsulta = null } : d).ToList();
+        }
         return permisos.VerNombre ? dtos
             : dtos.Select(d => d with { PacienteNombre = SolicitudesLectura.Iniciales(d.PacienteNombre), PacienteDocumento = "", MotivoConsulta = null }).ToList();
     }

@@ -18,7 +18,7 @@
     <div class="urg-mh">
         <div>
             <h3>@(_pre is null ? "Registrar llegada" : "Llegada de prealerta")</h3>
-            @if (_pre is not null) { <small>@_pre.Episodio.Numero - prealerta @UrgenciasUi.Hora(_pre.Ingreso.PrealertaEn) - @_pre.Ingreso.PrealertaResumen</small> }
+            @if (_pre is not null) { <small>@_pre.Episodio.Numero - prealerta @UrgenciasUi.Hora(_pre.Ingreso.PrealertaEn) - @UrgenciasUi.TextoReservable(_pre.Ingreso.PrealertaResumen, _pre.Ingreso.PrealertaReservada)</small> }
         </div>
         <button class="urg-x" @onclick="() => OnCerrar.InvokeAsync()">&times;</button>
     </div>
@@ -143,7 +143,7 @@
         {
             if (PrealertaId is Guid id)
             {
-                _pre = await Urg.GetAsync(id) ?? throw new InvalidOperationException("La prealerta ya no existe.");
+                _pre = await Urg.GetAsync(id, Permisos) ?? throw new InvalidOperationException("La prealerta ya no existe.");
                 if (_pre.Episodio.Estado != EpisodioEstado.Planned) { _error = "La prealerta ya fue atendida o cancelada."; }
                 _mecanismo = _pre.Ingreso.MecanismoLlegada;
                 _ambEmpresa = _pre.Ingreso.AmbulanciaEmpresa;

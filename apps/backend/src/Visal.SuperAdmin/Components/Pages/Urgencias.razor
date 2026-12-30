@@ -260,7 +260,7 @@ else
         if (_unidadId is not Guid u) { _tablero = null; return; }
         try
         {
-            _tablero = await TableroSvc.GetTableroAsync(u);
+            _tablero = await TableroSvc.GetTableroAsync(u, _perm);
             _version++;
             _ahora = _tablero.GeneradoEn;
             _error = null;

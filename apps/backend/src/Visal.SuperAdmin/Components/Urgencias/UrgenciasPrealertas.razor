@@ -32,7 +32,7 @@ else
                         <tr class="clic" data-testid="urg-prealerta-fila">
                             <td class="urg-num" @onclick="() => OnAbrir.InvokeAsync(c.EpisodioId)">@c.Numero</td>
                             <td @onclick="() => OnAbrir.InvokeAsync(c.EpisodioId)">@c.PacienteNombre <UrgenciasChips Card="c" /></td>
-                            <td>@c.PrealertaResumen</td>
+                            <td data-testid="urg-prealerta-resumen">@UrgenciasUi.TextoReservable(c.PrealertaResumen, c.PrealertaReservada)</td>
                             <td>@UrgenciasUi.Mecanismo(c.Mecanismo)</td>
                             <td>@c.AmbulanciaPlaca</td>
                             <td>@UrgenciasUi.Hora(c.PrealertaEn)</td>
